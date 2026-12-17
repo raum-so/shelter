@@ -60,7 +60,7 @@ it("keeps a native token login out of MCP and resets workspace consent on a new 
   try {
     await writeFile(join(root, "index.html"), "");
     await Promise.all([server.connect(a), client.connect(b)]);
-    expect(await call("connect", { origin })).toMatchObject({ code: "INVALID_DATA" });
+    expect(await call("connect", { origin, token: "unexpected" })).toMatchObject({ code: "INVALID_DATA" });
     expect(prompt).not.toHaveBeenCalled();
     expect(await call("connect")).toMatchObject({ serverUrl: origin, scopes: ["agent:read"] });
     expect((await readConfig(agentPaths()))?.token === tokens.get(origin)).toBe(true);

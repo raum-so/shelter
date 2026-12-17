@@ -618,7 +618,7 @@ export const api = {
   },
 
   grantAgent(input: AgentGrantInput) {
-    return request<{ apiToken: ApiTokenSummary; secret?: string }>('/api/settings/api-tokens', {
+    return request<{ apiToken: ApiTokenSummary; secret?: string; oauthCallback?: string }>('/api/settings/api-tokens', {
       method: 'POST', body: JSON.stringify(input),
     });
   },

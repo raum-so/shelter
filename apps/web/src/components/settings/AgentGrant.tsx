@@ -55,7 +55,8 @@ function ResourcePicker({ title, resources, selected, onChange }: {
   </FieldSet>;
 }
 
-export function AgentGrant({ close, reveal }: {
+export function AgentGrant({ close, reveal, oauthRequest }: {
+  oauthRequest?: string;
   close: () => void;
   reveal: (token: ApiTokenSummary, secret: string) => void;
 }) {
@@ -64,7 +65,8 @@ export function AgentGrant({ close, reveal }: {
   const queryClient = useQueryClient();
   const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects });
   const databases = useQuery({ queryKey: ['supabase-instances'], queryFn: api.supabaseInstances });
-  const [step, setStep] = useState(0);
+  const [step, setStep] = useState(oauthRequest ? 1 : 0);
+  const finalStep = oauthRequest ? 1 : 2;
   const title = useRef<HTMLHeadingElement>(null);
   useEffect(() => { title.current?.focus(); }, [step]);
   const [manual, setManual] = useState(false);
@@ -72,6 +74,8 @@ export function AgentGrant({ close, reveal }: {
   const [name, setName] = useState('Codex');
   const [days, setDays] = useState('30');
   const [permissions, setPermissions] = useState<AgentScope[]>([]);
+  const [allProjects, setAllProjects] = useState(false);
+  const [allInstances, setAllInstances] = useState(false);
   const [projectIds, setProjectIds] = useState<string[]>([]);
   const [instanceIds, setInstanceIds] = useState<string[]>([]);
   const [password, setPassword] = useState('');
@@ -79,7 +83,7 @@ export function AgentGrant({ close, reveal }: {
   const [error, setError] = useState('');
   const selected = [...(projects.data ?? []), ...(databases.data?.instances ?? [])]
     .filter(row => projectIds.includes(row.id) || instanceIds.includes(row.id));
-  const hasAccess = selected.length === projectIds.length + instanceIds.length && Boolean(selected.length || permissions.includes('agent:create') || permissions.includes('agent:host'));
+  const hasAccess = selected.length === projectIds.length + instanceIds.length && Boolean(allProjects || allInstances || selected.length || permissions.includes('agent:create') || permissions.includes('agent:host'));
   const valid = [name.trim().length >= 2 && (manual || /^[A-F0-9]{10}$/.test(code)), hasAccess, password.length > 0 && hasAccess];
   const titles = [t('Connect an agent', 'Agent verbinden'), t('Choose access', 'Zugriff auswählen'), t('Review access', 'Zugriff prüfen')];
   const descriptions = [
@@ -103,16 +107,21 @@ export function AgentGrant({ close, reveal }: {
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (busy || !valid[step]) return;
+    if (busy || !valid[step] || (step === finalStep && !password)) return;
     setError('');
-    if (step < 2) { setStep(step + 1); return; }
+    if (step < finalStep) { setStep(step + 1); return; }
     setBusy(true);
     try {
       const result = await api.grantAgent({
-        access: 'agent', name: name.trim(), projectIds, instanceIds, permissions,
-        expiresInDays: Number(days), currentPassword: password, ...(manual ? {} : { deviceCode: code }),
+        access: 'agent', name: oauthRequest ? 'Codex' : name.trim(), projectIds, instanceIds, permissions,
+        ...(allProjects ? { allProjects: true } : {}), ...(allInstances ? { allInstances: true } : {}),
+        expiresInDays: Number(days), currentPassword: password, ...(oauthRequest ? { oauthRequest } : manual ? {} : { deviceCode: code }),
       });
       setPassword('');
+      if (result.oauthCallback) {
+        window.location.assign(result.oauthCallback);
+        return;
+      }
       close();
       if (result.secret) reveal(result.apiToken, result.secret);
       else toast.success(t('Access granted. Return to your agent to finish pairing.', 'Zugriff erteilt. Schließe die Verbindung im Agenten ab.'));
@@ -125,6 +134,9 @@ export function AgentGrant({ close, reveal }: {
         setCode('');
         setStep(0);
         setError(t('Invalid or expired code. Start pairing again in Codex.', 'Code ungültig oder abgelaufen. Starte die Verbindung in Codex erneut.'));
+      } else if (details?.code === 'INVALID_AGENT_AUTHORIZATION') {
+        setError(t('This sign-in request expired. Start a new connection in Codex.',
+          'Die Anmeldung ist abgelaufen. Starte die Verbindung in Codex neu.'));
       } else if (details?.code === 'CURRENT_PASSWORD_INVALID') {
         setError(t('Check your administrator password.', 'Prüfe dein Admin-Passwort.'));
       } else {
@@ -164,8 +176,22 @@ export function AgentGrant({ close, reveal }: {
             {t('Some resources could not be loaded.', 'Einige Ressourcen konnten nicht geladen werden.')}
             <Button type="button" variant="outline" onClick={() => { void projects.refetch(); void databases.refetch(); }}>{t('Retry', 'Erneut versuchen')}</Button>
           </AlertDescription></Alert> : null}
-          <ResourcePicker title={t('Projects', 'Projekte')} resources={projects.data ?? []} selected={projectIds} onChange={setProjectIds} />
-          {Boolean(databases.data?.instances.length) && <ResourcePicker title={t('Databases', 'Datenbanken')}
+          <FieldLabel className="flex items-center gap-2">
+            <Checkbox checked={allProjects} onCheckedChange={value => {
+              setAllProjects(value === true);
+              setProjectIds([]);
+            }} />
+            {t('All current and future projects', 'Alle aktuellen und zukünftigen Projekte')}
+          </FieldLabel>
+          {!allProjects && <ResourcePicker title={t('Projects', 'Projekte')} resources={projects.data ?? []} selected={projectIds} onChange={setProjectIds} />}
+          <FieldLabel className="flex items-center gap-2">
+            <Checkbox checked={allInstances} onCheckedChange={value => {
+              setAllInstances(value === true);
+              setInstanceIds([]);
+            }} />
+            {t('All current and future databases', 'Alle aktuellen und zukünftigen Datenbanken')}
+          </FieldLabel>
+          {!allInstances && Boolean(databases.data?.instances.length) && <ResourcePicker title={t('Databases', 'Datenbanken')}
             resources={databases.data!.instances} selected={instanceIds} onChange={setInstanceIds} />}
         </>}
         <SelectField label={t('Permissions', 'Berechtigungen')} value={preset}
@@ -198,17 +224,22 @@ export function AgentGrant({ close, reveal }: {
       </FieldGroup>}
       {step === 2 && <FieldGroup>
         <dl className="grid gap-3 rounded-lg border p-4 text-sm">
-          <div><dt className="text-xs text-muted-foreground">{t('Agent', 'Agent')}</dt><dd className="break-all font-medium">{name} · {days} {days === '1' ? t('day', 'Tag') : t('days', 'Tage')}</dd></div>
+          <div><dt className="text-xs text-muted-foreground">{t('Agent', 'Agent')}</dt><dd className="break-all font-medium">{oauthRequest ? 'Codex' : name} · {days} {days === '1' ? t('day', 'Tag') : t('days', 'Tage')}</dd></div>
           <div><dt className="text-xs text-muted-foreground">{t('Resources', 'Ressourcen')}</dt>
-            <dd className="break-words">{selected.map(row => `${row.name} (${row.id.slice(-8)})`).join(', ') || t('No existing resources', 'Keine bestehenden Ressourcen')}</dd>
+            <dd className="break-words">{[...(allProjects ? [t('All current and future projects', 'Alle aktuellen und zukünftigen Projekte')] : []), ...(allInstances ? [t('All current and future databases', 'Alle aktuellen und zukünftigen Datenbanken')] : []), ...selected.map(row => `${row.name} (${row.id.slice(-8)})`)].join(', ') || t('No existing resources', 'Keine bestehenden Ressourcen')}</dd>
           </div>
           <div><dt className="text-xs text-muted-foreground">{t('Permissions', 'Berechtigungen')}</dt>
             <dd>{[labels['agent:read'], ...permissions.map(scope => labels[scope])].join(' · ')}</dd>
           </div>
         </dl>
+      </FieldGroup>}
+      {step === finalStep && <FieldGroup>
         <Alert><ShieldCheck /><AlertDescription>
-          {t('Anyone with this token can use these permissions directly through the API. Only connect a device you control.',
-            'Wer diesen Token besitzt, kann diese Rechte direkt über die API nutzen. Verbinde nur eigene Geräte.')}
+          {oauthRequest
+            ? t('Codex will receive the selected access. Approve only a connection you started.',
+              'Codex erhält den ausgewählten Zugriff. Erteile nur einer von dir gestarteten Verbindung Zugriff.')
+            : t('Anyone with this token can use these permissions directly through the API. Only connect a device you control.',
+              'Wer diesen Token besitzt, kann diese Rechte direkt über die API nutzen. Verbinde nur eigene Geräte.')}
         </AlertDescription></Alert>
         <Field type="password" autoComplete="current-password" label={t('Current administrator password', 'Aktuelles Admin-Passwort')}
           value={password} onChange={event => setPassword(event.target.value)} disabled={busy} />
@@ -216,11 +247,11 @@ export function AgentGrant({ close, reveal }: {
       {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
       <DialogFooter>
         <Button type="button" variant="outline" disabled={busy} onClick={() => {
-          if (!step) close();
+          if (step <= (oauthRequest ? 1 : 0)) close();
           else { setStep(step - 1); setError(''); setPassword(''); }
-        }}>{step ? t('Back', 'Zurück') : t('Cancel', 'Abbrechen')}</Button>
-        <Button type="submit" disabled={!valid[step]} loading={busy}>
-          {step < 2 ? t('Continue', 'Weiter') : manual ? t('Create token', 'Token erstellen') : t('Grant access', 'Zugriff erteilen')}
+        }}>{step > (oauthRequest ? 1 : 0) ? t('Back', 'Zurück') : t('Cancel', 'Abbrechen')}</Button>
+        <Button type="submit" disabled={!valid[step] || (step === finalStep && !password)} loading={busy}>
+          {step < finalStep ? t('Continue', 'Weiter') : manual ? t('Create token', 'Token erstellen') : t('Grant access', 'Zugriff erteilen')}
         </Button>
       </DialogFooter>
     </form>

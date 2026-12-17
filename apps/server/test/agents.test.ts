@@ -1,4 +1,7 @@
-import { randomBytes } from "node:crypto";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { createShelterServer } from "../../mcp/src/server.js";
+import { createHash, randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,7 +16,7 @@ import { SupabaseStore } from "../src/services/supabase-store.js";
 import type { AgentScope } from "../src/types/models.js";
 
 const cleanup: (() => Promise<void>)[] = [];
-afterEach(async () => { vi.restoreAllMocks(); for (const close of cleanup.splice(0)) await close(); });
+afterEach(async () => { vi.restoreAllMocks(); vi.unstubAllEnvs(); for (const close of cleanup.splice(0)) await close(); });
 
 async function context() {
   const dir = mkdtempSync(join(tmpdir(), "shelter-agents-"));
@@ -55,6 +58,111 @@ async function context() {
 }
 
 describe("least-privilege agent grants", () => {
+  it("connects MCP without an elicitation form and covers databases added later", async () => {
+    const { app, config, db, session, project } = await context();
+    const origin = await app.listen({ host: "127.0.0.1", port: 0 });
+    vi.stubEnv("XDG_CONFIG_HOME", config.DATA_DIR);
+    vi.stubEnv("PLUGIN_ROOT", config.DATA_DIR);
+    vi.stubEnv("SHELTER_URL", undefined);
+    vi.stubEnv("SHELTER_TOKEN", undefined);
+    let authorizationUrl: string | undefined;
+    const plugin = createShelterServer({ openAuthorization: async url => { authorizationUrl = url; } });
+    const mcp = new Client({ name: "test", version: "1" });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await Promise.all([plugin.connect(a), mcp.connect(b)]);
+    try {
+      const call = (name: string, args: Record<string, unknown> = {}) =>
+        mcp.callTool({ name: "shelter_" + name, arguments: args });
+      expect((await call("connect", { origin })).structuredContent).toMatchObject({ serverUrl: origin, pending: true });
+      expect(typeof authorizationUrl).toBe("string");
+      const authorize = await fetch(authorizationUrl!, { redirect: "manual" });
+      expect(authorize.status).toBe(302);
+      const settings = new URL(authorize.headers.get("location")!, origin);
+      const approval = await app.inject({ method: "POST", url: "/api/settings/api-tokens", headers: session,
+        payload: { name: "Codex", access: "agent", currentPassword: config.ADMIN_PASSWORD,
+          allInstances: true, oauthRequest: settings.searchParams.get("request") }
+      });
+      expect(approval.statusCode).toBe(201);
+      const callback = new URL(approval.json().oauthCallback);
+      const incorrect = new URL(callback);
+      incorrect.searchParams.set("state", randomBytes(32).toString("base64url"));
+      expect((await fetch(incorrect)).status).toBe(400);
+      expect((await call("whoami")).structuredContent).toMatchObject({ pending: true });
+      const browser = await fetch(callback);
+      expect(browser.status).toBe(200);
+      expect(await browser.text()).toContain("Shelter is connected");
+      const identity = await call("whoami");
+      expect(identity.structuredContent).toMatchObject({ serverUrl: origin, allInstances: true, allProjects: false });
+      expect(JSON.stringify(identity).includes("shelter_pat_v1_")).toBe(false);
+      expect((await call("get_project", { projectId: project.id })).structuredContent).toMatchObject({ code: "INSUFFICIENT_SCOPE" });
+      expect((await call("list_supabase")).structuredContent).toEqual({ instances: [] });
+      const store = new SupabaseStore(db);
+      const id = newId("sb");
+      const now = new Date().toISOString();
+      store.create({ id, name: "Future DB", version: "test", api_hostname: "api.example.org",
+        studio_hostname: "studio.example.org", settings_json: "{}", encrypted_secrets: "", generation: newId("gen"),
+        status: "stopped", database_port: null, error: null, created_at: now, updated_at: now });
+      expect((await call("list_supabase")).structuredContent).toMatchObject({ instances: [{ id, name: "Future DB" }] });
+      expect((await call("get_supabase", { instanceId: id })).structuredContent).toMatchObject({ id });
+    } finally { await mcp.close(); await plugin.close(); }
+  });
+  it("authorizes Codex once using PKCE and covers future resources only when explicitly granted", async () => {
+    const { app, config, db, project, other, session, grant, client } = await context();
+    const verifier = randomBytes(32).toString("base64url");
+    const state = randomBytes(32).toString("base64url");
+    const redirect = "http://127.0.0.1:60401/shelter/callback";
+    const query = new URLSearchParams({
+      client_id: "shelter-codex", redirect_uri: redirect, response_type: "code", state,
+      code_challenge_method: "S256", code_challenge: createHash("sha256").update(verifier).digest("base64url")
+    });
+    const authorization = () => app.inject({ method: "GET", url: "/api/agents/oauth/authorize?" + query.toString() });
+    query.set("redirect_uri", "https://example.org/shelter/callback");
+    expect((await authorization()).statusCode).toBe(400);
+    query.set("redirect_uri", redirect);
+    const start = await authorization();
+    expect(start.statusCode).toBe(302);
+    const settings = new URL(start.headers.location!, "https://shelter.example.org");
+    expect(settings.pathname).toBe("/settings/api");
+    expect(settings.searchParams.get("agent")).toBe("oauth");
+    const oauthRequest = settings.searchParams.get("request");
+    expect((await app.inject({ method: "POST", url: "/api/settings/api-tokens", headers: { cookie: session.cookie },
+      payload: { oauthRequest, access: "agent", allProjects: true } })).statusCode).toBe(403);
+    expect((await grant([], { oauthRequest, allProjects: true })).statusCode).toBe(400);
+    const approved = await grant(["agent:deploy"], { projectIds: [], oauthRequest, allProjects: true });
+    expect(approved.statusCode).toBe(201);
+    expect(approved.json().secret).toBeUndefined();
+    const callback = new URL(approved.json().oauthCallback);
+    expect(callback.origin).toBe(new URL(redirect).origin);
+    expect(callback.searchParams.get("state") === state).toBe(true);
+    expect((await grant([], { projectIds: [], oauthRequest, allProjects: true })).statusCode).toBe(400);
+    const form = new URLSearchParams({
+      code: callback.searchParams.get("code")!, client_id: "shelter-codex", redirect_uri: redirect,
+      grant_type: "authorization_code", code_verifier: randomBytes(32).toString("base64url")
+    });
+    const exchange = () => app.inject({ method: "POST", url: "/api/agents/oauth/token",
+      headers: { "content-type": "application/x-www-form-urlencoded" }, payload: form.toString() });
+    expect((await exchange()).json().error).toBe("invalid_grant");
+    form.set("redirect_uri", "http://127.0.0.1:60402/shelter/callback");
+    form.set("code_verifier", verifier);
+    expect((await exchange()).json().error).toBe("invalid_grant");
+    form.set("redirect_uri", redirect);
+    const exchanged = await exchange();
+    expect(exchanged.statusCode).toBe(200);
+    const bearer = { authorization: "Bearer " + exchanged.json().access_token };
+    expect((await exchange()).json().error).toBe("invalid_grant");
+    const api = client(bearer);
+    expect((await api.get("/api/projects/" + project.id)).statusCode).toBe(200);
+    expect((await api.get("/api/projects/" + other.project.id)).statusCode).toBe(200);
+    const later = createGitProject(config, db, { name: "Later", repositoryUrl: "https://github.com/example/later.git" });
+    expect((await api.get("/api/projects/" + later.project.id)).statusCode).toBe(200);
+    const deploy = await api.plan({ kind: "deploy", projectId: later.project.id });
+    expect(deploy.statusCode).toBe(200);
+    expect((await api.get("/api/agents/supabase")).json().instances).toEqual([]);
+    const revoked = await app.inject({ method: "DELETE", url: "/api/settings/api-tokens/" + approved.json().apiToken.id, headers: session });
+    expect(revoked.statusCode).toBe(204);
+    expect((await api.get("/api/projects")).statusCode).toBe(401);
+  });
+
   it("isolates catalogs, deployment history, logs, previews, diagnostics and the legacy token surface", async () => {
     const { db, agent, client, project, other, deployment, session } = await context();
     const { get, plan, post } = client(await agent());

@@ -30,7 +30,9 @@ interface Props {
 export function AgentConnections({ reveal, revoke, revoking }: Props) {
   const { t } = useI18n();
   const [params, setParams] = useSearchParams();
-  const [open, setOpen] = useState(params.get('agent') === 'pair');
+  const request = params.get('request');
+  const oauthRequest = params.get('agent') === 'oauth' && /^oauth_[a-f0-9]{32}$/.test(request ?? '') ? request! : undefined;
+  const [open, setOpen] = useState(params.get('agent') === 'pair' || Boolean(oauthRequest));
   const tokens = useQuery({ queryKey: ['api-tokens'], queryFn: api.apiTokens, staleTime: 15_000 });
   const agents = tokens.data?.filter(token => token.scopes.includes('agent:read')) ?? [];
   const labels = grantLabels(t);
@@ -52,6 +54,7 @@ export function AgentConnections({ reveal, revoke, revoking }: Props) {
     if (params.has('agent')) {
       const next = new URLSearchParams(params);
       next.delete('agent');
+      next.delete('request');
       setParams(next, { replace: true });
     }
   };
@@ -68,7 +71,7 @@ export function AgentConnections({ reveal, revoke, revoking }: Props) {
           <DialogTrigger asChild>
             <Button><Link2 data-icon="inline-start" />{t('Connect agent', 'Agent verbinden')}</Button>
           </DialogTrigger>
-          {open && <AgentGrant close={close} reveal={reveal} />}
+          {open && <AgentGrant close={close} reveal={reveal} {...(oauthRequest ? { oauthRequest } : {})} />}
         </Dialog>
       </CardAction>
     </CardHeader>
@@ -94,8 +97,8 @@ export function AgentConnections({ reveal, revoke, revoking }: Props) {
           <pre className="overflow-x-auto rounded-lg bg-terminal p-3 font-mono text-xs leading-6 text-terminal-foreground">
             <code>{installCommands}</code>
           </pre>
-          <p>{t('Ask Codex to connect Shelter in a new chat. Use an existing agent token in the hidden desktop prompt or enter the pairing code here.',
-            'Bitte Codex in einem neuen Chat, Shelter zu verbinden. Nutze einen vorhandenen Agenten-Token im verdeckten Eingabefeld auf deinem Desktop oder gib den Kopplungscode hier ein.')}</p>
+          <p>{t('Ask Codex to connect to your Shelter URL. Approve access here and return to Codex. You can also pair with a code or use an existing agent token.',
+            'Bitte Codex, sich mit deiner Shelter-Adresse zu verbinden. Erteile hier Zugriff und kehre zu Codex zurück. Du kannst auch einen Code oder einen vorhandenen Agenten-Token verwenden.')}</p>
           <a className="justify-self-start text-sm underline underline-offset-4" href="https://github.com/raum-so/shelter/blob/dev/docs/CODEX.md"
             target="_blank" rel="noreferrer">{t('MCP setup and permissions', 'MCP-Einrichtung und Berechtigungen')}</a>
         </div>
@@ -111,9 +114,9 @@ export function AgentConnections({ reveal, revoke, revoking }: Props) {
           <div className="grid min-w-0 flex-1 gap-1">
             <div className="flex flex-wrap items-center gap-2">
               <strong className="truncate font-medium">{token.name}</strong>
-              <Badge variant="secondary">{token.projectIds?.length === 1
+              <Badge variant="secondary">{token.allProjects ? t('All projects', 'Alle Projekte') : token.projectIds?.length === 1
                 ? t('1 project', '1 Projekt') : t('{n} projects', '{n} Projekte', { n: token.projectIds?.length ?? 0 })}</Badge>
-              {Boolean(token.instanceIds?.length) && <Badge variant="outline">{token.instanceIds?.length === 1
+              {(token.allInstances || Boolean(token.instanceIds?.length)) && <Badge variant="outline">{token.allInstances ? t('All databases', 'Alle Datenbanken') : token.instanceIds?.length === 1
                 ? t('1 database', '1 Datenbank') : t('{n} databases', '{n} Datenbanken', { n: token.instanceIds!.length })}</Badge>}
             </div>
             <span className="text-xs text-muted-foreground">
