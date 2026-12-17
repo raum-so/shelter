@@ -2,6 +2,7 @@ import { StudioLaunchPage } from "./pages/StudioLaunchPage";
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Component, lazy, Suspense, useEffect, type ErrorInfo, type ReactNode } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { loginDestination } from './lib/login-destination';
 import { ApiError, api } from './api/client';
 import { AppShell } from './components/AppShell';
 import { Button, ErrorState } from './components/ui';
@@ -126,7 +127,7 @@ export function App() {
   if (!authenticated && location.pathname !== '/login') {
     return <Navigate to="/login" replace state={{ from: `${location.pathname}${location.search}${location.hash}` }} />;
   }
-  if (authenticated && location.pathname === '/login') return <Navigate to="/dashboard" replace />;
+  if (authenticated && location.pathname === '/login') return <Navigate to={loginDestination(location.state)} replace />;
 
   return (
     <AppErrorBoundary resetKey={location.pathname}>

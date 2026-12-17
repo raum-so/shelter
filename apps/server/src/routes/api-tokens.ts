@@ -1,7 +1,10 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 import type { Database } from "../lib/database.js";
-import { badRequest, notFound } from "../lib/errors.js";
+import { agentScopes } from "../types/models.js";
+import { agentResources, isAgent } from "../services/agent-access.js";
+import { claimDevice } from "./agent-devices.js";
+import { badRequest, conflict, notFound } from "../lib/errors.js";
 import { hashApiToken, issueApiToken, newId, verifyPassword } from "../lib/security.js";
 import {
   requireScopedAuth,
@@ -13,7 +16,11 @@ import type { ApiTokenMetadataRow, ApiTokenRow, ApiTokenScope } from "../types/m
 
 const CreateApiTokenSchema = z.object({
   name: z.string().trim().min(2).max(80),
-  access: z.enum(["read", "write", "domains"]).default("write"),
+  access: z.enum(["read", "write", "domains", "agent"]).default("write"),
+  projectIds: z.array(z.string().regex(/^prj_[a-f0-9]{32}$/)).max(50).optional(),
+  instanceIds: z.array(z.string().regex(/^sb_[a-f0-9]{32}$/)).max(50).optional(),
+  permissions: z.array(z.enum(agentScopes)).max(agentScopes.length).optional(),
+  deviceCode: z.string().trim().toUpperCase().regex(/^[A-F0-9]{10}$/).optional(),
   projectId: z.string().min(1).max(128).optional(),
   expiresInDays: z.number().int().min(1).max(365).default(90),
   currentPassword: z.string().min(1).max(1024)
@@ -34,13 +41,14 @@ function parsedScopes(row: ApiTokenRow | ApiTokenMetadataRow): ApiTokenScope[] {
   return JSON.parse(row.scopes_json) as ApiTokenScope[];
 }
 
-function presentApiToken(row: ApiTokenRow | ApiTokenMetadataRow) {
+function presentApiToken(database: Database, row: ApiTokenRow | ApiTokenMetadataRow) {
   return {
     id: row.id,
     name: row.name,
     projectId: row.project_id ?? null,
     displayHint: `shelter_pat_v1_••••${row.token_hint}`,
     scopes: parsedScopes(row),
+    ...(parsedScopes(row).includes("agent:read") ? agentResources(database, row.id) : {}),
     createdAt: row.created_at,
     lastUsedAt: row.last_used_at,
     expiresAt: row.expires_at
@@ -56,7 +64,7 @@ export function registerApiTokenRoutes(app: FastifyInstance, database: Database)
   app.get("/api/settings/api-tokens", { preHandler: requireSessionAuth }, async (request, reply) => {
     const authentication = sessionAuthentication(request);
     preventCaching(reply);
-    return { apiTokens: database.listApiTokens(authentication.user.id).map(presentApiToken) };
+    return { apiTokens: database.listApiTokens(authentication.user.id).map(row => presentApiToken(database, row)) };
   });
 
   app.post<{ Body: unknown }>("/api/settings/api-tokens", {
@@ -72,25 +80,59 @@ export function registerApiTokenRoutes(app: FastifyInstance, database: Database)
       throw badRequest("Choose an existing project for this domain token", "PROJECT_REQUIRED");
     }
     if (input.access !== "domains" && input.projectId) throw badRequest("Project restriction requires domain access", "VALIDATION");
-    const issued = issueApiToken();
-    const now = new Date();
-    const row: ApiTokenRow = {
-      id: newId("tok"),
-      user_id: authentication.user.id,
-      project_id: input.access === "domains" ? input.projectId! : null,
-      name: input.name,
-      token_hash: hashApiToken(issued.token),
-      token_hint: issued.hint,
-      scopes_json: JSON.stringify(scopesForAccess(input.access)),
-      expires_at: new Date(now.getTime() + input.expiresInDays * 24 * 60 * 60_000).toISOString(),
-      last_used_at: null,
-      revoked_at: null,
-      created_at: now.toISOString(),
-      updated_at: now.toISOString()
-    };
-    database.createApiToken(row);
+    const isAgentToken = input.access === "agent";
+    if (!isAgentToken && (input.permissions || input.projectIds || input.instanceIds || input.deviceCode)) {
+      throw badRequest("Select agent access for agent permissions.", "VALIDATION");
+    }
+    const projects = new Set(input.projectIds);
+    const instances = new Set(input.instanceIds);
+    const scopes: ApiTokenScope[] = input.access === "agent"
+      ? [...new Set<ApiTokenScope>(["agent:read", ...(input.permissions ?? [])])]
+      : scopesForAccess(input.access);
+    if (isAgentToken && !projects.size && !instances.size && !scopes.includes("agent:create") && !scopes.includes("agent:host")) {
+      throw badRequest("Choose a project or instance.", "PROJECT_REQUIRED");
+    }
+    if (scopes.includes("agent:create") && !scopes.includes("agent:deploy")) {
+      throw badRequest("Project creation includes the first deployment.", "VALIDATION");
+    }
+    if (scopes.includes("agent:restore") && !scopes.includes("agent:supabase")) {
+      throw badRequest("Restore requires database operations.", "VALIDATION");
+    }
+    const result = database.sqlite.transaction(() => {
+      if (!database.getSession(authentication.sessionTokenHash)
+        || database.findUserById(authentication.user.id)?.password_hash !== authentication.user.password_hash) {
+        throw conflict("Sign in again.", "AUTH_STATE_CHANGED");
+      }
+      if ([...projects].some(id => !database.getMutableProject(id))
+        || [...instances].some(id => !database.sqlite.prepare("SELECT 1 FROM supabase_instances WHERE id=?").get(id))) {
+        throw badRequest("Choose available resources.", "PROJECT_REQUIRED");
+      }
+      const tokenId = newId("tok");
+      const device = input.deviceCode ? claimDevice(database, input.deviceCode, tokenId) : undefined;
+      const issued = issueApiToken();
+      const now = new Date();
+      const row: ApiTokenRow = {
+        id: tokenId,
+        user_id: authentication.user.id,
+        project_id: input.access === "domains" ? input.projectId! : null,
+        name: input.name,
+        token_hash: device?.hash ?? hashApiToken(issued.token),
+        token_hint: device?.hint ?? issued.hint,
+        scopes_json: JSON.stringify(scopes),
+        expires_at: new Date(now.getTime() + input.expiresInDays * 24 * 60 * 60_000).toISOString(),
+        last_used_at: null,
+        revoked_at: null,
+        created_at: now.toISOString(),
+        updated_at: now.toISOString()
+      };
+      database.createApiToken(row);
+      for (const id of projects) database.sqlite.prepare("INSERT INTO agent_projects VALUES(?,?)").run(row.id, id);
+      for (const id of instances) database.sqlite.prepare("INSERT INTO agent_instances VALUES(?,?)").run(row.id, id);
+      device?.bind();
+      return { apiToken: presentApiToken(database, row), ...(device ? {} : { secret: issued.token }) };
+    }).immediate();
     preventCaching(reply);
-    return reply.code(201).send({ apiToken: presentApiToken(row), secret: issued.token });
+    return reply.code(201).send(result);
   });
 
   app.delete<{ Params: unknown }>("/api/settings/api-tokens/:id", {
@@ -105,7 +147,9 @@ export function registerApiTokenRoutes(app: FastifyInstance, database: Database)
     return reply.code(204).send();
   });
 
-  app.get("/api/api-tokens/current", { preHandler: requireScopedAuth("projects:read") }, async (request, reply) => {
+  app.get("/api/api-tokens/current", { preHandler: async (request, reply) => {
+    if (!isAgent(request)) await requireScopedAuth("projects:read")(request, reply);
+  } }, async (request, reply) => {
     preventCaching(reply);
     if (request.auth?.kind === "apiToken") {
       return {
@@ -114,7 +158,8 @@ export function registerApiTokenRoutes(app: FastifyInstance, database: Database)
           token: {
             id: request.auth.apiTokenId,
             name: request.auth.apiTokenName,
-            scopes: request.auth.scopes
+            scopes: request.auth.scopes,
+            ...(isAgent(request) ? agentResources(database, request.auth.apiTokenId) : {})
           }
         },
         user: { id: request.auth.user.id, email: request.auth.user.email }

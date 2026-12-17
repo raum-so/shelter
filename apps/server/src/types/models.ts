@@ -30,7 +30,14 @@ export type DeploymentRollbackStatus =
 
 export type ProjectDeletionStatus = "preparing" | "queued" | "running" | "failed";
 
+export const agentScopes = [
+  "agent:read", "agent:runtime", "agent:host", "agent:deploy", "agent:cancel", "agent:rollback",
+  "agent:preview", "agent:environment", "agent:domains", "agent:create", "agent:delete", "agent:supabase", "agent:restore"
+] as const;
+export type AgentScope = typeof agentScopes[number];
+
 export type ApiTokenScope =
+  | AgentScope
   | "projects:read"
   | "projects:write"
   | "deployments:write"

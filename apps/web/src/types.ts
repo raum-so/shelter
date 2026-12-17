@@ -41,7 +41,13 @@ export interface Session {
   csrfToken: string | null;
 }
 
+export type AgentScope =
+  | 'agent:read' | 'agent:runtime' | 'agent:host' | 'agent:deploy' | 'agent:cancel'
+  | 'agent:rollback' | 'agent:preview' | 'agent:environment' | 'agent:domains'
+  | 'agent:create' | 'agent:delete' | 'agent:supabase' | 'agent:restore';
+
 export type ApiTokenScope =
+  | AgentScope
   | 'projects:read'
   | 'projects:write'
   | 'deployments:write'
@@ -50,6 +56,8 @@ export type ApiTokenScope =
   | 'environment:write';
 
 export interface ApiTokenSummary {
+  projectIds?: string[];
+  instanceIds?: string[];
   projectId?: string | null;
   id: string;
   name: string;
@@ -66,6 +74,14 @@ export interface CreateApiTokenInput {
   projectId?: string;
   expiresInDays: number;
   currentPassword: string;
+}
+
+export interface AgentGrantInput extends Omit<CreateApiTokenInput, 'access' | 'projectId'> {
+  access: 'agent';
+  deviceCode?: string;
+  projectIds: string[];
+  instanceIds: string[];
+  permissions: AgentScope[];
 }
 
 export interface CreateApiTokenResult {

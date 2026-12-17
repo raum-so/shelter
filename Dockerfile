@@ -7,11 +7,19 @@ COPY package.json package-lock.json tsconfig.base.json ./
 COPY apps/server/package.json apps/server/package.json
 COPY apps/web/package.json apps/web/package.json
 COPY apps/cli/package.json apps/cli/package.json
+COPY apps/mcp/package.json apps/mcp/package.json
+COPY packages/client/package.json packages/client/package.json
 RUN npm ci
 
 COPY apps/server apps/server
 COPY apps/web apps/web
 COPY apps/cli apps/cli
+COPY apps/mcp apps/mcp
+COPY packages/client packages/client
+COPY plugins/shelter plugins/shelter
+COPY .agents/plugins/marketplace.json .agents/plugins/marketplace.json
+COPY ops/build-marketplace.mjs ops/build-marketplace.mjs
+COPY LICENSE ./
 RUN npm run build
 RUN npm prune --omit=dev --ignore-scripts
 

@@ -1,4 +1,4 @@
-import type { Deployment, DeploymentLog, Domain, Project, TokenIdentity } from "./types.js";
+import type { Deployment, DeploymentLog, Domain, Project, TokenIdentity } from "@shelter/client/types";
 
 function text(value: unknown): string {
   if (value === null || value === undefined || value === "") return "—";

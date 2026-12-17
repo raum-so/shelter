@@ -1,3 +1,4 @@
+import { readResponse } from "./response.js";
 import { normalizeServerUrl, type Credentials } from "./config.js";
 
 export interface ApiErrorPayload {
@@ -37,7 +38,7 @@ export class ShelterClient {
   readonly #token: string;
   readonly #fetch: FetchImplementation;
 
-  constructor(credentials: Credentials, fetchImplementation: FetchImplementation = fetch) {
+  constructor(credentials: Credentials, fetchImplementation: FetchImplementation = fetch, private readonly maxResponseBytes?: number) {
     this.serverUrl = normalizeServerUrl(credentials.serverUrl);
     this.#token = credentials.token;
     this.#fetch = fetchImplementation;
@@ -83,12 +84,12 @@ export class ShelterClient {
     }
 
     if (!response.ok) {
-      const payload = await response.json().catch(() => null) as ApiErrorPayload | null;
+      const payload = await readResponse(response, 64 * 1024).then(text => JSON.parse(text)).catch(() => null) as ApiErrorPayload | null;
       throw new ApiError(response.status, payload, this.#token);
     }
     if (response.status === 204) return undefined as T;
     // A misconfigured server must not echo the bearer credential into agent output.
-    const text = (await response.text()).split(this.#token).join("[REDACTED]");
+    const text = (await readResponse(response, this.maxResponseBytes)).split(this.#token).join("[REDACTED]");
     try {
       return JSON.parse(text) as T;
     } catch {

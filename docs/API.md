@@ -29,7 +29,7 @@ The API currently follows the Shelter `1.0.0` contract. It is part of the MVP, s
 4. Give the token a purpose-specific name, choose its access level and expiration, then confirm with the current administrator password.
 5. Copy the secret immediately. Shelter stores only its hash and cannot show it again.
 
-Three access presets are available:
+Three personal access presets are available. [Agent access](#agent-access) is managed separately.
 
 | Preset | Scopes |
 | --- | --- |
@@ -54,7 +54,36 @@ curl --fail-with-body \
 
 Use HTTPS for every remote Shelter installation. Never put a token in a URL, command argument, repository, image, build log, or issue. Store CI tokens in the CI provider's encrypted secret store and prefer one token per automation.
 
-API-token requests do not use the browser's CSRF header. Browser sessions still require CSRF protection for mutations. Cloudflare and GitHub connection setup, access-token management, password changes, sign-out, server metrics, and project observability/runtime logs remain browser-session-only.
+API-token requests do not use the browser's CSRF header. Browser sessions still require CSRF protection for mutations. Cloudflare and GitHub connection setup, access-token management, password changes, sign-out and the full observability endpoints require a browser session. Agents have separate reduced diagnostics with explicit grants.
+
+## Agent access
+
+See [Shelter for Codex](CODEX.md) for the permission matrix and operator instructions. A token with `agent:read` has access to a filtered catalog, project details, deployment metadata and logs, PR preview metadata and project analysis. It cannot combine `agent:*` permissions with personal access scopes. The existing `GET /api/api-tokens/current` response includes `projectIds` and `instanceIds` for agents. The absence of a resource binding denies access.
+
+### Pair a client
+
+1. Send `POST /api/agents/devices` with an empty JSON object. The client keeps `device` private and displays `code` to the operator. Both expire after ten minutes. Do not put either in a URL.
+2. The operator opens `/settings/api?agent=pair`. The panel submits `POST /api/settings/api-tokens` with the authenticated session, CSRF header, password confirmation, `access: "agent"`, device name, expiry, chosen `projectIds`, `instanceIds`, `permissions` and `deviceCode`. This response has metadata only. Without a device code a manual grant returns its secret once.
+3. Poll `POST /api/agents/devices/exchange` with the private `device` in a JSON body at the advertised interval. A pending response contains `pending: true`. Approval returns `pending: false` and the bearer once. A revoked or expired request cannot be exchanged.
+
+The device endpoints are unauthenticated and rate-limited. They never authorize a grant themselves. The panel download at `GET /api/settings/agents/plugin` and grant management require an administrator session.
+
+### Read and change resources
+
+| Endpoint | Contract |
+| --- | --- |
+| `GET /api/deployments/{id}/logs` | Agent tail of 40 lines by default. Use `limit` from 1 to 100 and `after` to follow the cursor. Legacy cursors retain their original semantics. |
+| `GET /api/agents/projects/{id}/domains` | Project bindings, ownership and TLS state, public DNS instructions |
+| `GET /api/agents/projects/{id}/runtime` | Current active deployment, latest matching sample and bounded log tail with `agent:runtime` |
+| `GET /api/agents/host` | Reduced capacity sample with `agent:host` |
+| `GET /api/agents/supabase` and `GET /api/agents/supabase/{id}` | Selected instances, jobs and backups without credentials |
+| `POST /api/agents/plans` | Validate a typed action and return `id`, `action`, `target` and `expiresAt` |
+| `POST /api/agents/plans/{id}/execute` | Consume the plan once. Send `approved`, the exact `confirmation` when required and `value` only for an approved environment write. |
+| `GET /api/agents/plans/{id}` | Recover the state and a reduced result using the issuing token |
+
+The OpenAPI document contains all action variants in `AgentAction` and the decision in `AgentDecision`. A deployment request has `kind` set to `deploy` and a `projectId`. A cancellation or rollback also requires a `deploymentId`. The server verifies scope, resource ownership, expiration and the reviewed target before claiming a plan. The client is responsible for collecting a real human decision. An agent token itself conveys the listed permissions.
+
+A plan can be `pending`, `expired`, `executing`, `accepted`, `rejected` or `failed`. An accepted deployment or database job can still fail later. Use the returned identifier to monitor it. Never repeat an uncertain execute request. `PLAN_CHANGED` requires a new review. `PLAN_UNAVAILABLE` means the plan expired or was consumed. Each token may hold ten unexpired pending plans. Plan preparation and execution are each rate-limited to 15 requests per minute.
 
 ## Core workflows
 
@@ -256,8 +285,8 @@ domains and domain access, previews, and API discovery. `shelter api METHOD
 for a dedicated command. Use `--input -` for sensitive JSON over stdin.
 
 All requests retain the API's token scopes and session-only restrictions.
-Provider setup, API-token management, passwords, server metrics, and runtime
-observability still require the administrator panel. See the
+Provider setup, API-token management, passwords and full observability still
+require the administrator panel. Agent grants use separate diagnostic routes. See the
 [CLI guide](../apps/cli/README.md) for commands, exit behavior and agent examples.
 
 

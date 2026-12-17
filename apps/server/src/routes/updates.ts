@@ -12,7 +12,7 @@ export function registerUpdateRoutes(app: FastifyInstance, config: AppConfig, da
   app.addHook("onRequest", async (request) => {
     const pathname = request.url.split("?")[0]!;
     if (request.auth && !["GET", "HEAD", "OPTIONS"].includes(request.method)
-      && /^\/api\/(projects|deployments|uploads|settings)(\/|$)/.test(pathname)
+      && /^\/api\/(projects|deployments|uploads|settings|agents)(\/|$)/.test(pathname)
       && !pathname.startsWith("/api/settings/updates") && updatePending(config)) {
       throw conflict("A Shelter update is active. Try again after it finishes.", "UPDATE_BUSY");
     }

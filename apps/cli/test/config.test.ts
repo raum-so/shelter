@@ -9,7 +9,7 @@ import {
   readConfig,
   resolveCredentials,
   writeConfig
-} from "../src/config.js";
+} from "@shelter/client/config";
 
 const temporaryDirectories: string[] = [];
 const validToken = `shelter_pat_v1_${"A".repeat(43)}`;

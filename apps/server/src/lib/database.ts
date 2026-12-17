@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { agentSchema } from "./agent-schema.js";
 import { SUPABASE_SCHEMA } from "../services/supabase-store.js";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -639,6 +640,7 @@ export class Database {
       this.sqlite.exec("DROP TABLE api_tokens");
     }
     this.sqlite.exec(schema);
+    this.sqlite.transaction(() => this.sqlite.exec(agentSchema)).immediate();
     this.sqlite.transaction(() => {
       const columns = this.sqlite.pragma("table_info(external_domains)") as Array<{ name: string }>;
       if (!columns.some(column => column.name === "dns_mode")) {
@@ -3373,6 +3375,11 @@ export class Database {
         LIMIT -1 OFFSET ?
       )
     `).run(projectId, scope, keepDeployments);
+  }
+
+  latestDeploymentLogs(deploymentId: string, limit: number): DeploymentLogRow[] {
+    return (this.sqlite.prepare("SELECT * FROM deployment_logs WHERE deployment_id = ? ORDER BY id DESC LIMIT ?")
+      .all(deploymentId, limit) as DeploymentLogRow[]).reverse();
   }
 
   listLogs(deploymentId: string, after = 0, limit = 1000): DeploymentLogRow[] {

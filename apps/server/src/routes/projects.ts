@@ -1,3 +1,4 @@
+import { allowAgentRead, visibleProject, visibleProjects } from "../services/agent-read.js";
 import fs from "node:fs";
 import type { ExternalDomains } from "../services/external-domains.js";
 import type { FastifyInstance } from "fastify";
@@ -11,7 +12,7 @@ import { isValidStaticBasePath, STATIC_BASE_PATH_ERROR } from "../lib/static-bas
 import type { DeploymentRow, ProjectRow } from "../types/models.js";
 import { requireScopedAuth, requireScopedMutation, requireSessionMutationAuth } from "../services/auth.js";
 import type { CloudflareService } from "../services/cloudflare.js";
-import { ProjectDeletionService } from "../services/project-deletion.js";
+import type { ProjectDeletionService } from "../services/project-deletion.js";
 import { MAX_PROJECT_PREVIEW_BYTES, projectPreviewImagePath, projectPreviewState } from "../services/project-preview.js";
 import { panelHostnames } from "../services/panel-domains.js";
 import { reconcileRouting } from "../services/routing.js";
@@ -99,7 +100,7 @@ const CommonProjectSchema = z.object({
   })).max(200).default([])
 });
 
-const GitProjectSchema = CommonProjectSchema.extend({
+export const GitProjectSchema = CommonProjectSchema.extend({
   repositoryUrl: z.url(),
   branch: GitBranch.default("main")
 }).superRefine((value, context) => {
@@ -335,6 +336,198 @@ async function analyzeUploadedSource(archivePath: string): Promise<ProjectAnalys
   }
 }
 
+export function createGitProject(config: AppConfig, database: Database, body: unknown) {
+  const input = GitProjectSchema.parse(body);
+  assertStaticBasePathCompatible(input.staticBasePath, input.buildType);
+  const project = buildProject(config, database, input, {
+    source_type: "git",
+    repository_url: input.repositoryUrl,
+    repository_branch: input.branch,
+    source_archive: null
+  });
+  const environment = initialEnvironmentRows(config, project.id, input.environment);
+  const deployment = database.sqlite.transaction(() => {
+    database.createProject(project);
+    if (environment.length > 0) database.replaceEnvironment(project.id, environment);
+    return queueDeployment(database, project, input.branch);
+  })();
+  return { project, deployment };
+}
+
+export function deployCurrent(database: Database, projectId: string, body: unknown) {
+  const input = DeployProjectSchema.parse(body);
+  const queueCurrentSource = database.sqlite.transaction(() => {
+    let project = mutableProject(database, projectId);
+    const staticBasePath = input.staticBasePath === undefined ? project.static_base_path : input.staticBasePath;
+    assertStaticBasePathCompatible(staticBasePath, project.build_type);
+    if (database.hasActiveProductionDeployment(project.id)) {
+      throw conflict("Für dieses Projekt läuft bereits ein Deployment", "DEPLOYMENT_ACTIVE");
+    }
+    if (input.staticBasePath !== undefined) {
+      const updated = database.updateProject(project.id, { static_base_path: staticBasePath });
+      if (!updated) {
+        mutableProject(database, project.id);
+        throw conflict("Projektstatus hat sich während der Änderung geändert", "PROJECT_MUTATION_CONFLICT");
+      }
+      project = updated;
+    }
+    const sourceRef = project.source_type === "git" ? project.repository_branch : pathBase(project.source_archive);
+    return queueDeployment(database, project, sourceRef, true);
+  });
+  return queueCurrentSource.immediate();
+}
+
+export function replaceProductionEnvironment(config: AppConfig, database: Database, projectId: string, body: unknown) {
+  const project = mutableProject(database, projectId);
+  assertNoActiveDeployment(database, project.id);
+  const input = z.object({
+    variables: z.array(z.object({ key: z.string().min(1).max(100), value: z.string().max(65_536).optional() })).max(200)
+  }).parse(body);
+  const existing = new Map(database.listEnvironment(project.id).map((row) => [row.key, row]));
+  const seen = new Set<string>();
+  const now = new Date().toISOString();
+  const effectiveValues: Array<{ key: string; value: string }> = [];
+  const rows = input.variables.map((variable) => {
+    if (!validEnvironmentKey(variable.key)) throw badRequest(`Ungültiger Variablenname: ${variable.key}`, "INVALID_ENV_KEY");
+    if (reservedEnvironmentKeys.has(variable.key)) throw badRequest(`${variable.key} wird von Shelter verwaltet`, "RESERVED_ENV_KEY");
+    if (seen.has(variable.key)) throw badRequest(`Doppelter Variablenname: ${variable.key}`, "DUPLICATE_ENV_KEY");
+    seen.add(variable.key);
+    const previous = existing.get(variable.key);
+    if (variable.value === undefined && !previous) throw badRequest(`Wert für ${variable.key} fehlt`, "ENV_VALUE_REQUIRED");
+    effectiveValues.push({
+      key: variable.key,
+      value: variable.value ?? decryptString((previous as NonNullable<typeof previous>).encrypted_value, config.APP_SECRET)
+    });
+    return {
+      id: previous?.id ?? newId("env"),
+      project_id: project.id,
+      key: variable.key,
+      encrypted_value: variable.value === undefined ? (previous as NonNullable<typeof previous>).encrypted_value : encryptString(variable.value, config.APP_SECRET),
+      created_at: previous?.created_at ?? now,
+      updated_at: now
+    };
+  });
+  assertEnvironmentSize(effectiveValues);
+  if (!database.replaceEnvironmentForMutableProject(project.id, rows)) {
+    mutableProject(database, project.id);
+    assertNoActiveDeployment(database, project.id);
+    throw conflict("Projektstatus hat sich während der Änderung geändert", "PROJECT_MUTATION_CONFLICT");
+  }
+  return { environmentKeys: rows.map((row) => row.key) };
+}
+
+export async function addProjectDomain(
+  config: AppConfig, database: Database, cloudflare: CloudflareService, externalDomains: ExternalDomains,
+  projectId: string, body: unknown
+) {
+  const project = mutableProject(database, projectId);
+  const input = z.object({
+    hostname: z.string(),
+    connection: z.enum(["cloudflare", "external"]).default("cloudflare"),
+    zoneId: z.string().trim().min(1).max(128).optional()
+  }).strict().parse(body);
+  if (input.connection === "external") {
+    if (input.zoneId) throw badRequest("External domains use the configured SaaS zone", "VALIDATION");
+    return externalDomains.create(project.id, input.hostname);
+  }
+  const hostname = normalizeHostname(input.hostname);
+  if (hostname === cloudflare.externalDomainSettings().cnameTarget) throw conflict("This hostname is reserved", "DOMAIN_EXISTS");
+  if (database.sqlite.prepare("SELECT 1 FROM supabase_domains WHERE hostname = ?").get(hostname) || panelHostnames(database).includes(hostname)) {
+    throw new HttpError(409, "PANEL_DOMAIN", "Diese Domain ist für das Shelter-Panel reserviert");
+  }
+  const pending = database.createOrRetryPendingDomain({
+    id: newId("dom"),
+    project_id: project.id,
+    hostname,
+    zone_id: input.zoneId ?? null,
+    dns_record_id: null,
+    status: "pending" as const,
+    error: null,
+    created_at: new Date().toISOString()
+  });
+  if (pending.kind === "project_unavailable") {
+    mutableProject(database, project.id);
+    throw conflict("Projektstatus hat sich während der Domain-Anlage geändert", "PROJECT_MUTATION_CONFLICT");
+  }
+  if (pending.kind === "domain_exists") {
+    throw new HttpError(409, "DOMAIN_EXISTS", "Domain ist bereits einem Projekt zugeordnet");
+  }
+
+  let provisioned: { zoneId: string; recordId: string } | undefined;
+  try {
+    provisioned = await cloudflare.ensureDnsRecord(hostname, input.zoneId);
+    if (!database.activatePendingDomain(pending.domain.id, project.id, {
+      zone_id: provisioned.zoneId,
+      dns_record_id: provisioned.recordId
+    })) {
+      // If the local state cannot commit after Cloudflare succeeded, remove
+      // only the just-verified owned record instead of orphaning it.
+      await cloudflare.deleteDnsRecord(provisioned.zoneId, provisioned.recordId, hostname);
+      throw conflict("Domainstatus hat sich während der Einrichtung geändert", "DOMAIN_STATE_CONFLICT");
+    }
+  } catch (error) {
+    if (error instanceof HttpError && error.code === "ZONE_MISMATCH") {
+      database.deleteDomain(pending.domain.id);
+      throw error;
+    }
+    const message = error instanceof Error ? error.message : "Cloudflare DNS konnte nicht angelegt werden";
+    database.failPendingDomain(pending.domain.id, message, provisioned && {
+      zone_id: provisioned.zoneId,
+      dns_record_id: provisioned.recordId
+    });
+  }
+  reconcileRouting(config, database);
+  const created = database.getDomain(pending.domain.id);
+  return created && { id: created.id, hostname: created.hostname, status: created.status, error: created.error };
+}
+
+export async function removeProjectDomain(
+  config: AppConfig, database: Database, cloudflare: CloudflareService, externalDomains: ExternalDomains,
+  projectId: string, domainId: string
+) {
+  const project = mutableProject(database, projectId);
+  if (project.preview_deployments_enabled === 1 && project.preview_domain_id === domainId) {
+    throw conflict(
+      "Deaktiviere Pull-Request-Previews oder wähle zuerst eine andere Preview-Domain",
+      "PREVIEW_DOMAIN_IN_USE"
+    );
+  }
+  const externalDomain = database.getDomain(domainId);
+  if (externalDomain?.project_id === project.id && externalDomain.connection === "external") {
+    await externalDomains.remove(externalDomain.id);
+    return { ok: true };
+  }
+  const claimed = database.claimDomainDeletion(projectId, domainId);
+  if (claimed.kind === "project_unavailable") {
+    mutableProject(database, projectId);
+    throw conflict("Projektstatus hat sich während der Domain-Löschung geändert", "PROJECT_MUTATION_CONFLICT");
+  }
+  if (claimed.kind === "not_found") {
+    throw new HttpError(404, "NOT_FOUND", "Domain nicht gefunden");
+  }
+  if (claimed.kind === "domain_pending") {
+    throw new HttpError(409, "DOMAIN_MUTATION_ACTIVE", "Die Domain wird gerade verändert");
+  }
+  reconcileRouting(config, database);
+  try {
+    await cloudflare.deleteDnsRecord(
+      claimed.domain.zone_id,
+      claimed.domain.dns_record_id,
+      claimed.domain.hostname
+    );
+    database.deleteDomain(claimed.domain.id);
+  } catch (error) {
+    database.failPendingDomain(
+      claimed.domain.id,
+      error instanceof Error ? error.message : "Cloudflare DNS konnte nicht gelöscht werden"
+    );
+    reconcileRouting(config, database);
+    throw error;
+  }
+  reconcileRouting(config, database);
+  return { ok: true };
+}
+
 export function registerProjectRoutes(
   app: FastifyInstance,
   config: AppConfig,
@@ -342,10 +535,10 @@ export function registerProjectRoutes(
   uploads: UploadService,
   cloudflare: CloudflareService,
   github: GitHubService,
-  externalDomains: ExternalDomains
+  externalDomains: ExternalDomains,
+  projectDeletion: ProjectDeletionService
 ): void {
   database.recoverPendingDomains();
-  const projectDeletion = new ProjectDeletionService(config, database, cloudflare, externalDomains);
 
   app.get("/api/overview", { preHandler: requireScopedAuth("projects:read") }, async (_request, reply) => {
     reply.header("cache-control", "no-store");
@@ -392,18 +585,18 @@ export function registerProjectRoutes(
     };
   });
 
-  app.get("/api/projects", { preHandler: requireScopedAuth("projects:read") }, async () => ({
-    projects: database.listProjects().map((project) => presentApiProject(config,
+  app.get("/api/projects", { preHandler: allowAgentRead(database, "catalog") }, async (request) => ({
+    projects: visibleProjects(database, request).map((project) => visibleProject(request, presentApiProject(config,
       project,
       database.listDomains(project.id),
       projectDeployments(database, project, 1),
       undefined,
       database.getProjectDeletion(project.id)
-    ))
+    )))
   }));
 
   app.post<{ Body: unknown }>("/api/projects/analyze", {
-    preHandler: requireScopedAuth("projects:read"),
+    preHandler: allowAgentRead(database, "analysis"),
     bodyLimit: 4 * 1024 * 1024,
     config: { rateLimit: { max: 60, timeWindow: "1 minute" } }
   }, async (request, reply) => {
@@ -419,17 +612,17 @@ export function registerProjectRoutes(
     return { analysis: analyzeProjectFiles(input.files) };
   });
 
-  app.get<{ Params: { id: string } }>("/api/projects/:id", { preHandler: requireScopedAuth("projects:read") }, async (request, reply) => {
+  app.get<{ Params: { id: string } }>("/api/projects/:id", { preHandler: allowAgentRead(database, "project") }, async (request, reply) => {
     const project = database.getProject(request.params.id);
     if (!project) return reply.code(404).send({ error: "Projekt nicht gefunden", code: "NOT_FOUND" });
     return {
-      project: presentApiProject(config,
+      project: visibleProject(request, presentApiProject(config,
         project,
         database.listDomains(project.id),
         projectDeployments(database, project, 50),
         database.listEnvironment(project.id).map((entry) => entry.key),
         database.getProjectDeletion(project.id)
-      )
+      ))
     };
   });
 
@@ -460,20 +653,7 @@ export function registerProjectRoutes(
   });
 
   app.post<{ Body: unknown }>("/api/projects/git", { preHandler: requireScopedMutation("projects:write") }, async (request, reply) => {
-    const input = GitProjectSchema.parse(request.body);
-    assertStaticBasePathCompatible(input.staticBasePath, input.buildType);
-    const project = buildProject(config, database, input, {
-      source_type: "git",
-      repository_url: input.repositoryUrl,
-      repository_branch: input.branch,
-      source_archive: null
-    });
-    const environment = initialEnvironmentRows(config, project.id, input.environment);
-    const deployment = database.sqlite.transaction(() => {
-      database.createProject(project);
-      if (environment.length > 0) database.replaceEnvironment(project.id, environment);
-      return queueDeployment(database, project, input.branch);
-    })();
+    const { project, deployment } = createGitProject(config, database, request.body);
     await reply.code(201).send({ project: presentApiProject(config, project, [], [deployment]), deployment: presentDeployment(deployment) });
   });
 
@@ -752,26 +932,7 @@ export function registerProjectRoutes(
   });
 
   app.post<{ Params: { id: string }; Body: unknown }>("/api/projects/:id/deploy", { preHandler: requireScopedMutation("deployments:write") }, async (request, reply) => {
-    const input = DeployProjectSchema.parse(request.body);
-    const queueCurrentSource = database.sqlite.transaction(() => {
-      let project = mutableProject(database, request.params.id);
-      const staticBasePath = input.staticBasePath === undefined ? project.static_base_path : input.staticBasePath;
-      assertStaticBasePathCompatible(staticBasePath, project.build_type);
-      if (database.hasActiveProductionDeployment(project.id)) {
-        throw conflict("Für dieses Projekt läuft bereits ein Deployment", "DEPLOYMENT_ACTIVE");
-      }
-      if (input.staticBasePath !== undefined) {
-        const updated = database.updateProject(project.id, { static_base_path: staticBasePath });
-        if (!updated) {
-          mutableProject(database, project.id);
-          throw conflict("Projektstatus hat sich während der Änderung geändert", "PROJECT_MUTATION_CONFLICT");
-        }
-        project = updated;
-      }
-      const sourceRef = project.source_type === "git" ? project.repository_branch : pathBase(project.source_archive);
-      return queueDeployment(database, project, sourceRef, true);
-    });
-    const deployment = queueCurrentSource.immediate();
+    const deployment = deployCurrent(database, request.params.id, request.body);
     await reply.code(202).send({ deployment: presentDeployment(deployment) });
   });
 
@@ -792,151 +953,17 @@ export function registerProjectRoutes(
   });
 
   app.put<{ Params: { id: string }; Body: unknown }>("/api/projects/:id/environment", { preHandler: requireScopedMutation("environment:write") }, async (request, reply) => {
-    const project = mutableProject(database, request.params.id);
-    assertNoActiveDeployment(database, project.id);
-    const input = z.object({
-      variables: z.array(z.object({ key: z.string().min(1).max(100), value: z.string().max(65_536).optional() })).max(200)
-    }).parse(request.body);
-    const existing = new Map(database.listEnvironment(project.id).map((row) => [row.key, row]));
-    const seen = new Set<string>();
-    const now = new Date().toISOString();
-    const effectiveValues: Array<{ key: string; value: string }> = [];
-    const rows = input.variables.map((variable) => {
-      if (!validEnvironmentKey(variable.key)) throw badRequest(`Ungültiger Variablenname: ${variable.key}`, "INVALID_ENV_KEY");
-      if (reservedEnvironmentKeys.has(variable.key)) throw badRequest(`${variable.key} wird von Shelter verwaltet`, "RESERVED_ENV_KEY");
-      if (seen.has(variable.key)) throw badRequest(`Doppelter Variablenname: ${variable.key}`, "DUPLICATE_ENV_KEY");
-      seen.add(variable.key);
-      const previous = existing.get(variable.key);
-      if (variable.value === undefined && !previous) throw badRequest(`Wert für ${variable.key} fehlt`, "ENV_VALUE_REQUIRED");
-      effectiveValues.push({
-        key: variable.key,
-        value: variable.value ?? decryptString((previous as NonNullable<typeof previous>).encrypted_value, config.APP_SECRET)
-      });
-      return {
-        id: previous?.id ?? newId("env"),
-        project_id: project.id,
-        key: variable.key,
-        encrypted_value: variable.value === undefined ? (previous as NonNullable<typeof previous>).encrypted_value : encryptString(variable.value, config.APP_SECRET),
-        created_at: previous?.created_at ?? now,
-        updated_at: now
-      };
-    });
-    assertEnvironmentSize(effectiveValues);
-    if (!database.replaceEnvironmentForMutableProject(project.id, rows)) {
-      mutableProject(database, project.id);
-      assertNoActiveDeployment(database, project.id);
-      throw conflict("Projektstatus hat sich während der Änderung geändert", "PROJECT_MUTATION_CONFLICT");
-    }
-    return { environmentKeys: rows.map((row) => row.key) };
+    return replaceProductionEnvironment(config, database, request.params.id, request.body);
   });
 
   app.post<{ Params: { id: string }; Body: unknown }>("/api/projects/:id/domains", { preHandler: requireScopedMutation("domains:write") }, async (request, reply) => {
-    const project = mutableProject(database, request.params.id);
-    const input = z.object({
-      hostname: z.string(),
-      connection: z.enum(["cloudflare", "external"]).default("cloudflare"),
-      zoneId: z.string().trim().min(1).max(128).optional()
-    }).strict().parse(request.body);
-    if (input.connection === "external") {
-      if (input.zoneId) throw badRequest("External domains use the configured SaaS zone", "VALIDATION");
-      reply.header("cache-control", "no-store");
-      return reply.code(202).send({ domain: externalDomains.create(project.id, input.hostname) });
-    }
-    const hostname = normalizeHostname(input.hostname);
-    if (hostname === cloudflare.externalDomainSettings().cnameTarget) throw conflict("This hostname is reserved", "DOMAIN_EXISTS");
-    if (database.sqlite.prepare("SELECT 1 FROM supabase_domains WHERE hostname = ?").get(hostname) || panelHostnames(database).includes(hostname)) {
-      return reply.code(409).send({ error: "Diese Domain ist für das Shelter-Panel reserviert", code: "PANEL_DOMAIN" });
-    }
-    const pending = database.createOrRetryPendingDomain({
-      id: newId("dom"),
-      project_id: project.id,
-      hostname,
-      zone_id: input.zoneId ?? null,
-      dns_record_id: null,
-      status: "pending" as const,
-      error: null,
-      created_at: new Date().toISOString()
-    });
-    if (pending.kind === "project_unavailable") {
-      mutableProject(database, project.id);
-      throw conflict("Projektstatus hat sich während der Domain-Anlage geändert", "PROJECT_MUTATION_CONFLICT");
-    }
-    if (pending.kind === "domain_exists") {
-      return reply.code(409).send({ error: "Domain ist bereits einem Projekt zugeordnet", code: "DOMAIN_EXISTS" });
-    }
-
-    let provisioned: { zoneId: string; recordId: string } | undefined;
-    try {
-      provisioned = await cloudflare.ensureDnsRecord(hostname, input.zoneId);
-      if (!database.activatePendingDomain(pending.domain.id, project.id, {
-        zone_id: provisioned.zoneId,
-        dns_record_id: provisioned.recordId
-      })) {
-        // If the local state cannot commit after Cloudflare succeeded, remove
-        // only the just-verified owned record instead of orphaning it.
-        await cloudflare.deleteDnsRecord(provisioned.zoneId, provisioned.recordId, hostname);
-        throw conflict("Domainstatus hat sich während der Einrichtung geändert", "DOMAIN_STATE_CONFLICT");
-      }
-    } catch (error) {
-      if (error instanceof HttpError && error.code === "ZONE_MISMATCH") {
-        database.deleteDomain(pending.domain.id);
-        throw error;
-      }
-      const message = error instanceof Error ? error.message : "Cloudflare DNS konnte nicht angelegt werden";
-      database.failPendingDomain(pending.domain.id, message, provisioned && {
-        zone_id: provisioned.zoneId,
-        dns_record_id: provisioned.recordId
-      });
-    }
-    reconcileRouting(config, database);
-    const created = database.getDomain(pending.domain.id);
-    await reply.code(created?.status === "active" ? 201 : 202).send({
-      domain: created && { id: created.id, hostname: created.hostname, status: created.status, error: created.error }
-    });
+    const domain = await addProjectDomain(config, database, cloudflare, externalDomains, request.params.id, request.body);
+    reply.header("cache-control", "no-store");
+    await reply.code(domain?.status === "active" && !("external" in domain) ? 201 : 202).send({ domain });
   });
 
   app.delete<{ Params: { id: string; domainId: string } }>("/api/projects/:id/domains/:domainId", { preHandler: requireScopedMutation("domains:write") }, async (request, reply) => {
-    const project = mutableProject(database, request.params.id);
-    if (project.preview_deployments_enabled === 1 && project.preview_domain_id === request.params.domainId) {
-      throw conflict(
-        "Deaktiviere Pull-Request-Previews oder wähle zuerst eine andere Preview-Domain",
-        "PREVIEW_DOMAIN_IN_USE"
-      );
-    }
-    const externalDomain = database.getDomain(request.params.domainId);
-    if (externalDomain?.project_id === project.id && externalDomain.connection === "external") {
-      await externalDomains.remove(externalDomain.id);
-      return { ok: true };
-    }
-    const claimed = database.claimDomainDeletion(request.params.id, request.params.domainId);
-    if (claimed.kind === "project_unavailable") {
-      mutableProject(database, request.params.id);
-      throw conflict("Projektstatus hat sich während der Domain-Löschung geändert", "PROJECT_MUTATION_CONFLICT");
-    }
-    if (claimed.kind === "not_found") {
-      return reply.code(404).send({ error: "Domain nicht gefunden", code: "NOT_FOUND" });
-    }
-    if (claimed.kind === "domain_pending") {
-      return reply.code(409).send({ error: "Die Domain wird gerade verändert", code: "DOMAIN_MUTATION_ACTIVE" });
-    }
-    reconcileRouting(config, database);
-    try {
-      await cloudflare.deleteDnsRecord(
-        claimed.domain.zone_id,
-        claimed.domain.dns_record_id,
-        claimed.domain.hostname
-      );
-      database.deleteDomain(claimed.domain.id);
-    } catch (error) {
-      database.failPendingDomain(
-        claimed.domain.id,
-        error instanceof Error ? error.message : "Cloudflare DNS konnte nicht gelöscht werden"
-      );
-      reconcileRouting(config, database);
-      throw error;
-    }
-    reconcileRouting(config, database);
-    return { ok: true };
+    return removeProjectDomain(config, database, cloudflare, externalDomains, request.params.id, request.params.domainId);
   });
 
   app.put<{ Params: { id: string; domainId: string }; Body: unknown }>(

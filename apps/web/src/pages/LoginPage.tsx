@@ -1,3 +1,4 @@
+import { loginDestination } from '@/lib/login-destination';
 import { BrandFooter } from '@/components/BrandFooter';
 import { type FormEvent, useEffect, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -39,8 +40,7 @@ export function LoginPage() {
       } else {
         await queryClient.invalidateQueries({ queryKey: ['session'] });
       }
-      const from = (location.state as { from?: string } | null)?.from;
-      navigate(from && from !== '/login' ? from : '/', { replace: true });
+      navigate(loginDestination(location.state), { replace: true });
     },
   });
 

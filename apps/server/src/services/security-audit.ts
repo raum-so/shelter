@@ -1,5 +1,5 @@
 import type { Database } from "../lib/database.js";
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyRequest } from "fastify";
 import { newId } from "../lib/security.js";
 export function recordSecurityEvent(
   db: Database,
@@ -26,10 +26,21 @@ export function recordSecurityEvent(
     )
     .run();
 }
+// Completed actions are recorded before sending the response. A disconnected
+// client should still leave one event with the actual operation and resource.
+const recorded = new WeakSet<FastifyRequest>();
+export function recordAgentEvent(db: Database, request: FastifyRequest, operation: string, resource: string, status: number) {
+  const auth = request.auth;
+  if (auth?.kind !== "apiToken" || !auth.scopes.includes("agent:read")) return;
+  recordSecurityEvent(db, auth.user.id, `agent ${auth.apiTokenId} ${operation}`, resource, status);
+  recorded.add(request);
+}
+
 export function installSecurityAudit(app: FastifyInstance, db: Database) {
   app.addHook("onResponse", async (request, reply) => {
     const route = request.routeOptions.url;
     if (
+      recorded.has(request) ||
       !request.auth ||
       !route ||
       ["GET", "HEAD", "OPTIONS"].includes(request.method) ||
@@ -45,7 +56,9 @@ export function installSecurityAudit(app: FastifyInstance, db: Database) {
     recordSecurityEvent(
       db,
       request.auth.user.id,
-      `${request.method} ${route}`,
+      request.auth.kind === "apiToken" && request.auth.scopes.includes("agent:read")
+        ? `agent ${request.auth.apiTokenId} ${request.method} ${route}`
+        : `${request.method} ${route}`,
       resource,
       reply.statusCode,
     );

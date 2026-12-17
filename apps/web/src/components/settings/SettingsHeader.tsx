@@ -52,8 +52,8 @@ export function SettingsHeader({
     api: {
       title: 'API & CLI',
       description: t(
-        'Create and revoke access tokens for automations and the Shelter CLI.',
-        'Erstelle und widerrufe Zugriffstoken für Automationen und die Shelter CLI.',
+        'Connect AI agents and manage access for the CLI and automations.',
+        'Verbinde KI-Agenten und verwalte den Zugriff für die CLI und Automationen.',
       ),
     },
     security: {

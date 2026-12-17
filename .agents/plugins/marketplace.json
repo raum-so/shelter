@@ -1,0 +1,12 @@
+{
+  "name": "shelter-tools",
+  "interface": { "displayName": "Shelter" },
+  "plugins": [
+    {
+      "name": "shelter",
+      "source": { "source": "local", "path": "./plugins/shelter" },
+      "policy": { "installation": "AVAILABLE", "authentication": "ON_INSTALL" },
+      "category": "Developer Tools"
+    }
+  ]
+}
