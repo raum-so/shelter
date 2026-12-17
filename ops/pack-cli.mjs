@@ -16,8 +16,12 @@ const destination = resolve(process.argv[2] ?? join(root, "dist/cli"));
 const stage = await mkdtemp(join(tmpdir(), "shelter-cli-package-"));
 try {
   await mkdir(destination, { recursive: true });
-  await cp(join(root, "apps/cli/dist"), join(stage, "dist"), { recursive: true });
+  await mkdir(join(stage, "dist"));
+  for (const file of ["index.js", "index.js.map"]) {
+    await copyFile(join(root, "apps/cli/dist", file), join(stage, "dist", file));
+  }
   await cp(join(root, "apps/cli/src"), join(stage, "src"), { recursive: true });
+  await cp(join(root, "packages/client/src"), join(stage, "src"), { recursive: true });
   await copyFile(join(root, "apps/cli/README.md"), join(stage, "README.md"));
   await copyFile(join(root, "LICENSE"), join(stage, "LICENSE"));
   await writeFile(join(stage, "package.json"), `${JSON.stringify(manifest, null, 2)}\n`);

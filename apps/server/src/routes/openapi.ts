@@ -1,3 +1,4 @@
+import { agentApiPaths, agentApiSchemas, agentLogLimit } from "../services/agent-openapi.js";
 import { smtpOpenApiPaths } from "../services/smtp-openapi.js";
 import { supabaseOpenApiPaths } from "../services/supabase-openapi.js";
 import type { Database } from "../lib/database.js";
@@ -40,6 +41,7 @@ export function registerOpenApiRoutes(app: FastifyInstance, database: Database):
       servers: [{ url: "/", description: `This ${name} installation` }],
       tags: [
         { name: "System" },
+        { name: "Agents" },
         { name: "Projects" },
         { name: "Observability" },
         { name: "Deployments" },
@@ -49,6 +51,7 @@ export function registerOpenApiRoutes(app: FastifyInstance, database: Database):
         { name: "Supabase" }
       ],
       paths: {
+        ...agentApiPaths,
         ...supabaseOpenApiPaths,
         ...smtpOpenApiPaths,
         "/api/healthz": {
@@ -218,7 +221,7 @@ export function registerOpenApiRoutes(app: FastifyInstance, database: Database):
           get: { tags: ["Deployments"], summary: "Get deployment state", security: bearerSecurity, responses: { "200": { description: "Deployment detail" }, "404": errorResponse } }
         },
         "/api/deployments/{deploymentId}/logs": {
-          parameters: [{ $ref: "#/components/parameters/DeploymentId" }, { name: "after", in: "query", schema: { type: "integer", minimum: 0 } }],
+          parameters: [{ $ref: "#/components/parameters/DeploymentId" }, agentLogLimit, { name: "after", in: "query", schema: { type: "integer", minimum: 0 } }],
           get: { tags: ["Deployments"], summary: "Read deployment logs", security: bearerSecurity, responses: { "200": { description: "Logs and deployment state" }, "404": errorResponse } }
         },
         "/api/deployments/{deploymentId}/cancel": {
@@ -278,6 +281,7 @@ export function registerOpenApiRoutes(app: FastifyInstance, database: Database):
           DeploymentId: { name: "deploymentId", in: "path", required: true, schema: { type: "string", pattern: "^dep_" } }
         },
         schemas: {
+          ...agentApiSchemas,
           ProjectDomain: {
             type: "object", required: ["id", "hostname", "status", "connection"],
             properties: {

@@ -1,0 +1,44 @@
+{
+  "name": "@shelter/mcp",
+  "version": "0.1.0",
+  "description": "MCP server for self-hosted Shelter installations.",
+  "license": "AGPL-3.0-only",
+  "private": true,
+  "homepage": "https://shelter.host",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/raum-so/shelter.git",
+    "directory": "apps/mcp"
+  },
+  "bugs": {
+    "url": "https://github.com/raum-so/shelter/issues"
+  },
+  "type": "module",
+  "bin": {
+    "shelter-mcp": "dist/index.js"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "build": "tsc --noEmit && node build.mjs",
+    "check": "npm run typecheck && npm test && npm run build",
+    "prepack": "npm run build",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "start": "node dist/index.js"
+  },
+  "devDependencies": {
+    "@types/node": "^26.1.1",
+    "typescript": "^7.0.2",
+    "vitest": "^4.1.10",
+    "@shelter/client": "0.1.0",
+    "esbuild": "0.28.1",
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "zod": "^4.4.3"
+  }
+}

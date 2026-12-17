@@ -15,6 +15,7 @@ import { type FormEvent, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { api } from '@/api/client';
 import { NavigationGuard } from '@/components/NavigationGuard';
+import { AgentConnections } from '@/components/settings/AgentConnections';
 import { SettingsHeader } from '@/components/settings/SettingsHeader';
 import { Button, ErrorState, Field, SelectField, Skeleton } from '@/components/ui';
 import {
@@ -43,6 +44,7 @@ import {
 import { Empty, EmptyHeader, EmptyMedia, EmptyTitle, EmptyDescription } from '@/components/ui/empty';
 import { Separator } from '@/components/ui/separator';
 import { useI18n } from '@/i18n';
+import { copyText } from '@/lib/clipboard';
 import type { ApiTokenSummary } from '@/types';
 import { formatDate, formatRelative } from '@/utils/format';
 
@@ -61,23 +63,6 @@ const emptyForm: TokenForm = {
   expiresInDays: '90',
   currentPassword: '',
 };
-
-async function copyText(value: string): Promise<void> {
-  if (navigator.clipboard?.writeText) {
-    await navigator.clipboard.writeText(value);
-    return;
-  }
-  const input = document.createElement('textarea');
-  input.value = value;
-  input.setAttribute('readonly', '');
-  input.style.position = 'fixed';
-  input.style.opacity = '0';
-  document.body.append(input);
-  input.select();
-  const copied = document.execCommand('copy');
-  input.remove();
-  if (!copied) throw new Error('Clipboard unavailable');
-}
 
 function accessLabel(token: ApiTokenSummary, t: ReturnType<typeof useI18n>['t']) {
   if (token.scopes.includes('domains:write') && token.projectId) return t('Project domains', 'Projekt-Domains');
@@ -102,6 +87,7 @@ export function ApiSettingsPage() {
     staleTime: 15_000,
   });
 
+  const personal = tokens.data?.filter(token => !token.scopes.includes('agent:read')) ?? [];
   const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects });
   const revokeToken = useMutation({
     mutationFn: api.revokeApiToken,
@@ -194,6 +180,12 @@ export function ApiSettingsPage() {
       <SettingsHeader section="api" />
 
       <div className="grid max-w-6xl items-start gap-6 xl:grid-cols-[minmax(0,1fr)_21rem]">
+        <div className="grid min-w-0 gap-6">
+        <AgentConnections
+          revoke={id => revokeToken.mutate(id)}
+          revoking={revokeToken.isPending}
+          reveal={(token, secret) => { setCopyState('idle'); setRevealed({ token, secret }); }}
+        />
         <Card>
           <CardHeader className="border-b">
             <div>
@@ -298,7 +290,7 @@ export function ApiSettingsPage() {
                 action={<Button onClick={() => tokens.refetch()}>{t('Try again', 'Erneut versuchen')}</Button>}
               />
             </CardContent>
-          ) : (tokens.data?.length ?? 0) === 0 ? (
+          ) : personal.length === 0 ? (
             <CardContent>
               <Empty>
                 <EmptyHeader>
@@ -310,7 +302,7 @@ export function ApiSettingsPage() {
             </CardContent>
           ) : (
             <div className="divide-y">
-              {tokens.data?.map((token) => (
+              {personal.map((token) => (
                 <div key={token.id} className="grid gap-4 px-(--card-spacing) py-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
@@ -361,6 +353,7 @@ export function ApiSettingsPage() {
             </div>
           )}
         </Card>
+        </div>
 
         <div className="grid gap-4">
           <Card className="overflow-hidden">

@@ -9,6 +9,12 @@ The user-facing changes and upgrade instructions are in the
 [0.8.1 release notes](releases/0.8.1.md), and
 [0.8.2 release notes](releases/0.8.2.md).
 
+## Codex integration in development
+
+The plugin lives in `plugins/shelter`. The Git marketplace uses the separate `shelter-mcp` executable. `npm run build` embeds the bundled marketplace in the panel download. `npm run mcp:pack` prepares a standalone package, an offline ZIP and integrity metadata. These changes do not publish artifacts or change the root release version. See [the operator guide](CODEX.md) and [agent API](API.md#agent-access).
+
+Run `npm run check` for the permission and pairing tests, MCP protocol and HTTP transport tests, dashboard tests and the packaged stdio test against a real temporary API and SQLite database. With Codex CLI installed, `npm run test:codex` checks both marketplace variants in temporary profiles. The automated package and Codex tests stop at the durable deployment queue. Use disposable resources for worker, routing and provider acceptance. Never infer live provider acceptance from a local test.
+
 ## Release scope
 
 The release candidate combines the tested source installation's changes:

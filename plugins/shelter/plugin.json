@@ -1,0 +1,32 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "shelter",
+  "version": "0.1.0",
+  "description": "Deploy and troubleshoot applications on your own Shelter server.",
+  "author": { "name": "Shelter", "url": "https://shelter.host" },
+  "homepage": "https://shelter.host",
+  "repository": "https://github.com/raum-so/shelter",
+  "license": "AGPL-3.0-only",
+  "keywords": ["deployment", "self-hosted", "supabase", "mcp"],
+  "extensions": {
+    "com.openai": {
+      "onboardingSkill": "./skills/shelter-setup/SKILL.md",
+      "interface": {
+        "displayName": "Shelter",
+        "shortDescription": "Deploy and debug on your own VPS.",
+        "longDescription": "Connect a self-hosted Shelter installation, match this repository to a project, inspect failed builds and manage deployments, domains, previews and databases.",
+        "developerName": "Shelter",
+        "category": "Developer Tools",
+        "capabilities": ["Read", "Write"],
+        "websiteURL": "https://shelter.host",
+        "composerIcon": "./assets/icon.png",
+        "logo": "./assets/icon.png",
+        "defaultPrompt": [
+          "Connect my Shelter server and identify this repository.",
+          "Why did my last Shelter deployment fail?",
+          "Check this project and deploy it to Shelter."
+        ]
+      }
+    }
+  }
+}

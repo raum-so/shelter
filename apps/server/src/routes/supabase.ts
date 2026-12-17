@@ -45,7 +45,7 @@ const line = z
   .refine((value) => !/[\r\n\0]/.test(value));
 const httpsUrl = SupabaseSiteUrl;
 const params = z.object({ id: z.string().regex(/^sb_[a-f0-9]{32}$/) });
-const createSchema = z
+export const createSchema = z
   .object({
     name: line.min(2).max(80),
     apiHostname: z.string().min(1).max(253),
@@ -67,6 +67,103 @@ const createSchema = z
       .optional(),
   })
   .strict();
+
+export async function provisionSupabase(
+  config: AppConfig, db: Database, cloudflare: CloudflareService, store: SupabaseStore,
+  connections: SupabaseConnections, input: z.infer<typeof createSchema>
+) {
+  const siteUrl =
+    input.siteUrl ??
+    (input.connection
+      ? connections
+          .options()
+          .find((project) => project.id === input.connection!.projectId)
+          ?.website
+      : null);
+  if (!siteUrl)
+    throw badRequest("Choose the app website", "SITE_URL_REQUIRED");
+  const checkedSiteUrl = httpsUrl.parse(siteUrl);
+  const api = normalizeHostname(input.apiHostname),
+    studio = normalizeHostname(input.studioHostname);
+  if (api === studio)
+    throw badRequest(
+      "API and Studio need different hostnames",
+      "HOSTNAME_COLLISION",
+    );
+  for (const host of [api, studio]) {
+    if (panelHostnames(db).includes(host))
+      throw conflict("The panel hostname is reserved", "DOMAIN_EXISTS");
+    const available = await cloudflare.checkHostname(host);
+    if (!available.availability)
+      throw conflict("Hostname is unavailable", "DOMAIN_EXISTS");
+  }
+  if (!db.getSetting("cloudflare.tunnel_id"))
+    throw conflict(
+      "Configure the Cloudflare tunnel first",
+      "TUNNEL_NOT_CONFIGURED",
+    );
+  if (supabaseReadiness(db).status === "blocked") throw conflict("Server setup or capacity needs attention", "SUPABASE_PREFLIGHT_BLOCKED");
+  const source = input.smtpSource ?? (input.smtp ? "custom" : "global");
+  if (source === "custom" && !input.smtp)
+    throw badRequest(
+      "Custom SMTP credentials are required",
+      "SMTP_PASSWORD_REQUIRED",
+    );
+  if (source !== "custom" && input.smtp)
+    throw badRequest("SMTP credentials require custom mode", "VALIDATION");
+  const { password, ...smtp } = input.smtp ?? { password: undefined };
+  let settings: SupabaseSettings = {
+    functionsEnabled: true,
+    siteUrl: checkedSiteUrl,
+    redirectUrls: input.redirectUrls,
+    smtpSource: source,
+    ...(source === "custom"
+      ? { smtp: smtp as NonNullable<SupabaseSettings["smtp"]> }
+      : {}),
+  };
+  let smtpPassword = password;
+  if (source === "global") {
+    const global = new SmtpService(config, db).snapshot();
+    settings = withGlobalSmtp(settings, global);
+    settings.smtpAppliedRevision = settings.smtpRevision ?? null;
+    smtpPassword = global?.enabled ? global.password : undefined;
+  }
+  if (source === "custom" && input.smtp) {
+    await new SmtpService(config, db).verifyConnection(input.smtp);
+  }
+  const secrets = createSupabaseSecrets(smtpPassword);
+  const now = new Date().toISOString();
+  const instance: SupabaseInstance = {
+    id: newId("sb"),
+    name: input.name,
+    version: SUPABASE_VERSION,
+    api_hostname: api,
+    studio_hostname: studio,
+    settings_json: JSON.stringify(settings),
+    encrypted_secrets: encryptString(
+      JSON.stringify(secrets),
+      config.APP_SECRET,
+    ),
+    generation: newId("gen"),
+    status: "queued",
+    database_port: null,
+    error: null,
+    created_at: now,
+    updated_at: now,
+  };
+  const job = db.sqlite
+    .transaction(() => {
+      const job = store.create(instance);
+      if (input.connection)
+        connections.reserve(instance.id, {
+          ...input.connection,
+          siteUrl: checkedSiteUrl,
+        });
+      return job;
+    })
+    .immediate();
+  return { job, instance };
+}
 
 export function registerSupabaseRoutes(
   app: FastifyInstance,
@@ -146,96 +243,7 @@ export function registerSupabaseRoutes(
         await requireScopedAuth("environment:write")(request, reply);
         if (reply.sent) return;
       }
-      const siteUrl =
-        input.siteUrl ??
-        (input.connection
-          ? connections
-              .options()
-              .find((project) => project.id === input.connection!.projectId)
-              ?.website
-          : null);
-      if (!siteUrl)
-        throw badRequest("Choose the app website", "SITE_URL_REQUIRED");
-      const checkedSiteUrl = httpsUrl.parse(siteUrl);
-      const api = normalizeHostname(input.apiHostname),
-        studio = normalizeHostname(input.studioHostname);
-      if (api === studio)
-        throw badRequest(
-          "API and Studio need different hostnames",
-          "HOSTNAME_COLLISION",
-        );
-      for (const host of [api, studio]) {
-        if (panelHostnames(db).includes(host))
-          throw conflict("The panel hostname is reserved", "DOMAIN_EXISTS");
-        const available = await cloudflare.checkHostname(host);
-        if (!available.availability)
-          throw conflict("Hostname is unavailable", "DOMAIN_EXISTS");
-      }
-      if (!db.getSetting("cloudflare.tunnel_id"))
-        throw conflict(
-          "Configure the Cloudflare tunnel first",
-          "TUNNEL_NOT_CONFIGURED",
-        );
-      if (supabaseReadiness(db).status === "blocked") throw conflict("Server setup or capacity needs attention", "SUPABASE_PREFLIGHT_BLOCKED");
-      const source = input.smtpSource ?? (input.smtp ? "custom" : "global");
-      if (source === "custom" && !input.smtp)
-        throw badRequest(
-          "Custom SMTP credentials are required",
-          "SMTP_PASSWORD_REQUIRED",
-        );
-      if (source !== "custom" && input.smtp)
-        throw badRequest("SMTP credentials require custom mode", "VALIDATION");
-      const { password, ...smtp } = input.smtp ?? { password: undefined };
-      let settings: SupabaseSettings = {
-        functionsEnabled: true,
-        siteUrl: checkedSiteUrl,
-        redirectUrls: input.redirectUrls,
-        smtpSource: source,
-        ...(source === "custom"
-          ? { smtp: smtp as NonNullable<SupabaseSettings["smtp"]> }
-          : {}),
-      };
-      let smtpPassword = password;
-      if (source === "global") {
-        const global = new SmtpService(config, db).snapshot();
-        settings = withGlobalSmtp(settings, global);
-        settings.smtpAppliedRevision = settings.smtpRevision ?? null;
-        smtpPassword = global?.enabled ? global.password : undefined;
-      }
-      if (source === "custom" && input.smtp) {
-        await new SmtpService(config, db).verifyConnection(input.smtp);
-      }
-      const secrets = createSupabaseSecrets(smtpPassword);
-      const now = new Date().toISOString();
-      const instance: SupabaseInstance = {
-        id: newId("sb"),
-        name: input.name,
-        version: SUPABASE_VERSION,
-        api_hostname: api,
-        studio_hostname: studio,
-        settings_json: JSON.stringify(settings),
-        encrypted_secrets: encryptString(
-          JSON.stringify(secrets),
-          config.APP_SECRET,
-        ),
-        generation: newId("gen"),
-        status: "queued",
-        database_port: null,
-        error: null,
-        created_at: now,
-        updated_at: now,
-      };
-      const job = db.sqlite
-        .transaction(() => {
-          const job = store.create(instance);
-          if (input.connection)
-            connections.reserve(instance.id, {
-              ...input.connection,
-              siteUrl: checkedSiteUrl,
-            });
-          return job;
-        })
-        .immediate();
+      const { job, instance } = await provisionSupabase(config, db, cloudflare, store, connections, input);
       reply.header("cache-control", "no-store");
       return reply
         .code(202)
