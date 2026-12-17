@@ -1,5 +1,7 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
+import type { AppConfig } from "../config.js";
+import { claimAgentAuthorization } from "./agent-oauth.js";
 import type { Database } from "../lib/database.js";
 import { agentScopes } from "../types/models.js";
 import { agentResources, isAgent } from "../services/agent-access.js";
@@ -19,7 +21,10 @@ const CreateApiTokenSchema = z.object({
   access: z.enum(["read", "write", "domains", "agent"]).default("write"),
   projectIds: z.array(z.string().regex(/^prj_[a-f0-9]{32}$/)).max(50).optional(),
   instanceIds: z.array(z.string().regex(/^sb_[a-f0-9]{32}$/)).max(50).optional(),
+  allProjects: z.boolean().optional(),
+  allInstances: z.boolean().optional(),
   permissions: z.array(z.enum(agentScopes)).max(agentScopes.length).optional(),
+  oauthRequest: z.string().regex(/^oauth_[a-f0-9]{32}$/).optional(),
   deviceCode: z.string().trim().toUpperCase().regex(/^[A-F0-9]{10}$/).optional(),
   projectId: z.string().min(1).max(128).optional(),
   expiresInDays: z.number().int().min(1).max(365).default(90),
@@ -60,7 +65,7 @@ function preventCaching(reply: FastifyReply): void {
   reply.header("pragma", "no-cache");
 }
 
-export function registerApiTokenRoutes(app: FastifyInstance, database: Database): void {
+export function registerApiTokenRoutes(app: FastifyInstance, database: Database, config: AppConfig): void {
   app.get("/api/settings/api-tokens", { preHandler: requireSessionAuth }, async (request, reply) => {
     const authentication = sessionAuthentication(request);
     preventCaching(reply);
@@ -81,15 +86,19 @@ export function registerApiTokenRoutes(app: FastifyInstance, database: Database)
     }
     if (input.access !== "domains" && input.projectId) throw badRequest("Project restriction requires domain access", "VALIDATION");
     const isAgentToken = input.access === "agent";
-    if (!isAgentToken && (input.permissions || input.projectIds || input.instanceIds || input.deviceCode)) {
+    if (!isAgentToken && (input.permissions || input.projectIds || input.instanceIds || input.deviceCode || input.oauthRequest || input.allProjects !== undefined || input.allInstances !== undefined)) {
       throw badRequest("Select agent access for agent permissions.", "VALIDATION");
     }
+    if (input.deviceCode && input.oauthRequest) throw badRequest("Choose a single authorization method.", "VALIDATION");
     const projects = new Set(input.projectIds);
     const instances = new Set(input.instanceIds);
     const scopes: ApiTokenScope[] = input.access === "agent"
       ? [...new Set<ApiTokenScope>(["agent:read", ...(input.permissions ?? [])])]
       : scopesForAccess(input.access);
-    if (isAgentToken && !projects.size && !instances.size && !scopes.includes("agent:create") && !scopes.includes("agent:host")) {
+    if ((input.allProjects && projects.size) || (input.allInstances && instances.size)) {
+      throw badRequest("Choose either all resources or a list of IDs for each resource type.", "VALIDATION");
+    }
+    if (isAgentToken && !input.allProjects && !input.allInstances && !projects.size && !instances.size && !scopes.includes("agent:create") && !scopes.includes("agent:host")) {
       throw badRequest("Choose a project or instance.", "PROJECT_REQUIRED");
     }
     if (scopes.includes("agent:create") && !scopes.includes("agent:deploy")) {
@@ -109,6 +118,7 @@ export function registerApiTokenRoutes(app: FastifyInstance, database: Database)
       }
       const tokenId = newId("tok");
       const device = input.deviceCode ? claimDevice(database, input.deviceCode, tokenId) : undefined;
+      const oauth = input.oauthRequest ? claimAgentAuthorization(config, database, input.oauthRequest, tokenId) : undefined;
       const issued = issueApiToken();
       const now = new Date();
       const row: ApiTokenRow = {
@@ -116,8 +126,8 @@ export function registerApiTokenRoutes(app: FastifyInstance, database: Database)
         user_id: authentication.user.id,
         project_id: input.access === "domains" ? input.projectId! : null,
         name: input.name,
-        token_hash: device?.hash ?? hashApiToken(issued.token),
-        token_hint: device?.hint ?? issued.hint,
+        token_hash: oauth?.hash ?? device?.hash ?? hashApiToken(issued.token),
+        token_hint: oauth?.hint ?? device?.hint ?? issued.hint,
         scopes_json: JSON.stringify(scopes),
         expires_at: new Date(now.getTime() + input.expiresInDays * 24 * 60 * 60_000).toISOString(),
         last_used_at: null,
@@ -126,10 +136,15 @@ export function registerApiTokenRoutes(app: FastifyInstance, database: Database)
         updated_at: now.toISOString()
       };
       database.createApiToken(row);
+      if (input.allProjects || input.allInstances) {
+        database.sqlite.prepare("INSERT INTO agent_resource_policies(token_id,all_projects,all_instances) VALUES(?,?,?)")
+          .run(row.id, Number(Boolean(input.allProjects)), Number(Boolean(input.allInstances)));
+      }
       for (const id of projects) database.sqlite.prepare("INSERT INTO agent_projects VALUES(?,?)").run(row.id, id);
       for (const id of instances) database.sqlite.prepare("INSERT INTO agent_instances VALUES(?,?)").run(row.id, id);
       device?.bind();
-      return { apiToken: presentApiToken(database, row), ...(device ? {} : { secret: issued.token }) };
+      oauth?.bind();
+      return { apiToken: presentApiToken(database, row), ...(oauth ? { oauthCallback: oauth.callback } : device ? {} : { secret: issued.token }) };
     }).immediate();
     preventCaching(reply);
     return reply.code(201).send(result);

@@ -58,8 +58,9 @@ export function registerAgentDiagnostics(app: FastifyInstance, config: AppConfig
   app.get("/api/agents/supabase", bounded, async (request, reply) => {
     const { apiTokenId } = agentOnly(request);
     reply.header("cache-control", "no-store");
-    return { instances: agentResources(db, apiTokenId).instanceIds.map(id => {
-      const { name, version, status, api_hostname } = store.get(id);
+    const { instanceIds, allInstances } = agentResources(db, apiTokenId);
+    const instances = allInstances ? store.list() : instanceIds.map(id => store.get(id));
+    return { instances: instances.map(({ id, name, version, status, api_hostname }) => {
       return { id, name, version, status, apiHostname: api_hostname };
     }) };
   });

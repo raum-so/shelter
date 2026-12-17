@@ -14,11 +14,11 @@ Use a trusted Shelter build that includes **Settings → API & CLI → AI agents
    codex plugin add shelter@shelter-tools
    ```
 
-3. Start a new Codex chat in your repository. Ask “Connect Shelter and identify this repository.” Check the origin shown in the native dialog. Use the root HTTPS origin of your panel. Plain HTTP is allowed only on loopback.
-4. Choose how to authenticate.
-   - **Existing scoped token**. Select the corresponding option in the connection dialog. Enter the token only in the separate hidden desktop prompt on macOS or Linux with Zenity. This path needs no browser. An existing Shelter CLI login is also recognized automatically.
-   - **Device pairing**. Open the address displayed by the plugin yourself. Sign in, enter the ten-character code and choose the projects, Supabase instances, permissions and expiry. Confirm with your current administrator password in Shelter. Return to the plugin and accept the pairing prompt. The code expires after ten minutes. If a client times out sooner, start a new pairing and revoke any unused grant.
-5. Check `shelter_whoami`. Refresh MCP discovery or start a new chat if your client cached the initial tool list. Start with **Observer** on one project.
+3. Start a Codex chat and ask it to connect to your trusted panel, for example “Connect Shelter at https://panel.example.com.” The plugin opens the Shelter sign-in page on macOS and Linux desktops. Check that the browser shows your installation.
+4. Sign in if prompted. On the consent screen select projects and databases, or explicitly grant all current and future resources of either type. Choose permissions and confirm with your administrator password in Shelter. Codex receives the authorization automatically.
+5. Return to Codex and ask it to list projects. If the browser was closed during sign-in, ask Codex to restart the connection. Refresh MCP discovery or start a new chat if your client cached the initial tool list.
+
+Browser sign-in starts from the Codex chat and does not require the MCP approval dialog. Mutation tools still require interactive confirmation. The legacy device-code and hidden token options remain available through the interactive form. The CLI login is also recognized automatically. Use a new agent grant to change permissions.
 
 Only pair a code from a session you started. Never send a token, password, pairing code, variable value or session cookie in chat. Do not authorize a server address supplied by an untrusted repository.
 
@@ -59,7 +59,7 @@ Analysis sends supported relative paths, a reduced dependency and script invento
 
 ## Permissions
 
-An agent receives `agent:read` and only the extra permissions selected during setup. A grant initially names up to 50 projects and 50 instances. An empty list grants no access to existing resources of that type. New resources created through this grant are added to it. Grants expire in 1–365 days. The wizard defaults to 30 days.
+An agent receives `agent:read` and only the extra permissions selected during setup. A grant initially names up to 50 projects and 50 instances. An empty list grants no access to existing resources of that type. New resources created through this grant are added to it. The administrator can instead choose **All current and future projects**, **All current and future databases**, or both. These independent choices are checked at request time and only expand resource visibility. They leave the action permissions and expiry unchanged. Grants expire in 1–365 days. The wizard defaults to 30 days.
 
 | Profile | Included permissions |
 | --- | --- |

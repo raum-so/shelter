@@ -28,7 +28,9 @@ export function allowAgentRead(db: Database, target: "catalog" | "analysis" | "p
 
 export function visibleProjects(db: Database, request: FastifyRequest) {
   if (!isAgent(request)) return db.listProjects();
-  const ids = new Set(agentResources(db, agentOnly(request).apiTokenId).projectIds);
+  const { projectIds, allProjects } = agentResources(db, agentOnly(request).apiTokenId);
+  if (allProjects) return db.listProjects();
+  const ids = new Set(projectIds);
   return db.listProjects().filter(row => ids.has(row.id));
 }
 

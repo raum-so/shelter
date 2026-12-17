@@ -23,7 +23,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function panel(pair = true, tokens: ApiTokenSummary[] = []) {
+function panel(pair = true, tokens: ApiTokenSummary[] = [], initialPath?: string) {
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   const user = userEvent.setup();
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
@@ -36,7 +36,7 @@ function panel(pair = true, tokens: ApiTokenSummary[] = []) {
   const reveal = vi.fn();
   const revoke = vi.fn();
   render(<QueryClientProvider client={client}>
-    <MemoryRouter initialEntries={[pair ? '/settings/api?agent=pair' : '/settings/api']}>
+    <MemoryRouter initialEntries={[initialPath ?? (pair ? '/settings/api?agent=pair' : '/settings/api')]}>
       <I18nProvider>
         <AgentConnections revoke={revoke} revoking={false} reveal={reveal} />
       </I18nProvider>
@@ -52,6 +52,27 @@ it('copies only the two installation commands and links the local marketplace do
   expect(screen.getByRole('link', { name: 'Download plugin' }).getAttribute('href')).toBe('/api/settings/agents/plugin');
   await click('Copy commands');
   expect(await navigator.clipboard.readText()).toBe('codex plugin marketplace add .\ncodex plugin add shelter@shelter-tools');
+});
+
+it('opens browser consent directly and reviews both future access grants independently', async () => {
+  const requestId = 'oauth_' + '1'.repeat(32);
+  const { user, click, grant } = panel(false, [], '/settings/api?agent=oauth&request=' + requestId);
+  expect(screen.queryByLabelText('Pairing code')).toBeNull();
+  const projects = screen.getByRole('checkbox', { name: 'All current and future projects' });
+  const databases = screen.getByRole('checkbox', { name: 'All current and future databases' });
+  expect(projects.getAttribute('aria-checked')).toBe('false');
+  expect(databases.getAttribute('aria-checked')).toBe('false');
+  await user.click(projects);
+  expect(databases.getAttribute('aria-checked')).toBe('false');
+  await user.click(databases);
+  expect(projects.getAttribute('aria-checked')).toBe('true');
+  expect(databases.getAttribute('aria-checked')).toBe('true');
+  expect(screen.queryByRole('button', { name: 'Continue' })).toBeNull();
+  await user.type(screen.getByLabelText('Current administrator password'), crypto.randomUUID());
+  await click('Grant access');
+  expect(grant.mock.calls[0]?.[0]).toMatchObject({
+    oauthRequest: requestId, allProjects: true, allInstances: true, projectIds: [], instanceIds: [], permissions: []
+  });
 });
 
 it('opens the pairing link with no write grants and shares only selected resources', async () => {

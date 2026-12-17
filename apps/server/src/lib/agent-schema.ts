@@ -1,5 +1,10 @@
 // Absence of a grant always means no access, including after a project is deleted.
 export const agentSchema = `
+CREATE TABLE IF NOT EXISTS agent_resource_policies (
+  token_id TEXT PRIMARY KEY REFERENCES api_tokens(id) ON DELETE CASCADE,
+  all_projects INTEGER NOT NULL CHECK(all_projects IN (0,1)),
+  all_instances INTEGER NOT NULL CHECK(all_instances IN (0,1))
+);
 CREATE TABLE IF NOT EXISTS agent_projects (
   token_id TEXT NOT NULL REFERENCES api_tokens(id) ON DELETE CASCADE,
   project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
@@ -18,6 +23,16 @@ CREATE TABLE IF NOT EXISTS agent_devices (
   expires_at TEXT NOT NULL,
   token_id TEXT REFERENCES api_tokens(id) ON DELETE CASCADE
 );
+CREATE TABLE IF NOT EXISTS agent_oauth_requests (
+  id TEXT PRIMARY KEY,
+  redirect_uri TEXT NOT NULL,
+  state TEXT NOT NULL,
+  challenge TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  token_id TEXT REFERENCES api_tokens(id) ON DELETE CASCADE,
+  code_hash TEXT UNIQUE
+);
+CREATE INDEX IF NOT EXISTS agent_oauth_requests_expiry ON agent_oauth_requests(expires_at);
 CREATE INDEX IF NOT EXISTS agent_devices_expiry ON agent_devices(expires_at);
 CREATE TABLE IF NOT EXISTS agent_requests (
   id TEXT PRIMARY KEY,
