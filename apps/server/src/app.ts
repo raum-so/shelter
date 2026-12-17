@@ -21,6 +21,7 @@ import { registerAgentActions } from "./routes/agent-actions.js";
 import { ProjectDeletionService } from "./services/project-deletion.js";
 import { registerAgentDiagnostics } from "./routes/agent-diagnostics.js";
 import { registerDeviceRoutes } from "./routes/agent-devices.js";
+import { registerAgentOAuth } from "./routes/agent-oauth.js";
 import { registerApiTokenRoutes } from "./routes/api-tokens.js";
 import { registerOpenApiRoutes } from "./routes/openapi.js";
 import { registerGithubRoutes } from "./routes/github.js";
@@ -123,7 +124,8 @@ export async function createApp(config: AppConfig, database = new Database(confi
   registerAuthRoutes(app, config, database);
   registerSiteAccessRoutes(app, config, database);
   registerOpenApiRoutes(app, database);
-  registerApiTokenRoutes(app, database);
+  registerApiTokenRoutes(app, database, config);
+  registerAgentOAuth(app, config, database);
   registerDeviceRoutes(app, config, database);
   registerAgentDiagnostics(app, config, database, externalDomains);
   registerUploadRoutes(app, uploads);

@@ -58,15 +58,21 @@ API-token requests do not use the browser's CSRF header. Browser sessions still 
 
 ## Agent access
 
-See [Shelter for Codex](CODEX.md) for the permission matrix and operator instructions. A token with `agent:read` has access to a filtered catalog, project details, deployment metadata and logs, PR preview metadata and project analysis. It cannot combine `agent:*` permissions with personal access scopes. The existing `GET /api/api-tokens/current` response includes `projectIds` and `instanceIds` for agents. The absence of a resource binding denies access.
+See [Shelter for Codex](CODEX.md) for the permission matrix and operator instructions. A token with `agent:read` has access to a filtered catalog, project details, deployment metadata and logs, PR preview metadata and project analysis. It cannot combine `agent:*` permissions with personal access scopes. The existing `GET /api/api-tokens/current` response includes `projectIds` and `instanceIds` for agents. Access requires a resource binding or an explicit grant covering all resources of that type.
 
 ### Pair a client
 
 1. Send `POST /api/agents/devices` with an empty JSON object. The client keeps `device` private and displays `code` to the operator. Both expire after ten minutes. Do not put either in a URL.
-2. The operator opens `/settings/api?agent=pair`. The panel submits `POST /api/settings/api-tokens` with the authenticated session, CSRF header, password confirmation, `access: "agent"`, device name, expiry, chosen `projectIds`, `instanceIds`, `permissions` and `deviceCode`. This response has metadata only. Without a device code a manual grant returns its secret once.
+2. The operator opens `/settings/api?agent=pair`. The panel submits `POST /api/settings/api-tokens` with the authenticated session, CSRF header, password confirmation, `access: "agent"`, device name, expiry, chosen `projectIds`, `instanceIds`, `permissions` and `deviceCode`. This response has metadata only. A manual grant returns its secret once.
 3. Poll `POST /api/agents/devices/exchange` with the private `device` in a JSON body at the advertised interval. A pending response contains `pending: true`. Approval returns `pending: false` and the bearer once. A revoked or expired request cannot be exchanged.
 
 The device endpoints are unauthenticated and rate-limited. They never authorize a grant themselves. The panel download at `GET /api/settings/agents/plugin` and grant management require an administrator session.
+
+### Browser authorization for the Codex desktop plugin
+
+The fixed public client ID is `shelter-codex`. The plugin opens `GET /api/agents/oauth/authorize` with its random state, S256 challenge and an ephemeral HTTP callback on `127.0.0.1`. The panel redirects the browser to the consent screen. The existing session and CSRF protected grant endpoint takes `oauthRequest` in place of `deviceCode`. On approval it returns the callback for browser navigation. The plugin exchanges the single-use authorization code for a scoped bearer at `POST /api/agents/oauth/token` using OAuth form encoding, PKCE and the exact callback URI. No client secret is needed.
+
+Set `allProjects` and `allInstances` independently on an agent grant to include future resources. Omit the list or send an empty list for a category where you enable its all-resources flag. Each flag and the explicit lists remain visible in token metadata.
 
 ### Read and change resources
 

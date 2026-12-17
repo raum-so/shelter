@@ -22,22 +22,30 @@ export function validAgentScopes(scopes: ApiTokenScope[]) {
   return count === 0 || (count === scopes.length && scopes.includes("agent:read"));
 }
 
+export function agentResourcePolicy(db: Database, tokenId: string) {
+  const policy = db.sqlite.prepare("SELECT all_projects, all_instances FROM agent_resource_policies WHERE token_id=?")
+    .get(tokenId) as { all_projects: number; all_instances: number } | undefined;
+  return { allProjects: policy?.all_projects === 1, allInstances: policy?.all_instances === 1 };
+}
+
 export function agentResources(db: Database, tokenId: string) {
   const projectIds = db.sqlite.prepare("SELECT project_id FROM agent_projects WHERE token_id=? ORDER BY project_id")
     .pluck().all(tokenId) as string[];
   const instanceIds = db.sqlite.prepare("SELECT instance_id FROM agent_instances WHERE token_id=? ORDER BY instance_id")
     .pluck().all(tokenId) as string[];
-  return { projectIds, instanceIds };
+  return { projectIds, instanceIds, ...agentResourcePolicy(db, tokenId) };
 }
 
 export function assertProjectGrant(db: Database, tokenId: string, projectId: string) {
-  if (!db.sqlite.prepare("SELECT 1 FROM agent_projects WHERE token_id=? AND project_id=?").get(tokenId, projectId)) {
+  if (!agentResourcePolicy(db, tokenId).allProjects &&
+      !db.sqlite.prepare("SELECT 1 FROM agent_projects WHERE token_id=? AND project_id=?").get(tokenId, projectId)) {
     throw new HttpError(403, "INSUFFICIENT_SCOPE", "This project is outside the agent grant.");
   }
 }
 
 export function assertInstanceGrant(db: Database, tokenId: string, instanceId: string) {
-  if (!db.sqlite.prepare("SELECT 1 FROM agent_instances WHERE token_id=? AND instance_id=?").get(tokenId, instanceId)) {
+  if (!agentResourcePolicy(db, tokenId).allInstances &&
+      !db.sqlite.prepare("SELECT 1 FROM agent_instances WHERE token_id=? AND instance_id=?").get(tokenId, instanceId)) {
     throw new HttpError(403, "INSUFFICIENT_SCOPE", "This instance is outside the agent grant.");
   }
 }

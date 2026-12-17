@@ -56,6 +56,8 @@ export type ApiTokenScope =
   | 'environment:write';
 
 export interface ApiTokenSummary {
+  allProjects?: boolean;
+  allInstances?: boolean;
   projectIds?: string[];
   instanceIds?: string[];
   projectId?: string | null;
@@ -79,6 +81,9 @@ export interface CreateApiTokenInput {
 export interface AgentGrantInput extends Omit<CreateApiTokenInput, 'access' | 'projectId'> {
   access: 'agent';
   deviceCode?: string;
+  oauthRequest?: string;
+  allProjects?: boolean;
+  allInstances?: boolean;
   projectIds: string[];
   instanceIds: string[];
   permissions: AgentScope[];

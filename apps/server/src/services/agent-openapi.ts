@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { agentAuthorizationExchange, agentAuthorizationQuery } from "../routes/agent-oauth.js";
 import { agentAction, decisionSchema } from "./agent-plans.js";
 
 const security = [{ bearerAuth: [] }];
@@ -28,6 +29,23 @@ export const agentLogLimit = {
 };
 
 export const agentApiPaths = {
+  "/api/agents/oauth/authorize": {
+    get: {
+      tags: ["Agents"], summary: "Start Codex desktop browser authorization with S256 PKCE", security: [],
+      parameters: Object.entries(agentAuthorizationQuery.shape).map(([name, schema]) =>
+        ({ name, in: "query", required: true, schema: input(schema) })),
+      responses: { "302": { description: "Redirect to the authenticated Shelter consent screen" }, ...errors }
+    }
+  },
+  "/api/agents/oauth/token": {
+    post: {
+      tags: ["Agents"], summary: "Exchange a single-use authorization code for a scoped agent bearer", security: [],
+      requestBody: {
+        required: true, content: { "application/x-www-form-urlencoded": { schema: input(agentAuthorizationExchange) } }
+      },
+      responses: { "200": { description: "Scoped agent bearer for the single verified exchange" }, ...errors }
+    }
+  },
   "/api/agents/devices": {
     post: {
       tags: ["Agents"], summary: "Start pairing with an operator-approved, single-use code", security: [],
