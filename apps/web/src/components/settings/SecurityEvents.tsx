@@ -20,6 +20,36 @@ export function SecurityEvents() {
     refetchInterval: 30_000,
   });
   function label(event: string) {
+    if (event.startsWith("agent ")) {
+      const [, id, ...operation] = event.split(" ");
+      const declined = operation[0] === "declined";
+      const code = declined ? operation.slice(1).join(" ") : operation.join(" ");
+      const labels: Record<string, string> = {
+        "POST /api/agents/plans": t("Action review", "Aktionsprüfung"),
+        "POST /api/agents/plans/:id/execute": t("Action request", "Aktionsanfrage"),
+        "POST /api/projects/analyze": t("Project analysis", "Projektanalyse"),
+        deploy: t("Production deployment", "Produktionsdeployment"),
+        cancel: t("Cancel deployment", "Deployment abbrechen"),
+        rollback: t("Roll back deployment", "Deployment zurücksetzen"),
+        create: t("Create project", "Projekt erstellen"),
+        delete: t("Delete project", "Projekt löschen"),
+        environment: t("Set variable", "Variable setzen"),
+        "preview-settings": t("Preview settings", "Preview-Einstellungen"),
+        "preview-close": t("Close preview", "Preview schließen"),
+        "domain-add": t("Add domain", "Domain hinzufügen"),
+        "domain-verify": t("Verify domain", "Domain prüfen"),
+        "domain-remove": t("Remove domain", "Domain entfernen"),
+        "supabase-create": t("Create database", "Datenbank erstellen"),
+        "supabase-connect": t("Connect database", "Datenbank verbinden"),
+        "supabase-start": t("Start database", "Datenbank starten"),
+        "supabase-stop": t("Stop database", "Datenbank stoppen"),
+        "supabase-backup": t("Back up database", "Datenbank sichern"),
+        "supabase-restore": t("Restore database", "Datenbank wiederherstellen"),
+      };
+      return t("Agent {id} · {operation}", "Agent {id} · {operation}", {
+        id: id?.slice(-8) ?? "", operation: labels[code] ?? t("Agent action", "Agentenaktion"),
+      });
+    }
     if (event === "auth.login.failed")
       return t("Sign-in attempt failed", "Anmeldeversuch fehlgeschlagen");
     if (event === "auth.login") return t("Signed in", "Angemeldet");
@@ -88,6 +118,9 @@ export function SecurityEvents() {
                   <span className="text-sm font-medium">
                     {label(event.event)}
                   </span>
+                  {event.event.startsWith("agent ") && event.resourceId && (
+                    <code className="text-xs text-muted-foreground">{event.resourceId.slice(-8)}</code>
+                  )}
                   <time
                     className="text-xs text-muted-foreground"
                     dateTime={event.createdAt}
@@ -100,7 +133,7 @@ export function SecurityEvents() {
                 >
                   {event.status >= 400
                     ? t("Unsuccessful", "Fehlgeschlagen")
-                    : t("Accepted", "Angenommen")}
+                    : event.event.includes(" declined ") ? t("Declined", "Abgelehnt") : t("Accepted", "Angenommen")}
                 </Badge>
               </li>
             ))}

@@ -70,6 +70,8 @@ describe("security helpers", () => {
 
   it("normalizes slugs and hostnames", () => {
     expect(toSlug("München & Zürich")).toBe("munchen-zurich");
+    expect(toSlug(" -- München -- & -- Zürich !!! ")).toBe("munchen-zurich");
+    expect(toSlug("---")).toBe("app");
     expect(normalizeHostname("https://APP.Example.com/path")).toBe("app.example.com");
     expect(() => normalizeHostname("localhost")).toThrow();
   });

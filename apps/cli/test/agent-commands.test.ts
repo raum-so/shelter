@@ -2,7 +2,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ShelterClient } from "../src/api.js";
+import { ShelterClient } from "@shelter/client/api";
 import { agentCommands, readJsonInput, runAgentCommand } from "../src/agent-commands.js";
 import { run } from "../src/index.js";
 

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { ApiError, type FetchImplementation, ShelterClient } from "../src/api.js";
+import { ApiError, type FetchImplementation, ShelterClient } from "@shelter/client/api";
 
 const validToken = `shelter_pat_v1_${"A".repeat(43)}`;
 

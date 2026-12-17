@@ -1,3 +1,7 @@
+import { z } from "zod";
+import type { AppConfig } from "../config.js";
+import { agentDeployment, allowAgentRead, cleanAgentLogs } from "../services/agent-read.js";
+import { isAgent } from "../services/agent-access.js";
 import type { FastifyInstance } from "fastify";
 import type { Database } from "../lib/database.js";
 import { presentDeployment } from "../lib/presenters.js";
@@ -5,16 +9,27 @@ import { requireScopedAuth, requireScopedMutation } from "../services/auth.js";
 
 const terminalStatuses = new Set(["ready", "failed", "cancelled"]);
 
-export function registerDeploymentRoutes(app: FastifyInstance, database: Database): void {
-  app.get<{ Params: { id: string } }>("/api/deployments/:id", { preHandler: requireScopedAuth("projects:read") }, async (request, reply) => {
+export function registerDeploymentRoutes(app: FastifyInstance, database: Database, config: AppConfig): void {
+  app.get<{ Params: { id: string } }>("/api/deployments/:id", { preHandler: allowAgentRead(database, "deployment") }, async (request, reply) => {
     const deployment = database.getDeployment(request.params.id);
     if (!deployment) return reply.code(404).send({ error: "Deployment nicht gefunden", code: "NOT_FOUND" });
-    return { deployment: presentDeployment(deployment) };
+    const view = presentDeployment(deployment);
+    return { deployment: isAgent(request) ? agentDeployment(view) : view };
   });
 
-  app.get<{ Params: { id: string }; Querystring: { after?: string } }>("/api/deployments/:id/logs", { preHandler: requireScopedAuth("projects:read") }, async (request, reply) => {
+  app.get<{ Params: { id: string }; Querystring: { after?: string } }>("/api/deployments/:id/logs", { preHandler: allowAgentRead(database, "deployment") }, async (request, reply) => {
     const deployment = database.getDeployment(request.params.id);
     if (!deployment) return reply.code(404).send({ error: "Deployment nicht gefunden", code: "NOT_FOUND" });
+    if (isAgent(request)) {
+      const { limit, after } = z.object({
+        limit: z.coerce.number().int().min(1).max(100).default(40),
+        after: z.coerce.number().int().nonnegative().optional()
+      }).strict().parse(request.query);
+      const logs = after === undefined
+        ? database.latestDeploymentLogs(deployment.id, limit)
+        : database.listLogs(deployment.id, after, limit);
+      return { logs: cleanAgentLogs(database, config, deployment.project_id, logs), status: deployment.status };
+    }
     const after = Math.max(0, Number(request.query.after ?? 0) || 0);
     return {
       logs: database.listLogs(deployment.id, after).map((log) => ({

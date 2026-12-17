@@ -1,8 +1,9 @@
 #!/usr/bin/env node
+import { pairDevice } from "@shelter/client/device";
 import { pathToFileURL } from "node:url";
 import { readFileSync, realpathSync } from "node:fs";
 import { agentCommands, readJsonInput, runAgentCommand } from "./agent-commands.js";
-import { ApiError, ShelterClient } from "./api.js";
+import { ApiError, ShelterClient } from "@shelter/client/api";
 import {
   parseGlobalArguments,
   parseOptions,
@@ -15,8 +16,8 @@ import {
   normalizeServerUrl,
   resolveCredentials,
   writeConfig
-} from "./config.js";
-import { followDeploymentLogs, uploadArchive, waitForDeployment } from "./operations.js";
+} from "@shelter/client/config";
+import { followDeploymentLogs, uploadArchive, waitForDeployment } from "@shelter/client/operations";
 import {
   printDeployment,
   printDomains,
@@ -27,7 +28,7 @@ import {
   printProjects
 } from "./output.js";
 import { readHidden, readTokenFromStdin } from "./prompt.js";
-import type { Deployment, DeploymentLog, Domain, Project, TokenIdentity } from "./types.js";
+import type { Deployment, DeploymentLog, Domain, Project, TokenIdentity } from "@shelter/client/types";
 
 export const VERSION: string = (JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string }).version;
 
@@ -37,7 +38,7 @@ Usage:
   shelter [--json] <command> [options]
 
 Authentication:
-  login --server <url> [--token-stdin]  Connect to a Shelter installation
+  login --server <url> [--token-stdin | --device]  Connect to a Shelter installation
   logout                                 Remove locally stored credentials
   whoami                                 Show the active API identity
 
@@ -90,10 +91,16 @@ async function authenticatedClient(): Promise<{ client: ShelterClient; serverUrl
 }
 
 async function commandLogin(args: string[], context: RunContext): Promise<void> {
-  const options = parseOptions(args, ["server"], ["token-stdin"]);
+  const options = parseOptions(args, ["server"], ["token-stdin", "device"]);
   requirePositionals(options, 0);
   const serverUrl = normalizeServerUrl(requiredOption(options, "server"));
-  const token = options.flags.has("token-stdin")
+  if (options.flags.has("device") && (options.flags.has("token-stdin") || !process.stderr.isTTY)) {
+    throw new Error("Device pairing requires an interactive terminal and cannot be combined with --token-stdin.");
+  }
+  const token = options.flags.has("device") ? await pairDevice(serverUrl, async ({ verificationUrl, code }) => {
+    process.stderr.write(`Open ${verificationUrl} and enter ${code}. Only link a device you control.\n`);
+    return true;
+  }) : options.flags.has("token-stdin")
     ? await readTokenFromStdin()
     : process.env.SHELTER_TOKEN?.trim() || await readHidden("API token: ");
   if (!token) throw new Error("The API token is required.");

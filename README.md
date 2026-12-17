@@ -125,6 +125,12 @@ sudo ./install.sh --install-dependencies
 
 See the [release guide](docs/RELEASES.md) for production updates and verification.
 
+## Codex plugin and MCP
+
+Open **Settings → API & CLI → AI agents** to download the self-contained Codex marketplace. The [setup and permissions guide](docs/CODEX.md) covers installation, pairing, existing tokens, other MCP clients and a private HTTP bridge.
+
+Start with read access to a single project. Ask Codex to identify the repository or diagnose the last failed deployment. The plugin can also manage deployments, previews, domains and Supabase through dedicated permissions and interactive confirmations. A Git deployment fetches the configured remote branch at build time. Keep credentials and variable values out of chat.
+
 ## API and CLI
 
 Once the first CLI npm release is published, install with

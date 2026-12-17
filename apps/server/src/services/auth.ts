@@ -15,7 +15,8 @@ import {
   randomToken,
   verifyPassword
 } from "../lib/security.js";
-import type { ApiTokenScope } from "../types/models.js";
+import { validAgentScopes } from "./agent-access.js";
+import { agentScopes, type ApiTokenScope } from "../types/models.js";
 import type { SessionAuthentication } from "../types/fastify.js";
 import { panelHostnames } from "./panel-domains.js";
 
@@ -23,6 +24,7 @@ export const SESSION_COOKIE = "shelter_session";
 export const LEGACY_SESSION_COOKIE = "portsmith_session";
 
 const API_TOKEN_SCOPES = new Set<ApiTokenScope>([
+  ...agentScopes,
   "projects:read",
   "projects:write",
   "deployments:write",
@@ -88,7 +90,7 @@ export function installAuthHook(app: FastifyInstance, database: Database): void 
       if (!apiToken) return;
       const user = database.findUserById(apiToken.user_id);
       const scopes = parseApiTokenScopes(apiToken.scopes_json);
-      if (!user || !scopes) return;
+      if (!user || !scopes || !validAgentScopes(scopes)) return;
       request.auth = {
         kind: "apiToken",
         user,

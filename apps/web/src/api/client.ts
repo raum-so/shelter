@@ -5,6 +5,7 @@ import type { SupabaseInstance, SupabaseCreateInput, SupabaseCredentials } from 
 import { brandCopy, type Branding, type BrandingState } from '../lib/brand';
 import type {
   ControlPlaneUpdateState,
+  AgentGrantInput,
   ApiTokenSummary,
   CloudflareInput,
   CloudflareAccessProtection,
@@ -613,6 +614,12 @@ export const api = {
     return request<CreateApiTokenResult>('/api/settings/api-tokens', {
       method: 'POST',
       body: JSON.stringify(input),
+    });
+  },
+
+  grantAgent(input: AgentGrantInput) {
+    return request<{ apiToken: ApiTokenSummary; secret?: string }>('/api/settings/api-tokens', {
+      method: 'POST', body: JSON.stringify(input),
     });
   },
 

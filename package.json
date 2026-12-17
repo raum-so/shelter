@@ -5,22 +5,27 @@
   "description": "A small, self-hosted deployment control plane for a single VPS.",
   "license": "AGPL-3.0-only",
   "workspaces": [
-    "apps/*"
+    "apps/*",
+    "packages/*"
   ],
   "scripts": {
-    "build": "npm run build -w @shelter/web && npm run build -w @shelter/server && npm run build -w @shelter/cli",
+    "build": "npm run build -w @shelter/web && npm run build -w @shelter/server && npm run build -w @shelter/cli && npm run build:plugin",
+    "build:plugin": "npm run build -w @shelter/mcp && node ops/build-marketplace.mjs",
+    "predev": "npm run build:plugin",
     "dev": "concurrently -n api,web -c blue,green \"npm run dev -w @shelter/server\" \"npm run dev -w @shelter/web\"",
     "start": "npm run start -w @shelter/server",
-    "test": "npm run test:install && npm run test -w @shelter/server && npm run test -w @shelter/web && npm run test -w @shelter/cli",
+    "test": "npm run test:install && npm run test -w @shelter/server && npm run test -w @shelter/web && npm run test -w @shelter/cli && npm run test -w @shelter/mcp",
     "test:install": "bash test/bootstrap.test.sh && bash test/dependencies.test.sh && bash test/install.test.sh && bash test/release-bundle.test.sh && bash test/deploy-release.test.sh && node --test test/panel-updater.test.mjs && npm run test:policy",
     "test:policy": "node --test test/development-policy.test.mjs test/pr-policy-workflow.test.mjs && bash test/development-workflow.test.sh",
-    "typecheck": "npm run typecheck -w @shelter/server && npm run typecheck -w @shelter/web && npm run typecheck -w @shelter/cli",
-    "check": "npm run typecheck && npm run test && npm run build && node ops/pack-cli.mjs && npm run test:cli-package",
+    "typecheck": "npm run typecheck -w @shelter/server && npm run typecheck -w @shelter/web && npm run typecheck -w @shelter/cli && npm run typecheck -w @shelter/mcp",
+    "check": "npm run typecheck && npm run test && npm run build && node ops/pack-cli.mjs && npm run test:cli-package && node ops/pack-mcp.mjs && node --test test/mcp-package.test.mjs",
     "release:prepare": "node ops/prepare-release.mjs",
     "cli": "npm run start --silent -w @shelter/cli --",
     "cli:pack": "npm run build -w @shelter/cli && node ops/pack-cli.mjs",
     "test:cli-package": "node --test test/cli-package.test.mjs",
-    "test:supabase": "SHELTER_TEST_SUPABASE_DOCKER=1 npm run test -w @shelter/server -- supabase-docker.test.ts"
+    "test:codex": "npm run build -w @shelter/server && npm run mcp:pack && node --test test/codex-plugin.test.mjs",
+    "test:supabase": "SHELTER_TEST_SUPABASE_DOCKER=1 npm run test -w @shelter/server -- supabase-docker.test.ts",
+    "mcp:pack": "npm run build -w @shelter/mcp && node ops/pack-mcp.mjs"
   },
   "engines": {
     "node": ">=24.0.0",
@@ -31,6 +36,7 @@
     "esbuild@0.28.1": true
   },
   "devDependencies": {
+    "fflate": "^0.8.2",
     "concurrently": "^10.0.3",
     "typescript": "^7.0.2"
   },

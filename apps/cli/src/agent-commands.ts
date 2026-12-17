@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { parseOptions, requirePositionals, requiredOption } from "./arguments.js";
-import type { ApiRequestOptions, ShelterClient } from "./api.js";
+import type { ApiRequestOptions, ShelterClient } from "@shelter/client/api";
 
 type Method = NonNullable<ApiRequestOptions["method"]>;
 interface Command {

@@ -2,9 +2,9 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { type FetchImplementation, ShelterClient } from "../src/api.js";
-import { uploadArchive, waitForDeployment } from "../src/operations.js";
-import type { Deployment, Project } from "../src/types.js";
+import { type FetchImplementation, ShelterClient } from "@shelter/client/api";
+import { uploadArchive, waitForDeployment } from "@shelter/client/operations";
+import type { Deployment, Project } from "@shelter/client/types";
 
 const temporaryDirectories: string[] = [];
 
