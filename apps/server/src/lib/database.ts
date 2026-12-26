@@ -1,5 +1,7 @@
 import fs from "node:fs";
 import { agentSchema } from "./agent-schema.js";
+import { ANALYTICS_SCHEMA } from "../services/analytics-store.js";
+import { DOMAIN_FORWARDING_SCHEMA, DOMAIN_SELECT } from "../services/domain-forwarding.js";
 import { SUPABASE_SCHEMA } from "../services/supabase-store.js";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -706,6 +708,10 @@ export class Database {
     if (!domainColumns.some((column) => column.name === "seo_indexing")) {
       this.sqlite.exec("ALTER TABLE domains ADD COLUMN seo_indexing INTEGER NOT NULL DEFAULT 1 CHECK(seo_indexing IN (0, 1))");
     }
+    this.sqlite.transaction(() => {
+      this.sqlite.exec(ANALYTICS_SCHEMA);
+      this.sqlite.exec(DOMAIN_FORWARDING_SCHEMA);
+    }).immediate();
     this.sqlite.exec(`
       CREATE INDEX IF NOT EXISTS projects_github_link_idx
         ON projects(github_installation_id, github_repository_id, repository_branch)
@@ -2864,13 +2870,13 @@ export class Database {
 
   listDomains(projectId?: string): DomainRow[] {
     if (projectId) {
-      return this.sqlite.prepare("SELECT domains.*, CASE WHEN EXISTS (SELECT 1 FROM external_domains e WHERE e.domain_id = domains.id) THEN 'external' ELSE 'cloudflare' END AS connection FROM domains WHERE project_id = ? ORDER BY hostname").all(projectId) as DomainRow[];
+      return this.sqlite.prepare(DOMAIN_SELECT + " WHERE d.project_id = ? ORDER BY is_primary DESC, d.hostname").all(projectId) as DomainRow[];
     }
-    return this.sqlite.prepare("SELECT domains.*, CASE WHEN EXISTS (SELECT 1 FROM external_domains e WHERE e.domain_id = domains.id) THEN 'external' ELSE 'cloudflare' END AS connection FROM domains ORDER BY hostname").all() as DomainRow[];
+    return this.sqlite.prepare(DOMAIN_SELECT + " ORDER BY d.hostname").all() as DomainRow[];
   }
 
   getDomain(id: string): DomainRow | undefined {
-    return this.sqlite.prepare("SELECT domains.*, CASE WHEN EXISTS (SELECT 1 FROM external_domains e WHERE e.domain_id = domains.id) THEN 'external' ELSE 'cloudflare' END AS connection FROM domains WHERE id = ?").get(id) as DomainRow | undefined;
+    return this.sqlite.prepare(DOMAIN_SELECT + " WHERE d.id = ?").get(id) as DomainRow | undefined;
   }
 
   createDomain(domain: DomainRow): void {
@@ -2972,6 +2978,7 @@ export class Database {
 
   claimDomainDeletion(projectId: string, domainId: string):
     | { kind: "claimed"; domain: DomainRow }
+    | { kind: "primary_domain" }
     | { kind: "project_unavailable" }
     | { kind: "not_found" }
     | { kind: "domain_pending" } {
@@ -2979,6 +2986,7 @@ export class Database {
       if (!this.getMutableProject(projectId)) return { kind: "project_unavailable" } as const;
       const domain = this.getDomain(domainId);
       if (!domain || domain.project_id !== projectId) return { kind: "not_found" } as const;
+      if (domain.is_primary) return { kind: "primary_domain" } as const;
       if (domain.status === "pending") return { kind: "domain_pending" } as const;
       const result = this.sqlite.prepare(`
         UPDATE domains SET status = 'pending', error = NULL

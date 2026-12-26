@@ -5,6 +5,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import type { AppConfig } from "../config.js";
 import type { Database } from "../lib/database.js";
+import { normalizeHostname } from "../lib/security.js";
 import { panelHostnames } from "./panel-domains.js";
 import { stableContainerName } from "./runtime-identity.js";
 
@@ -16,10 +17,42 @@ function yamlString(value: string): string {
   return JSON.stringify(value);
 }
 
+function projectRoutes(database: Database, projectId: string) {
+  const active = database.listDomains(projectId).filter(domain => {
+    if (domain.project_id !== projectId || domain.status !== "active") return false;
+    if (domain.is_primary !== 1 && domain.redirect_to_domain_id == null) return true;
+    // Stored values used by redirectRegex must be canonical bare hostnames.
+    try { return domain.hostname === normalizeHostname(domain.hostname); }
+    catch { return false; }
+  });
+  const primary = active.find(domain => domain.is_primary === 1 && domain.redirect_to_domain_id == null);
+  // An unavailable or inconsistent target must never turn an alias back into
+  // a direct route to the application, even if its own DNS is still active.
+  return active.filter(domain => domain.redirect_to_domain_id == null || (
+    primary && domain.redirect_to_domain_id === primary.id && domain.is_primary !== 1 &&
+    domain.id !== primary.id && domain.hostname !== primary.hostname
+  )).map(domain => ({
+    domain, redirectHost: domain.redirect_to_domain_id == null ? undefined : primary?.hostname
+  }));
+}
+
 export function reconcileRouting(config: AppConfig, database: Database): void {
+  // The API and worker publish to the same file. Serialize from the first
+  // query through rename so a stale snapshot cannot replace a newer route.
+  if (database.sqlite.inTransaction) return writeRouting(config, database);
+  database.sqlite.transaction(writeRouting).immediate(config, database);
+}
+
+function writeRouting(config: AppConfig, database: Database): void {
   // Failed deletions remain visible in the control plane for an explicit retry,
   // but are quarantined from traffic along with active deletion jobs.
-  const projects = database.listRoutableProjects();
+  const projects = database.listRoutableProjects().flatMap(project => {
+    if (!project.active_deployment_id) return [];
+    const activeDeployment = database.getDeployment(project.active_deployment_id);
+    if (!activeDeployment?.internal_port) return [];
+    const routes = projectRoutes(database, project.id);
+    return routes.length ? [{ project, activeDeployment, routes }] : [];
+  });
   const previews = database.listRoutablePullRequestPreviews();
   const panelDomains = panelHostnames(database);
   const supabaseStore = new SupabaseStore(database);
@@ -41,12 +74,9 @@ export function reconcileRouting(config: AppConfig, database: Database): void {
     );
   }
 
-  for (const project of projects) {
-    if (!project.active_deployment_id || !database.getDeployment(project.active_deployment_id)?.internal_port) continue;
-    const domains = database.listDomains(project.id).filter((domain) => domain.status === "active");
-    if (domains.length === 0) continue;
+  for (const { project, routes } of projects) {
     const serviceName = routeName(project.id);
-    for (const domain of domains) {
+    for (const { domain, redirectHost } of routes) {
       const routerName = routeName(`${project.id}-${domain.id}`);
       const middlewareNames = [
         ...(domain.connection === "external" ? ["external-https"] : []),
@@ -55,13 +85,28 @@ export function reconcileRouting(config: AppConfig, database: Database): void {
         "secure-headers",
         "compress"
       ];
-      lines.push(
-        `    ${routerName}:`,
-        `      rule: ${yamlString(`Host(\`${domain.hostname}\`)`)}`,
+      const host = `Host(\`${domain.hostname}\`)`;
+      const destination = [
         "      entryPoints: [web]",
         `      service: ${serviceName}`,
         `      middlewares: [${middlewareNames.join(", ")}]`
-      );
+      ];
+      if (redirectHost) {
+        // Keep certificate validation on the source. Run the redirect after
+        // source access controls, with no application fallback on a regex miss.
+        lines.push(
+          `    ${routerName}-acme:`,
+          `      rule: ${yamlString(`${host} && PathPrefix(\`/.well-known/acme-challenge/\`)`)}`,
+          ...destination,
+          `    ${routerName}:`,
+          `      rule: ${yamlString(host)}`,
+          "      entryPoints: [web]",
+          "      service: noop@internal",
+          `      middlewares: [${middlewareNames.join(", ")}, redirect-${routerName}]`
+        );
+      } else {
+        lines.push(`    ${routerName}:`, `      rule: ${yamlString(host)}`, ...destination);
+      }
       if (domain.password_protection_enabled === 1) {
         hasProtectedDomains = true;
         lines.push(
@@ -104,12 +149,8 @@ export function reconcileRouting(config: AppConfig, database: Database): void {
       "      middlewares: [supabase-https, supabase-private, supabase-login-rate]");
   }
 
-  if (supabase.length === 0 && panelDomains.length === 0 && previews.length === 0 && projects.every((project) => (
-    !project.active_deployment_id ||
-    !database.getDeployment(project.active_deployment_id)?.internal_port ||
-    database.listDomains(project.id).every((domain) => domain.status !== "active")
-  ))) {
-    lines.push("    noop:", "      rule: \"Host(`never.invalid`)\"", "      service: noop");
+  if (supabase.length === 0 && panelDomains.length === 0 && previews.length === 0 && projects.length === 0) {
+    lines.push("    noop:", "      rule: \"Host(`never.invalid`)\"", "      entryPoints: [web]", "      service: noop");
   }
 
   lines.push("  services:");
@@ -136,13 +177,7 @@ export function reconcileRouting(config: AppConfig, database: Database): void {
       `          - url: ${yamlString(`http://${supabaseNames(instance).container("api-gw")}:8000`)}`);
   }
   let hasAppService = supabase.length > 0;
-  for (const project of projects) {
-    if (
-      !project.active_deployment_id ||
-      database.listDomains(project.id).every((domain) => domain.status !== "active")
-    ) continue;
-    const activeDeployment = database.getDeployment(project.active_deployment_id);
-    if (!activeDeployment?.internal_port) continue;
+  for (const { project, activeDeployment } of projects) {
     hasAppService = true;
     const name = routeName(project.id);
     lines.push(
@@ -207,9 +242,18 @@ export function reconcileRouting(config: AppConfig, database: Database): void {
     "        authRequestHeaders: [Cookie, Authorization]", "        authResponseHeaders: [Authorization]"
   );
 
-  for (const project of projects) {
-    for (const domain of database.listDomains(project.id).filter((candidate) => candidate.status === "active")) {
+  for (const { project, routes } of projects) {
+    for (const { domain, redirectHost } of routes) {
       const routerName = routeName(`${project.id}-${domain.id}`);
+      if (redirectHost) {
+        lines.push(
+          `    redirect-${routerName}:`,
+          "      redirectRegex:",
+          '        regex: "^https?://[^/]+(/.*)$"',
+          `        replacement: ${yamlString(`https://${redirectHost}$1`)}`,
+          "        permanent: false"
+        );
+      }
       if (domain.password_protection_enabled === 1) {
         lines.push(
           `    site-access-${routerName}:`,

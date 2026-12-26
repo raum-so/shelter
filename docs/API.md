@@ -234,6 +234,19 @@ Content-Type: application/json
 
 `POST /api/projects/{projectId}/domains/{domainId}/access/revoke` invalidates every visitor cookie for that domain without changing the password. Both endpoints require `domains:write`.
 
+### Primary domain and forwarding
+
+Project and domain responses expose `isPrimary` and `redirectToDomainId`. The latter is null on addresses serving the application directly. Only the administrator panel session can write `PUT /api/projects/{projectId}/domain-forwarding`. Include the CSRF header and pass both the saved selection and its replacement.
+
+```json
+{
+  "expected": { "primaryDomainId": null, "redirectDomainIds": [] },
+  "next": { "primaryDomainId": "dom_main", "redirectDomainIds": ["dom_www"] }
+}
+```
+
+Only active addresses belonging to this project are eligible. The destination cannot appear in the source list. Use a null destination and an empty list to clear the setting. Stale selections or unavailable addresses return HTTP 409. Removing a designated primary returns `PRIMARY_DOMAIN_IN_USE` until the setting changes. Forwarding pauses collection on source domains and does not change DNS. See [domain routing](../README.md#domains).
+
 ### Inspect project observability in the administrator panel
 
 The following read-only endpoints intentionally require the administrator's browser session and reject personal access tokens because application output can contain sensitive data:

@@ -121,7 +121,14 @@ export interface ExternalDomainDetails {
   records: Array<{ type: 'TXT' | 'CNAME' | 'ALIAS'; name: string; value: string }>;
 }
 
+export interface DomainForwarding {
+  primaryDomainId: string | null;
+  redirectDomainIds: string[];
+}
+
 export interface Domain {
+  isPrimary?: boolean;
+  redirectToDomainId?: string | null;
   connection?: 'cloudflare' | 'external';
   external?: ExternalDomainDetails;
   id: string;

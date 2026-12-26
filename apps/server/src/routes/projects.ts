@@ -15,6 +15,7 @@ import type { CloudflareService } from "../services/cloudflare.js";
 import type { ProjectDeletionService } from "../services/project-deletion.js";
 import { MAX_PROJECT_PREVIEW_BYTES, projectPreviewImagePath, projectPreviewState } from "../services/project-preview.js";
 import { panelHostnames } from "../services/panel-domains.js";
+import { forwardingInput, setDomainForwarding } from "../services/domain-forwarding.js";
 import { reconcileRouting } from "../services/routing.js";
 import type { UploadService } from "../services/uploads.js";
 import type { GitHubService } from "../services/github.js";
@@ -354,6 +355,16 @@ export function createGitProject(config: AppConfig, database: Database, body: un
   return { project, deployment };
 }
 
+export function applyDomainForwarding(config:AppConfig, database:Database, projectId:string, body:unknown) {
+  const input = forwardingInput.parse(body);
+  return database.sqlite.transaction(() => {
+    const project = mutableProject(database, projectId);
+    setDomainForwarding(database, project.id, input);
+    reconcileRouting(config, database);
+    return {ok:true};
+  }).immediate();
+}
+
 export function deployCurrent(database: Database, projectId: string, body: unknown) {
   const input = DeployProjectSchema.parse(body);
   const queueCurrentSource = database.sqlite.transaction(() => {
@@ -504,6 +515,9 @@ export async function removeProjectDomain(
   }
   if (claimed.kind === "not_found") {
     throw new HttpError(404, "NOT_FOUND", "Domain nicht gefunden");
+  }
+  if (claimed.kind === "primary_domain") {
+    throw conflict("Wähle zuerst eine andere Hauptdomain oder deaktiviere die Weiterleitung", "PRIMARY_DOMAIN_IN_USE");
   }
   if (claimed.kind === "domain_pending") {
     throw new HttpError(409, "DOMAIN_MUTATION_ACTIVE", "Die Domain wird gerade verändert");
@@ -954,6 +968,15 @@ export function registerProjectRoutes(
 
   app.put<{ Params: { id: string }; Body: unknown }>("/api/projects/:id/environment", { preHandler: requireScopedMutation("environment:write") }, async (request, reply) => {
     return replaceProductionEnvironment(config, database, request.params.id, request.body);
+  });
+
+  app.put<{ Params: { id: string } }>("/api/projects/:id/domain-forwarding", {
+    preHandler: requireSessionMutationAuth,
+    bodyLimit: 256 * 1024,
+    config: { rateLimit: { max: 20, timeWindow: "1 minute" } }
+  }, async (request, reply) => {
+    reply.header("cache-control", "no-store");
+    return applyDomainForwarding(config,database,request.params.id,request.body);
   });
 
   app.post<{ Params: { id: string }; Body: unknown }>("/api/projects/:id/domains", { preHandler: requireScopedMutation("domains:write") }, async (request, reply) => {

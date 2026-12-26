@@ -18,6 +18,7 @@ import type {
   DeleteProjectResult,
   Deployment,
   Domain,
+  DomainForwarding,
   DomainAccessInput,
   ExternalDomainSettings,
   AcmeRedirectPlan,
@@ -521,6 +522,13 @@ export const api = {
 
   async projectDomains(id: string) {
     return (await request<{ domains: Domain[] }>(`/api/projects/${encodeURIComponent(id)}/domains`)).domains;
+  },
+
+  saveDomainForwarding(id: string, expected: DomainForwarding, next: DomainForwarding) {
+    return request<{ ok: true }>(`/api/projects/${encodeURIComponent(id)}/domain-forwarding`, {
+      method: 'PUT',
+      body: JSON.stringify({ expected, next }),
+    });
   },
 
   async addExternalDomain(id: string, hostname: string) {

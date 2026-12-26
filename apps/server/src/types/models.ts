@@ -121,6 +121,8 @@ export interface ProjectDeletionRow {
 }
 
 export interface DomainRow {
+  is_primary?: 0 | 1;
+  redirect_to_domain_id?: string | null;
   connection?: "cloudflare" | "external";
   id: string;
   project_id: string;
@@ -443,6 +445,8 @@ export interface PublicProject {
   createdAt: string;
   updatedAt: string;
   domains?: Array<{
+    isPrimary: boolean;
+    redirectToDomainId: string | null;
     id: string;
     hostname: string;
     status: DomainRow["status"];

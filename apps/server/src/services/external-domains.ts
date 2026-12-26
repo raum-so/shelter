@@ -9,6 +9,7 @@ import type { DomainRow } from "../types/models.js";
 import type { CloudflareService } from "./cloudflare.js";
 import { panelHostnames } from "./panel-domains.js";
 import { reconcileRouting } from "./routing.js";
+import { forwardingFields } from "./domain-forwarding.js";
 
 interface DnsRecord { type: "CNAME" | "ALIAS" | "TXT"; name: string; value: string }
 interface ExternalRow {
@@ -69,6 +70,7 @@ export class ExternalDomains {
     const row = this.row(domain.id);
     return {
       id: domain.id, hostname: domain.hostname, status: domain.status, error: domain.error,
+      ...forwardingFields(domain),
       connection: row ? "external" : "cloudflare",
       ...(row ? { external: {
         phase: row.phase, cnameTarget: row.cname_target, dnsMode: row.dns_mode, ownershipVerified: Boolean(row.verified_at),
@@ -222,6 +224,9 @@ export class ExternalDomains {
     await this.lease(id, async row => {
       const domain = this.database.getDomain(id);
       if (!domain) return;
+      if (domain.is_primary && !this.database.getProjectDeletion(domain.project_id)) {
+        throw conflict("Wähle zuerst eine andere Hauptdomain oder deaktiviere die Weiterleitung", "PRIMARY_DOMAIN_IN_USE");
+      }
       row.phase = "removing";
       row.next_check_at = Date.now() + 60_000;
       row.last_error = null;

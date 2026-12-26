@@ -530,6 +530,12 @@ Before creating a record, Shelter checks:
 
 Each domain is routed through the same Cloudflare Tunnel to Traefik. A domain needs an active deployment before it can serve an application.
 
+Under **Project → Domains → Choose primary domain**, choose the main website address, check the source domains and save. For example, a request to `www.example.com/success?ref=mail` can redirect to `https://example.com/success?ref=mail`. The project and dashboard links prefer the primary address. A primary domain with no sources changes the preferred link only.
+
+Forwarding is optional and applies only to selected active hostnames in the same project. Other managed addresses are preselected for a new managed primary. Select customer domains explicitly. New domains stay independent. The change updates Traefik locally and requires no DNS change or project deployment. Use **Edit redirects** to switch destinations, remove individual redirects or select **No primary domain** to turn forwarding off. Change or clear the primary before deleting it. Unavailable destinations leave their forwarding addresses offline until the destination recovers or you change the configuration.
+
+Redirects are temporary so browsers can follow later changes. Traefik uses 302 for GET and 307 for other methods. Review the destination carefully because query parameters and submitted data can travel to it. Source password checks remain active. The primary enforces its own access policy. Certificate challenges keep their existing route. Web analytics pauses on forwarding addresses and retains previous counts. Enable analytics on the primary to measure requests arriving there. Resuming on a former forwarding address is manual.
+
 Existing MX and TXT records do not block a project domain, including an apex domain used for email. Shelter leaves these records untouched and creates only the proxied CNAME for the tunnel. Existing A, AAAA, CNAME, NS, and other DNS record types at the same hostname still block the availability check and are not overwritten.
 
 The **Access & visibility** section configures each hostname independently:
