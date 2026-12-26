@@ -1,3 +1,5 @@
+import { cn } from '@/lib/utils';
+import { TechnicalDetails, useExpertMode } from '@/components/ExpertMode';
 import { ProjectMark } from '@/components/ProjectMark';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -48,11 +50,11 @@ import { useI18n, type Translate } from '@/i18n';
 function failureTitle(kind: string | null, t: Translate): string {
   if (kind === 'capacity') return t('Server capacity unavailable', 'Serverkapazität nicht verfügbar');
   if (kind === 'network') return t('No network capacity available', 'Kein freier Netzwerkbereich');
-  if (kind === 'timeout') return t('Deployment timed out', 'Zeitlimit des Deployments überschritten');
-  if (kind === 'healthcheck') return t('Health check failed', 'Healthcheck fehlgeschlagen');
+  if (kind === 'timeout') return t('Deployment timed out', 'Die Veröffentlichung hat zu lange gedauert');
+  if (kind === 'healthcheck') return t('Health check failed', 'Der Testaufruf ist fehlgeschlagen');
   if (kind === 'activation') return t('Activation failed', 'Aktivierung fehlgeschlagen');
   if (kind === 'worker') return t('Build service stopped', 'Build-Dienst wurde gestoppt');
-  return t('Deployment failed', 'Deployment fehlgeschlagen');
+  return t('Deployment failed', 'Veröffentlichung fehlgeschlagen');
 }
 
 function failureDescription(kind: string | null, hasActiveProduction: boolean, t: Translate, code?: string | null): string {
@@ -74,28 +76,28 @@ function failureDescription(kind: string | null, hasActiveProduction: boolean, t
     return hasActiveProduction
       ? t(
           'The build exceeded its configured time limit and was stopped. The active production version was not replaced.',
-          'Der Build hat sein konfiguriertes Zeitlimit überschritten und wurde gestoppt. Die aktive Produktionsversion wurde nicht ersetzt.',
+          'Shelter hat die Vorbereitung gestoppt. Die bisherige Website bleibt online.',
         )
       : t(
           'The build exceeded its configured time limit and was stopped. No version was activated, so this project still has no production deployment.',
-          'Der Build hat sein konfiguriertes Zeitlimit überschritten und wurde gestoppt. Es wurde keine Version aktiviert; dieses Projekt hat weiterhin kein Produktions-Deployment.',
+          'Shelter hat die Vorbereitung gestoppt. Für dieses Projekt ist noch keine Version online.',
         );
   }
   if (kind === 'healthcheck') {
     return t(
       'The candidate did not pass its health check and was not activated.',
-      'Die neue Version hat den Healthcheck nicht bestanden und wurde nicht aktiviert.',
+      'Die neue Version hat beim Test nicht wie erwartet geantwortet und wurde nicht aktiviert.',
     );
   }
   if (kind === 'activation') {
     return hasActiveProduction
       ? t(
           'Shelter could not switch production traffic to this version safely. The active version stayed unchanged.',
-          'Shelter konnte den Produktions-Traffic nicht sicher auf diese Version umschalten. Die aktive Version blieb unverändert.',
+          'Shelter konnte die neue Version nicht sicher freigeben. Die bisherige Website blieb unverändert.',
         )
       : t(
           'Shelter could not activate this first version safely. The project still has no production deployment.',
-          'Shelter konnte diese erste Version nicht sicher aktivieren. Das Projekt hat weiterhin kein Produktions-Deployment.',
+          'Shelter konnte die erste Version nicht sicher freigeben. Für dieses Projekt ist noch keine Version online.',
         );
   }
   if (kind === 'worker') {
@@ -107,11 +109,11 @@ function failureDescription(kind: string | null, hasActiveProduction: boolean, t
   return hasActiveProduction
     ? t(
         'The build output contains more details about the cause. The active production version was not replaced.',
-        'Die Build-Ausgabe enthält weitere Details zur Ursache. Die aktive Produktionsversion wurde nicht ersetzt.',
+        'Die bisherige Website bleibt online. Im Protokoll findest du Hinweise zur Ursache.',
       )
     : t(
         'The build output contains more details about the cause. No version was activated, so this project still has no production deployment.',
-        'Die Build-Ausgabe enthält weitere Details zur Ursache. Es wurde keine Version aktiviert; dieses Projekt hat weiterhin kein Produktions-Deployment.',
+        'Es ist noch keine Version online. Im Protokoll findest du Hinweise zur Ursache.',
       );
 }
 
@@ -141,7 +143,7 @@ export function localizedPageError(error: unknown, context: PageErrorContext, t:
     return t('This deployment has already finished and can no longer be cancelled.', 'Dieses Deployment ist bereits abgeschlossen und kann nicht mehr abgebrochen werden.');
   }
   if (code === 'DEPLOYMENT_ACTIVE') {
-    return t('This version is already serving production traffic.', 'Diese Version beantwortet bereits den Produktions-Traffic.');
+    return t('This version is already serving production traffic.', 'Besucher sehen bereits diese Version.');
   }
   if (code === 'PROJECT_UNAVAILABLE') {
     return t('This project is unavailable while deletion or cleanup is in progress.', 'Dieses Projekt ist während der Löschung oder des Cleanups nicht verfügbar.');
@@ -188,6 +190,7 @@ export function DeploymentPage() {
   const { id = '', deploymentId = '' } = useParams();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const { expert } = useExpertMode();
   const [cancelOpen, setCancelOpen] = useState(false);
   const [rollbackOpen, setRollbackOpen] = useState(false);
   const [review,setReview]=useState<RollbackReview|null>(null);
@@ -244,8 +247,8 @@ export function DeploymentPage() {
       void queryClient.invalidateQueries({ queryKey: ['overview'] });
       toast.success(t('Rollback queued', 'Rollback eingereiht'), {
         description: hasActiveProduction
-          ? t('The existing version stays online until the new health check passes.', 'Die bisherige Version bleibt bis zum erfolgreichen Healthcheck online.')
-          : t('The selected version will go live only after its health check passes.', 'Die ausgewählte Version geht erst nach einem erfolgreichen Healthcheck live.'),
+          ? t('The existing version stays online until the new health check passes.', 'Die bisherige Version bleibt online, bis die neue Version auf den Testaufruf antwortet.')
+          : t('The selected version will go live only after its health check passes.', 'Die gewählte Version geht erst online, wenn sie den Test besteht.'),
       });
       navigate(`/projects/${id}/deployments/${queued.id}`);
     },
@@ -338,27 +341,36 @@ export function DeploymentPage() {
     : `/projects/${project.id}?tab=deployments`;
   const trigger = preview ? t('Pull request', 'Pull Request') : deployment.trigger === 'github_push'
     ? 'GitHub Push' : deployment.trigger === 'rollback' ? 'Rollback' : t('Manual', 'Manuell');
+  const showLog = expert || activeDeploymentStates.has(deployment.status) || deployment.status === 'failed';
   const details = [
     { label: t('Source', 'Quelle'), value: deploymentSourceLabel(deployment, project) },
-    { label: t('Reference', 'Referenz'), value: <code>{(deployment.commitSha || deployment.id).slice(0, 12)}</code> },
-    { label: t('Trigger', 'Auslöser'), value: trigger },
+    { technical: true, label: t('Reference', 'Versionskennung'), value: <code>{(deployment.commitSha || deployment.id).slice(0, 12)}</code> },
+    { label: t('Trigger', 'Gestartet durch'), value: trigger },
     { label: deployment.startedAt ? t('Started', 'Gestartet') : t('Created', 'Erstellt'), value: formatDate(deployment.startedAt ?? deployment.createdAt, locale) },
     { label: t('Duration', 'Dauer'), value: formatDuration(deployment.durationSeconds) },
-    { label: t('Runtime', 'Laufzeit'), value: deployment.runtimeDescription || deployment.runtimeKind },
-    { label: t('Internal port', 'Interner Port'), value: deployment.internalPort },
+    { technical: true, label: t('Runtime', 'Laufzeit'), value: deployment.runtimeDescription || deployment.runtimeKind },
+    { technical: true, label: t('Internal port', 'Interner Port'), value: deployment.internalPort },
   ];
 
   return (
     <div className="grid min-w-0 gap-6">
       <PageIntro
         mark={<ProjectMark id={project.id} className="size-11 rounded-2xl sm:size-13" />}
-        eyebrow={<Link to={historyUrl} className="inline-flex min-w-0 items-center gap-1.5 hover:text-foreground"><ArrowLeft className="size-3.5 shrink-0" aria-hidden="true" /><span className="truncate">{project.name}</span><span className="shrink-0">· {preview ? t('Previews', 'Previews') : 'Deployments'}</span></Link>}
+        eyebrow={<Link to={historyUrl} className="inline-flex min-w-0 items-center gap-1.5 hover:text-foreground"><ArrowLeft className="size-3.5 shrink-0" aria-hidden="true" /><span className="truncate">{project.name}</span><span className="shrink-0">· {preview ? t('Previews', 'Vorschauen') : t('Deployments', 'Veröffentlichungen')}</span></Link>}
         title={deployment.commitMessage?.split('\n')[0]?.trim().slice(0, 70) || t('Deployment', 'Veröffentlichung')}
-        description={`${deploymentSourceLabel(deployment, project)} · ${formatRelative(deployment.createdAt ?? deployment.startedAt, locale)}`}
+        help={t('A deployment prepares and checks a version of your site. The log shows each step and any errors.', 'Bei einer Veröffentlichung bereitet Shelter eine Version vor und prüft sie. Im Protokoll stehen die einzelnen Schritte und mögliche Fehler.')}
+        description={<>
+          {preview ? t('Check this preview separately from your live site.', 'Prüfe diese Vorschau getrennt von deiner öffentlichen Website.')
+            : production ? t('This version is active. Check when and how it was published.', 'Diese Version ist aktiv. Unten siehst du, wann und wie sie veröffentlicht wurde.')
+            : deployment.status === 'failed' ? t('This attempt failed. Check the reason below before trying again.', 'Dieser Versuch ist fehlgeschlagen. Prüfe unten die Ursache, bevor du es erneut versuchst.')
+            : activeDeploymentStates.has(deployment.status) ? t('Follow the steps until Shelter finishes checking this version.', 'Verfolge die einzelnen Schritte, während Shelter diese Version prüft.')
+            : t('Review the result of this publication and the files it used.', 'Prüfe, wie diese Veröffentlichung ausgegangen ist und welche Dateien sie verwendet hat.')}
+          {expert && <span className="mt-1 block text-xs">{deploymentSourceLabel(deployment, project)} · {formatRelative(deployment.createdAt ?? deployment.startedAt, locale)}</span>}
+        </>}
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <StatusBadge status={deployment.status} />
-            {production && <Badge variant="secondary">{t('Production', 'Produktion')}</Badge>}
+            {production && <Badge variant="secondary">{t('Production', 'Öffentliche Version')}</Badge>}
             {preview && <Badge variant="secondary">{t('Preview', 'Vorschau')}</Badge>}
             {cancellationStateVisible && (
               <Button
@@ -475,7 +487,7 @@ export function DeploymentPage() {
         automaticRecovery.status!=='succeeded' && automaticRecovery.status!=='failed' && <Alert>
           <ShieldCheck/><AlertTitle>{t('Your previous version remains active','Deine vorige Version ist weiter aktiv')}</AlertTitle>
           <AlertDescription><Link className="font-medium underline underline-offset-4" to={'/projects/'+project.id+'/deployments/'+project.activeDeploymentId}>
-            {t('Open active version','Aktive Version öffnen')} · {project.activeDeploymentId.slice(-8)}</Link></AlertDescription>
+            {t('Open active version','Aktive Version öffnen')}{expert && ` · ${project.activeDeploymentId.slice(-8)}`}</Link></AlertDescription>
         </Alert>}
       {automaticRecovery.status === 'succeeded' && (
         <Alert className="border-success/30 bg-success/5">
@@ -507,25 +519,31 @@ export function DeploymentPage() {
         </Alert>
       )}
 
-      <div className="grid min-w-0 items-start gap-5 lg:grid-cols-[minmax(0,1.9fr)_minmax(19rem,1fr)]">
-        <DeploymentLogsPanel deployment={deployment} />
+      <div className={cn('grid min-w-0 items-start gap-5', showLog && 'lg:grid-cols-[minmax(0,1.9fr)_minmax(19rem,1fr)]')}>
+        {showLog && <DeploymentLogsPanel deployment={deployment} />}
         <Card aria-labelledby="deployment-details-title">
           <CardHeader>
-            <CardTitle><h2 id="deployment-details-title">{t('Deployment details', 'Deployment-Details')}</h2></CardTitle>
+            <CardTitle><h2 id="deployment-details-title">{t('Deployment details', 'Angaben zur Version')}</h2></CardTitle>
           </CardHeader>
           <CardContent className="grid gap-5">
-            <dl className="grid gap-3 text-sm">
-              {details.filter(detail => detail.value != null).map(({ label, value }) => (
+            <dl className={cn('grid gap-3 text-sm', !showLog && 'sm:grid-cols-2 sm:gap-x-10')}>
+              {details.filter(detail => detail.value != null && (!detail.technical || expert)).map(({ label, value }) => (
                 <div key={label} className="flex min-w-0 items-baseline justify-between gap-4">
                   <dt className="shrink-0 text-muted-foreground">{label}</dt>
                   <dd className="text-right font-medium tabular-nums [overflow-wrap:anywhere]">{value}</dd>
                 </div>
               ))}
             </dl>
+            {!expert && <TechnicalDetails title={t('Version and runtime details', 'Technische Angaben zur Version')}>
+              <dl className="grid gap-2 text-sm">
+                {details.filter(detail => detail.technical && detail.value != null).map(({ label, value }) =>
+                  <div key={label} className="flex justify-between gap-3"><dt className="text-muted-foreground">{label}</dt><dd className="break-all">{value}</dd></div>)}
+              </dl>
+            </TechnicalDetails>}
             {(deployment.commitMessage || deployment.commitAuthor) && (
               <div className="grid min-w-0 gap-1.5 border-t pt-4 [overflow-wrap:anywhere]">
                 <h3 className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                  <GitCommitHorizontal className="size-4" aria-hidden="true" /> Commit
+                  <GitCommitHorizontal className="size-4" aria-hidden="true" /> {expert ? 'Commit' : t('Change', 'Änderung')}
                 </h3>
                 {deployment.commitMessage && <p className="whitespace-pre-line text-sm font-medium leading-relaxed">{deployment.commitMessage}</p>}
                 {deployment.commitAuthor && <p className="text-xs text-muted-foreground">{t('by {author}', 'von {author}', { author: deployment.commitAuthor })}</p>}
@@ -533,6 +551,9 @@ export function DeploymentPage() {
             )}
           </CardContent>
         </Card>
+        {!showLog && <TechnicalDetails lazy key={deployment.id} title={t('Publication log', 'Protokoll der Veröffentlichung')} className="border-t pt-2">
+          <DeploymentLogsPanel deployment={deployment} />
+        </TechnicalDetails>}
       </div>
 
       <AlertDialog open={cancelOpen} onOpenChange={(open) => {
@@ -547,7 +568,7 @@ export function DeploymentPage() {
             <AlertDialogDescription>
               {cancelBlock
                 ? t('The deployment status changed while this confirmation was open.', 'Der Deployment-Status hat sich geändert, während diese Bestätigung geöffnet war.')
-                : preview ? t('This stops the preview deployment. Production stays unchanged.', 'Das Preview-Deployment wird gestoppt. Die Produktion bleibt unverändert.')
+                : preview ? t('This stops the preview deployment. Production stays unchanged.', 'Die Vorschau wird gestoppt. Die öffentliche Website bleibt unverändert.')
                 : deployment.status === 'queued'
                   ? hasActiveProduction
                     ? t('This deployment will be removed from the queue before it can change production. The active production version stays unchanged.', 'Dieses Deployment wird aus der Warteschlange entfernt, bevor es die Produktion verändern kann. Die aktive Produktionsversion bleibt unverändert.')

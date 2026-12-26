@@ -1,3 +1,5 @@
+import { useExpertMode } from '@/components/ExpertMode';
+import { Help } from '@/components/Help';
 import { WorkspaceIcon } from '@/components/WorkspaceIcon';
 import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
@@ -30,6 +32,7 @@ interface Props {
 
 export function AgentConnections({ reveal, revoke, revoking }: Props) {
   const { t } = useI18n();
+  const { expert } = useExpertMode();
   const [params, setParams] = useSearchParams();
   const { hash, key } = useLocation();
   const plugin = useRef<HTMLDetailsElement>(null);
@@ -75,10 +78,12 @@ export function AgentConnections({ reveal, revoke, revoking }: Props) {
 
   return <Card>
     <CardHeader>
-      <CardTitle className="flex items-center gap-2"><WorkspaceIcon name="model" className="size-6" />{t('AI agents', 'KI-Agenten')}</CardTitle>
+      <CardTitle className="flex items-center gap-2"><WorkspaceIcon name="model" className="size-6" />{t('AI agents', 'KI-Agenten')}
+        <Help topic="MCP" text={t('MCP connects an assistant such as Codex to Shelter. You choose the projects and actions it can access. Installing the plugin alone gives no access.', 'MCP verbindet einen Assistenten wie Codex mit Shelter. Du wählst Projekte und erlaubte Aktionen. Das Installieren des Plugins allein gibt keinen Zugriff.')} />
+      </CardTitle>
       <CardDescription>
-        {t('Connect Codex or another MCP client to selected projects, databases and AI models.',
-          'Verbinde Codex oder einen anderen MCP-Client mit ausgewählten Projekten, Datenbanken und KI-Modellen.')}
+        {t('Choose which projects, databases and AI models your assistant can work with.',
+          'Wähle, mit welchen Projekten, Datenbanken und KI-Modellen dein Assistent arbeiten darf.')}
       </CardDescription>
       <CardAction className="mt-3 sm:mt-0">
         <Dialog open={open} onOpenChange={value => value ? setOpen(true) : close()}>
@@ -138,7 +143,7 @@ export function AgentConnections({ reveal, revoke, revoking }: Props) {
               {token.lastUsedAt ? t('Used {time}', '{time} verwendet', { time: formatRelative(token.lastUsedAt) }) : t('Never used', 'Noch nie verwendet')}
               {' · '}{t('Expires {time}', 'Läuft {time} ab', { time: formatRelative(token.expiresAt) })}
             </span>
-            <details className="mt-1 text-xs">
+            <details open={expert} className="mt-1 text-xs">
               <summary className="cursor-pointer rounded-sm font-medium focus-visible:ring-2 focus-visible:ring-ring">{t('View access', 'Zugriff anzeigen')}</summary>
               <p className="my-2 leading-5">{token.scopes.map(scope => labels[scope as AgentScope] ?? scope).join(' · ')}</p>
               <ul className="grid gap-1">

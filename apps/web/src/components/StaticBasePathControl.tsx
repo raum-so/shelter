@@ -1,3 +1,4 @@
+import { WithHelp } from '@/components/Help';
 import { AnimatePresence, motion } from 'motion/react';
 import { Route, ScanSearch } from 'lucide-react';
 import { useId } from 'react';
@@ -45,7 +46,9 @@ export function StaticBasePathControl({
           <Route className="size-4" aria-hidden="true" />
         </span>
         <div className="min-w-0 flex-1">
-          <strong className="block text-sm font-semibold">{t('Hosting path', 'Hosting-Pfad')}</strong>
+          <WithHelp topic={t('Hosting path', 'Pfad der Website')} text={t('This is the part of the address after the domain. Use / for the whole site or /shop for a folder called shop.', 'Das ist der Teil der Adresse nach der Domain. Mit / liegt die Website direkt auf der Domain, mit /shop unter der Adresse beispiel.de/shop.')}>
+            <strong className="text-sm font-semibold">{t('Hosting path', 'Pfad der Website')}</strong>
+          </WithHelp>
           <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
             {t('For prebuilt static websites. Automatic detection is right for most projects.', 'Für fertig gebaute statische Websites. Automatik ist für die meisten Projekte richtig.')}
           </p>

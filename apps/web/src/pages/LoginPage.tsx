@@ -77,7 +77,7 @@ export function LoginPage() {
               <h1 id="login-title" className="page-title">{mfaRequired ? t("Verify it’s you", "Anmeldung bestätigen") : t('Sign in', 'Anmelden')}</h1>
             </CardTitle>
             <CardDescription>
-              {mfaRequired ? t('Enter the code from your authenticator app or use a recovery code.', 'Gib den Code aus deiner Authenticator-App oder einen Wiederherstellungscode ein.') : profile.loginMessage || t('Use your {name} administrator account.', 'Verwende dein {name}-Administratorkonto.', { name: profile.name })}
+              {mfaRequired ? t('Enter the code from your authenticator app or use a recovery code.', 'Gib den Code aus deiner Authenticator-App oder einen Wiederherstellungscode ein.') : profile.loginMessage || t('Sign in with your {name} administrator account to manage your websites.', 'Melde dich mit deinem Admin-Konto bei {name} an, um deine Websites zu verwalten.', { name: profile.name })}
             </CardDescription>
           </CardHeader>
 

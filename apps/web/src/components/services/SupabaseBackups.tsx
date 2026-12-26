@@ -1,3 +1,4 @@
+import { WithHelp } from '@/components/Help';
 import { useState } from "react";
 import { formatBytes } from "@/utils/server-metrics";
 import { formatRelative } from "@/utils/format";
@@ -289,7 +290,9 @@ export function SupabaseBackups({
       </Card>
       <Card>
         <CardHeader>
-          <CardTitle>{t("Recovery points", "Wiederherstellungspunkte")}</CardTitle>
+          <WithHelp topic={t("Recovery points", "Gesicherte Stände")} text={t("Each entry is a copy from a specific time. Check its date and test result before restoring it.", "Jeder Eintrag ist eine Kopie von einem bestimmten Zeitpunkt. Prüfe Datum und Testergebnis vor der Wiederherstellung.")}>
+            <CardTitle>{t("Recovery points", "Gesicherte Stände")}</CardTitle>
+          </WithHelp>
           <CardDescription>
             {t(
               "Encrypted copies of your database, files and functions. Creating a backup briefly pauses this instance.",
@@ -546,7 +549,9 @@ export function SupabaseBackups({
                   />
                 </Field>
                 <Field>
-                  <FieldLabel htmlFor="backup-hour">{t("Start time (UTC)", "Startzeit (UTC)")}</FieldLabel>
+                  <WithHelp topic="UTC" text={t("UTC is a fixed reference time. Your local time can change with daylight saving time.", "UTC ist eine feste Weltzeit. In Deutschland ist es im Winter eine Stunde später, im Sommer zwei.")}>
+                    <FieldLabel htmlFor="backup-hour">{t("Start time (UTC)", "Startzeit (UTC)")}</FieldLabel>
+                  </WithHelp>
                   <NativeSelect
                     disabled={save.isPending}
                     id="backup-hour"

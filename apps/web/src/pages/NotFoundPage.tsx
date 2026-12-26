@@ -23,8 +23,8 @@ export function NotFoundPage() {
           </EmptyTitle>
           <EmptyDescription>
             {t(
-              'The page does not exist, has moved, or no longer belongs to this workspace.',
-              'Die gesuchte Seite existiert nicht, wurde verschoben oder gehört nicht mehr zu diesem Workspace.',
+              'This link no longer works. Open Home to find your projects.',
+              'Dieser Link führt ins Leere. Auf der Startseite findest du deine Projekte.',
             )}
           </EmptyDescription>
         </EmptyHeader>

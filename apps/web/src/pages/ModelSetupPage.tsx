@@ -1,3 +1,4 @@
+import { useExpertMode } from '@/components/ExpertMode';
 import { WorkspaceIcon } from '@/components/WorkspaceIcon';
 import { useState, useRef, useEffect } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
@@ -59,6 +60,7 @@ function Replacement({ id }: { id: string }) {
 
 function Setup({ current }: { current?: ManagedModel }) {
   const { t, locale } = useI18n();
+  const { expert } = useExpertMode();
   const navigate = useNavigate();
   const client = useQueryClient();
   const [task, setTask] = useState<ModelTask>(current?.desired.task ?? 'generate');
@@ -142,6 +144,7 @@ function Setup({ current }: { current?: ManagedModel }) {
             <ServicesBack />
           )
         }
+        help={t('The server check estimates how much space and memory the model needs. Only a successful test after installation shows it can respond.', 'Die Serverprüfung schätzt den Speicherbedarf. Ob das Modell wirklich antwortet, zeigt erst der Test nach der Installation.')}
         title={
           current ? t('Update model', 'Modell aktualisieren') : t('Add an AI model', 'KI-Modell hinzufügen')
         }
@@ -174,7 +177,7 @@ function Setup({ current }: { current?: ManagedModel }) {
                 <CardDescription>
                   {t(
                     'Runs privately on this server. Model hosting is experimental.',
-                    'Läuft privat auf diesem Server. Das Modellhosting ist experimentell.',
+                    'Das Modell läuft privat auf deinem Server. Diese Funktion ist noch in der Erprobung.',
                   )}
                 </CardDescription>
               </CardHeader>
@@ -215,7 +218,8 @@ function Setup({ current }: { current?: ManagedModel }) {
                   </RadioGroup>
                 )}
                 <Field
-                  label={t('Hugging Face repository', 'Hugging-Face-Repository')}
+                  label={t('Hugging Face repository', 'Modell auf Hugging Face')}
+                  help={t('Copy the link to the public model page on Hugging Face. For text generation, choose GGUF. The entire model needs to fit in one file.', 'Kopiere den Link zur öffentlichen Modellseite auf Hugging Face. Wähle für Textmodelle das Dateiformat GGUF. Darin ist das komplette Modell in einer Datei gespeichert.')}
                   disabled={busy}
                   value={repository}
                   placeholder={defaults[task]}
@@ -228,7 +232,7 @@ function Setup({ current }: { current?: ManagedModel }) {
                     task === 'generate'
                       ? t(
                           'Enter owner/model or its URL. Choose a public repo with one complete GGUF file up to 4 GiB.',
-                          'Gib Anbieter/Modell oder die URL ein. Das öffentliche Repo braucht eine vollständige GGUF-Datei bis 4 GiB.',
+                          'Gib den Link oder Anbieter/Modell ein. Das Modell muss öffentlich sein und als einzelne GGUF-Datei bis 4 GiB vorliegen.',
                         )
                       : t(
                           'Classification uses the verified multilingual Laya version.',
@@ -247,6 +251,7 @@ function Setup({ current }: { current?: ManagedModel }) {
                 {data && data.choices.length > 1 && (
                   <SelectField
                     label={t('Model file', 'Modelldatei')}
+                    help={t('GGUF is a file format for text models. Smaller files often use less memory. Check the file you plan to use.', 'GGUF ist ein Dateiformat für Textmodelle. Kleinere Dateien brauchen oft weniger Arbeitsspeicher. Prüfe die Datei, die du verwenden möchtest.')}
                     disabled={busy}
                     value={data.model.file}
                     {...(data.suggestedForCapacity
@@ -332,7 +337,7 @@ function Setup({ current }: { current?: ManagedModel }) {
             </Card>
           </form>
           {!current && task === 'classify' && (
-            <details>
+            <details open={expert}>
               <summary className="cursor-pointer rounded-sm text-sm font-medium text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring">
                 {t('Advanced · Laya as a Docker project', 'Erweitert · Laya als Docker-Projekt')}
               </summary>
@@ -358,7 +363,7 @@ function Setup({ current }: { current?: ManagedModel }) {
                 <CardDescription>
                   {t(
                     'Check the model format, available memory and storage before downloading anything.',
-                    'Prüfe vor dem Download das Modellformat, den verfügbaren RAM und den freien Speicherplatz.',
+                    'Prüfe vor dem Herunterladen, ob das Format passt und genügend Arbeitsspeicher und Platz auf der Festplatte frei sind.',
                   )}
                 </CardDescription>
               )}
@@ -440,6 +445,7 @@ function Setup({ current }: { current?: ManagedModel }) {
 
 function Capacity({ data }: { data: ModelReview }) {
   const { t, locale } = useI18n();
+  const { expert } = useExpertMode();
   const { model, capacity } = data;
   return (
     <>
@@ -506,9 +512,9 @@ function Capacity({ data }: { data: ModelReview }) {
           {formatBytes(model.bytes, locale)} · {t('Download', 'Download')}{' '}
           <Badge variant="outline">{model.license ? licenseName(model.license) : t('Check license', 'Lizenz prüfen')}</Badge>
         </div>
-        <details className="min-w-0 text-muted-foreground">
+        <details open={expert} className="min-w-0 text-muted-foreground">
           <summary className="cursor-pointer rounded-sm text-xs font-medium focus-visible:ring-2 focus-visible:ring-ring">
-            {t('Show details', 'Details anzeigen')}
+            {t('File and version', 'Datei und Version')}
           </summary>
           <div className="mt-2 grid gap-1 text-xs [overflow-wrap:anywhere]">
             <code>{model.file}</code>

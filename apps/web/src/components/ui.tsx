@@ -1,3 +1,4 @@
+import { Help, WithHelp } from './Help';
 import type { InputHTMLAttributes, ReactNode, SelectHTMLAttributes } from 'react';
 import { useId } from 'react';
 import { AlertTriangle, LoaderCircle } from 'lucide-react';
@@ -66,12 +67,14 @@ export function Button({
 
 export function Field({
   label,
+  help,
   hint,
   error,
   className,
   ...props
 }: InputHTMLAttributes<HTMLInputElement> & {
   label: string;
+  help?: string;
   hint?: string;
   error?: string;
 }) {
@@ -81,9 +84,9 @@ export function Field({
 
   return (
     <FieldRoot className={className} data-invalid={Boolean(error) || undefined} data-disabled={props.disabled || undefined}>
-      <FieldLabel htmlFor={id}>
-        {label}
-      </FieldLabel>
+      <WithHelp topic={label} text={help}>
+        <FieldLabel htmlFor={id}>{label}</FieldLabel>
+      </WithHelp>
       <Input
         id={id}
         aria-describedby={descriptionId}
@@ -104,6 +107,7 @@ export function Field({
 
 export function SelectField({
   label,
+  help,
   hint,
   error,
   className,
@@ -111,6 +115,7 @@ export function SelectField({
   ...props
 }: Omit<SelectHTMLAttributes<HTMLSelectElement>, 'size'> & {
   label: string;
+  help?: string;
   hint?: string;
   error?: string;
 }) {
@@ -120,9 +125,9 @@ export function SelectField({
 
   return (
     <FieldRoot className={className} data-invalid={Boolean(error) || undefined} data-disabled={props.disabled || undefined}>
-      <FieldLabel htmlFor={id}>
-        {label}
-      </FieldLabel>
+      <WithHelp topic={label} text={help}>
+        <FieldLabel htmlFor={id}>{label}</FieldLabel>
+      </WithHelp>
       <NativeSelect
         id={id}
         className="w-full"
@@ -212,12 +217,14 @@ export function PageIntro({
   mark,
   title,
   besideTitle,
+  help,
   description,
   actions,
 }: {
   eyebrow?: ReactNode;
   mark?: ReactNode;
   besideTitle?: ReactNode;
+  help?: string;
   title: ReactNode;
   description?: ReactNode;
   actions?: ReactNode;
@@ -226,15 +233,16 @@ export function PageIntro({
     <header className="page-intro flex min-w-0 flex-col gap-4 md:flex-row md:items-start md:justify-between md:gap-6">
       <div className="min-w-0 max-w-3xl">
         {eyebrow && <div className="mb-2 flex items-center gap-2 text-xs font-medium text-muted-foreground">{eyebrow}</div>}
-        <div className="flex min-w-0 items-center gap-3 sm:gap-4">
+        <div className={cn('grid min-w-0 items-center gap-x-3 gap-y-2 sm:gap-x-4 sm:gap-y-1.5', mark && 'grid-cols-[auto_minmax(0,1fr)]')}>
           {mark}
-          <div className="min-w-0">
-            <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
+            <div className="flex min-w-0 max-w-full items-center gap-1 sm:gap-2">
               <h1 className="page-title">{title}</h1>
-              {besideTitle}
+              {help && typeof title === 'string' && <Help topic={title} text={help} />}
             </div>
-            {description && <p className="mt-1.5 min-w-0 max-w-2xl text-sm leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">{description}</p>}
+            {besideTitle}
           </div>
+          {description && <p className={cn('col-span-full min-w-0 max-w-2xl text-sm leading-relaxed text-muted-foreground [overflow-wrap:anywhere]', mark && 'sm:col-start-2')}>{description}</p>}
         </div>
       </div>
       {actions && <div className="flex min-w-0 max-w-full shrink-0 flex-wrap items-center gap-2 md:max-w-[50%] md:justify-end md:pt-1">{actions}</div>}

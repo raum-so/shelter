@@ -1,3 +1,5 @@
+import { useExpertMode } from '@/components/ExpertMode';
+import { WithHelp } from '@/components/Help';
 import { WorkspaceIcon } from "@/components/WorkspaceIcon";
 import { SupabaseReview, useConnectionReview } from "./SupabaseReview";
 import { useEffect, useState, type FormEvent } from "react";
@@ -71,6 +73,7 @@ export function SupabaseSetup({
   onSubmit: (input: SupabaseCreateInput) => void;
 }) {
   const { t, locale } = useI18n();
+  const { expert } = useExpertMode();
   const [name, setName] = useState(initialProject?.name ?? ""),
     [projectId, setProjectId] = useState(initialProject?.id ?? "");
   const [domain, setDomain] = useState(""),
@@ -263,7 +266,9 @@ export function SupabaseSetup({
               </Field>
               <div className="grid gap-5 sm:grid-cols-2">
                 <Field className={zones.data?.length === 1 ? "sm:col-span-2" : undefined}>
-                  <FieldLabel htmlFor="sb-name">{t("Database name", "Name der Datenbank")}</FieldLabel>
+                  <WithHelp topic={t("Database name", "Name der Datenbank")} text={t("Use a name you will recognize later. Check the suggested web addresses in the summary.", "Wähle einen Namen, den du später wiedererkennst. Prüfe die vorgeschlagenen Webadressen in der Übersicht.")}>
+                    <FieldLabel htmlFor="sb-name">{t("Database name", "Name der Datenbank")}</FieldLabel>
+                  </WithHelp>
                   <Input
                     id="sb-name"
                     value={name}
@@ -353,7 +358,9 @@ export function SupabaseSetup({
             {project && siteUrl.trim() && <>
               <Field orientation="horizontal">
                 <Checkbox id="sb-publish" checked={publish} onCheckedChange={v=>setPublish(v===true)} disabled={pending}/>
-                <FieldLabel htmlFor="sb-publish">{t("Update and test app","App aktualisieren und testen")}</FieldLabel>
+                <WithHelp topic={t("App update", "App-Aktualisierung")} text={t("Leave this off to save the connection for the next publication. Turning it on also starts a new publication and a connection test.", "Ausgeschaltet wird die Verbindung für die nächste Veröffentlichung gespeichert. Einschalten startet zusätzlich eine Veröffentlichung mit Verbindungstest.")}>
+                  <FieldLabel htmlFor="sb-publish">{t("Update and test app","App aktualisieren und testen")}</FieldLabel>
+                </WithHelp>
               </Field>
               <SupabaseReview review={review} consent={consent} onConsent={setConsent} id="sb" publish={publish}/>
             </>}
@@ -474,7 +481,7 @@ export function SupabaseSetup({
             </FieldGroup>
           </CardContent>
         </Card>}
-        <Collapsible>
+        <Collapsible defaultOpen={expert}>
           <Card>
             <CardHeader>
               <CollapsibleTrigger asChild>
@@ -502,6 +509,9 @@ export function SupabaseSetup({
                 <FieldGroup>
                   {(["api", "studio"] as const).map((kind) => (
                     <Field key={kind}>
+                      <WithHelp topic={kind === "api" ? "API" : "Studio"} text={kind === "api"
+                        ? t("Your app uses this address to send requests to Supabase.", "Über diese Adresse stellt deine App Anfragen an Supabase.")
+                        : t("This address opens the administration interface for your database.", "Über diese Adresse öffnest du die Verwaltung deiner Datenbank.")}>
                       <FieldLabel htmlFor={`sb-${kind}`}>
                         {kind === "api"
                           ? t(
@@ -510,6 +520,7 @@ export function SupabaseSetup({
                             )
                           : t("Studio address", "Studio-Adresse")}
                       </FieldLabel>
+                      </WithHelp>
                       <Input
                         id={`sb-${kind}`}
                         value={addresses[kind]}

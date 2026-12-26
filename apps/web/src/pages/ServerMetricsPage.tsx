@@ -1,3 +1,5 @@
+import { TechnicalDetails, useExpertMode } from '@/components/ExpertMode';
+import { Help } from '@/components/Help';
 import { WorkspaceIcon } from '@/components/WorkspaceIcon';
 import { WorkerActivity } from '@/components/WorkerActivity';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
@@ -104,6 +106,7 @@ function statusBadge(status: ServerMetricsResponse['status'], t: ReturnType<type
 }
 
 function ResourceMetricCard({
+  help,
   label,
   value,
   detail,
@@ -111,6 +114,7 @@ function ResourceMetricCard({
   percent,
   status,
 }: {
+  help: string;
   label: string;
   value: string;
   detail: string;
@@ -124,9 +128,9 @@ function ResourceMetricCard({
   return (
     <Card size="sm" className="gap-3 sm:py-4">
       <CardHeader className="gap-1 sm:px-4">
-        <CardDescription className="flex items-center gap-2 text-xs sm:text-sm">
+        <CardDescription className="flex min-w-0 items-center gap-1 text-xs [overflow-wrap:anywhere] sm:text-sm">
           <Icon className="hidden size-4 shrink-0 sm:block" aria-hidden="true" />
-          {label}
+          {label}<Help topic={label} text={help} />
         </CardDescription>
         <CardTitle variant="metric" className="mt-1 text-2xl sm:text-3xl">{value}</CardTitle>
       </CardHeader>
@@ -161,27 +165,27 @@ function serviceStateLabel(state: string, t: ReturnType<typeof useI18n>['t']) {
   return t('Unknown', 'Unbekannt');
 }
 
-function healthCopy(id: ServerHealthId, current: ServerMetricsCurrent, sampledAt: string | null, t: ReturnType<typeof useI18n>['t'], locale: 'en' | 'de') {
+function healthCopy(expert: boolean, id: ServerHealthId, current: ServerMetricsCurrent, sampledAt: string | null, t: ReturnType<typeof useI18n>['t'], locale: 'en' | 'de') {
   const labels: Record<ServerHealthId, string> = {
-    collector: t('Metrics collector', 'Metrik-Collector'),
-    worker: t('Build service', 'Build-Dienst'),
-    docker: 'Docker Engine',
+    collector: t('Measurements', 'Messwerte'),
+    worker: t('Publishing', 'Veröffentlichungen'),
+    docker: expert ? 'Docker Engine' : t('App service', 'Betrieb der Apps'),
     cpu: 'CPU',
     memory: t('Memory', 'Arbeitsspeicher'),
     storage: t('Shelter storage', 'Shelter-Speicher'),
-    traefik: 'Traefik',
-    cloudflared: 'Cloudflare Tunnel',
+    traefik: expert ? 'Traefik' : t('Web traffic', 'Webanfragen'),
+    cloudflared: expert ? 'Cloudflare Tunnel' : t('Cloudflare connection', 'Cloudflare-Verbindung'),
   };
   const details: Record<ServerHealthId, string> = {
     collector: sampledAt ? t('Updated {time}', 'Aktualisiert {time}', { time: formatRelative(sampledAt, locale) }) : t('Waiting for the first sample', 'Wartet auf den ersten Messpunkt'),
-    worker: t('Builds, health checks, and activation', 'Builds, Healthchecks und Aktivierung'),
-    docker: current.runtime.dockerVersion ? `Docker ${current.runtime.dockerVersion}` : t('Engine information unavailable', 'Engine-Information nicht verfügbar'),
+    worker: t('Prepares, checks and starts new versions', 'Bereitet neue Versionen vor, prüft und startet sie'),
+    docker: !expert ? t('Starts and runs your apps', 'Startet deine Apps und hält sie in Betrieb') : current.runtime.dockerVersion ? `Docker ${current.runtime.dockerVersion}` : t('Engine information unavailable', 'Engine-Information nicht verfügbar'),
     cpu: t('{value} utilization across {cores} cores', '{value} Auslastung auf {cores} Kernen', { value: formatMetricPercent(current.cpu.usagePercent, locale), cores: current.cpu.logicalCores }),
     memory: t('{used} of {total} used', '{used} von {total} verwendet', { used: formatBytes(current.memory.usedBytes, locale), total: formatBytes(current.memory.totalBytes, locale) }),
     storage: t('{used} of {total} used', '{used} von {total} verwendet', { used: formatBytes(current.storage.usedBytes, locale), total: formatBytes(current.storage.totalBytes, locale) }),
-    traefik: t('{state} · incoming traffic', '{state} · eingehender Traffic', { state: serviceStateLabel(current.runtime.services.traefik, t) }),
+    traefik: t('{state} · incoming traffic', '{state} · leitet Besuche zur richtigen App', { state: serviceStateLabel(current.runtime.services.traefik, t) }),
     cloudflared: current.runtime.tunnelConfigured
-      ? t('{state} · outbound tunnel', '{state} · ausgehender Tunnel', { state: serviceStateLabel(current.runtime.services.cloudflared, t) })
+      ? t('{state} · outbound tunnel', '{state} · verbindet den Server mit Cloudflare', { state: serviceStateLabel(current.runtime.services.cloudflared, t) })
       : t('Tunnel is not configured', 'Tunnel ist nicht eingerichtet'),
   };
   return { label: labels[id], detail: details[id] };
@@ -198,6 +202,7 @@ function ServerMetricsSkeleton() {
 }
 
 export function ServerMetricsPage() {
+  const { expert } = useExpertMode();
   const { t, locale } = useI18n();
   const [range, setRange] = useState<ServerMetricsRange>('1h');
   const metrics = useQuery({
@@ -214,7 +219,7 @@ export function ServerMetricsPage() {
   if (metrics.isError && !metrics.data) {
     return (
       <div className="grid gap-8">
-        <PageIntro mark={<WorkspaceIcon name="server" className="size-11 sm:size-13" />} title={t('Server', 'Server')} description={t('Live resource usage and Shelter services on this VPS.', 'Live-Ressourcennutzung und Shelter-Dienste auf diesem VPS.')} />
+        <PageIntro mark={<WorkspaceIcon name="server" className="size-11 sm:size-13" />} title={t('Server', 'Server')} description={t('Live resource usage and Shelter services on this VPS.', 'Prüfe, wie stark der Server ausgelastet ist und welche Dienste laufen.')} />
         <ErrorState
           title={t('Server metrics are unavailable', 'Servermetriken sind nicht erreichbar')}
           message={metrics.error instanceof Error ? metrics.error.message : t('The metrics endpoint could not be loaded.', 'Der Metrik-Endpunkt konnte nicht geladen werden.')}
@@ -267,6 +272,7 @@ export function ServerMetricsPage() {
           <section className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4" aria-label={t('Current resource usage', 'Aktuelle Ressourcennutzung')}>
             <ResourceMetricCard
               label="CPU"
+              help={t('This shows how busy the processor is. A short spike while publishing is normal. Sustained high usage can slow your sites down.', 'Hier siehst du, wie stark der Prozessor arbeitet. Ein kurzer Anstieg beim Veröffentlichen ist normal. Dauerhaft hohe Werte können Websites verlangsamen.')}
               value={formatMetricPercent(current.cpu.usagePercent, locale)}
               detail={t('{cores} logical cores', '{cores} logische Kerne', { cores: current.cpu.logicalCores })}
               icon={Cpu}
@@ -275,6 +281,7 @@ export function ServerMetricsPage() {
             />
             <ResourceMetricCard
               label={t('Memory', 'Arbeitsspeicher')}
+              help={t('Running apps need memory (RAM). If very little is free, a new app or model may have to wait.', 'Laufende Apps brauchen Arbeitsspeicher (RAM). Bleibt zu wenig frei, kann eine neue App oder ein Modell eventuell nicht starten.')}
               value={formatMetricPercent(current.memory.usagePercent, locale)}
               detail={t('{used} of {total} used', '{used} von {total} verwendet', { used: formatBytes(current.memory.usedBytes, locale), total: formatBytes(current.memory.totalBytes, locale) })}
               icon={MemoryStick}
@@ -282,7 +289,8 @@ export function ServerMetricsPage() {
               status={healthById.get('memory') ?? healthFromPercent(current.memory.usagePercent)}
             />
             <ResourceMetricCard
-              label={t('Shelter storage', 'Shelter-Speicher')}
+              label={t('Shelter storage', 'Speicherplatz')}
+              help={t('Files, databases and local backups take up space on disk. Keep room for new versions and backups.', 'Dateien, Datenbanken und lokale Sicherungen belegen Platz auf der Festplatte. Lass Platz für neue Versionen und Sicherungen.')}
               value={formatMetricPercent(current.storage.usagePercent, locale)}
               detail={t('{used} of {total} used', '{used} von {total} verwendet', { used: formatBytes(current.storage.usedBytes, locale), total: formatBytes(current.storage.totalBytes, locale) })}
               icon={HardDrive}
@@ -290,7 +298,8 @@ export function ServerMetricsPage() {
               status={healthById.get('storage') ?? healthFromPercent(current.storage.usagePercent)}
             />
             <ResourceMetricCard
-              label={t('Load · 1 min', 'Systemlast · 1 min')}
+              label={t('Load · 1 min', 'Last · 1 Min.')}
+              help={t('Average number of tasks running or waiting over one minute. Compare it with the number of processor cores.', 'So viele Aufgaben liefen oder warteten in der letzten Minute im Schnitt. Vergleiche den Wert mit der Zahl der Prozessorkerne.')}
               value={load.format(current.cpu.loadAverage.one)}
               detail={`5 min ${load.format(current.cpu.loadAverage.five)} · 15 min ${load.format(current.cpu.loadAverage.fifteen)}`}
               icon={Activity}
@@ -304,7 +313,7 @@ export function ServerMetricsPage() {
             <section className="min-w-0" aria-labelledby="resource-history-title">
               <Card className="h-full gap-0 py-0">
                 <CardHeader className="gap-y-1 border-b py-5 sm:px-6">
-                  <CardTitle><h2 id="resource-history-title">{t('Resource history', 'Ressourcenverlauf')}</h2></CardTitle>
+                  <CardTitle><h2 id="resource-history-title">{t('Resource history', 'Auslastung im Verlauf')}</h2></CardTitle>
                   <CardDescription>{t('Select a point to inspect interval averages.', 'Wähle einen Messpunkt für die Mittelwerte.')}</CardDescription>
                   <CardAction className="mt-2 sm:mt-0">
                     <div className="grid grid-cols-3 rounded-md border bg-muted/20 p-0.5" role="group" aria-label={t('History range', 'Zeitraum')}>
@@ -335,12 +344,12 @@ export function ServerMetricsPage() {
               <Card className="h-full gap-0 py-0">
                 <CardHeader className="border-b py-5">
                   <CardTitle><h2 id="system-health-title">{t('System health', 'Systemzustand')}</h2></CardTitle>
-                  <CardDescription>{t('Collector, runtime, and routing services.', 'Collector, Runtime und Routing-Dienste.')}</CardDescription>
+                  <CardDescription>{t('Check each service that keeps your sites running.', 'Hier siehst du, ob die Dienste für deine Websites funktionieren.')}</CardDescription>
                 </CardHeader>
                 <CardContent className="divide-y p-0">
                   {data.health.map((item) => {
                     const Icon = healthIcons[item.id];
-                    const copy = healthCopy(item.id, current, data.sampledAt, t, locale);
+                    const copy = healthCopy(expert, item.id, current, data.sampledAt, t, locale);
                     return (
                       <div className="flex min-w-0 items-center gap-2 px-4 py-3.5" key={item.id}>
                         <span className="grid size-7 shrink-0 place-items-center text-muted-foreground"><Icon className="size-3.5" aria-hidden="true" /></span>
@@ -357,6 +366,7 @@ export function ServerMetricsPage() {
             </section>
           </div>
 
+          <TechnicalDetails title={t('Traffic, activity and server details', 'Datenverkehr, Aktivität und Serverdetails')} className="border-t pt-2">
           <section className="grid gap-6 md:grid-cols-2 xl:grid-cols-3" aria-label={t('Server details', 'Serverdetails')}>
             <Card className="gap-0 py-0">
               <CardHeader className="border-b py-5">
@@ -406,12 +416,12 @@ export function ServerMetricsPage() {
           <section aria-labelledby="node-details-title">
             <Card className="gap-0 py-0">
               <CardHeader className="gap-y-1 border-b py-5 sm:px-6">
-                <CardTitle><h2 id="node-details-title">{t('Node details', 'Node-Details')}</h2></CardTitle>
-                <CardDescription>{t('Identity, operating system, uptime, and maintenance context.', 'Identität, Betriebssystem, Laufzeit und Wartungskontext.')}</CardDescription>
+                <CardTitle><h2 id="node-details-title">{t('Node details', 'Angaben zum Server')}</h2></CardTitle>
+                <CardDescription>{t('Identity, operating system, uptime, and maintenance context.', 'Hier findest du das Betriebssystem und Angaben zur letzten Wartung.')}</CardDescription>
               </CardHeader>
               <CardContent className="grid gap-x-8 gap-y-5 p-5 sm:grid-cols-2 sm:p-6 xl:grid-cols-4">
                 {[
-                  [t('Node', 'Node'), current.host.name],
+                  [t('Node', 'Servername'), current.host.name],
                   [t('Operating system', 'Betriebssystem'), current.host.operatingSystem],
                   [t('Kernel / architecture', 'Kernel / Architektur'), `${current.host.kernel} · ${current.host.architecture}`],
                   [t('Uptime', 'Laufzeit'), formatUptime(current.host.uptimeSeconds, locale)],
@@ -428,6 +438,8 @@ export function ServerMetricsPage() {
               </CardContent>
             </Card>
           </section>
+
+          </TechnicalDetails>
 
           <p className="flex items-center gap-2 text-xs text-muted-foreground">
             <Timer className="size-3.5" aria-hidden="true" />

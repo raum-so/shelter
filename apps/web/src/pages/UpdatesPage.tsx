@@ -1,3 +1,4 @@
+import { useExpertMode } from '@/components/ExpertMode';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Check, Download, ExternalLink, RefreshCw, ShieldCheck, AlertTriangle } from 'lucide-react';
@@ -24,6 +25,7 @@ function rememberedUpdate(): string | null {
 
 export function UpdatesPage() {
   const { t, locale } = useI18n();
+  const { expert } = useExpertMode();
   const client = useQueryClient();
   const [target, setTarget] = useState<{ tag: string; version: string; fromVersion: string } | null>(null);
   const [password, setPassword] = useState('');
@@ -107,7 +109,7 @@ export function UpdatesPage() {
               <dd className="mt-1 text-xl font-semibold tracking-tight wrap-anywhere tabular-nums sm:text-2xl">{state.currentVersion}</dd>
             </div>
             <div className="min-w-0 px-3 sm:px-5">
-              <dt className="text-xs text-muted-foreground">{t('Latest release', 'Neuestes Release')}</dt>
+              <dt className="text-xs text-muted-foreground">{t('Latest version', 'Neueste Version')}</dt>
               <dd className="mt-1 text-xl font-semibold tracking-tight wrap-anywhere tabular-nums sm:text-2xl">
                 {state.release?.version ?? <span className="text-sm font-medium">{t('Not checked yet', 'Noch nicht geprüft')}</span>}
               </dd>
@@ -140,14 +142,15 @@ export function UpdatesPage() {
         </CardFooter>
       </Card>
       {!state.updaterReady && !busy && <Card>
-        <CardHeader><CardTitle>{t('Enable updates from this panel', 'Updates aus dem Panel aktivieren')}</CardTitle><CardDescription>{t('An administrator enables the updater once on the VPS. Until then, update using SSH.', 'Ein Administrator aktiviert den Updater einmalig auf dem VPS. Bis dahin erfolgt das Update über SSH.')}</CardDescription></CardHeader>
+        <CardHeader><CardTitle>{t('Enable updates from this panel', 'Updates aus dem Panel aktivieren')}</CardTitle><CardDescription>{t('A server administrator needs to turn on panel updates once. Until then, you can update directly on the server.', 'Wer den Server verwaltet, muss Updates über dieses Panel einmalig freischalten. Bis dahin sind Updates direkt auf dem Server möglich.')}</CardDescription></CardHeader>
         <CardContent className="flex flex-col gap-4">
-          <p className="text-sm text-muted-foreground">{state.releaseInstallation ? t('The updater needs GitHub CLI authentication as root and an active systemd timer.', 'Der Updater benötigt eine GitHub-CLI-Anmeldung als root und einen aktiven systemd-Timer.') : t('Install a verified Shelter release before enabling panel updates.', 'Installiere ein verifiziertes Shelter-Release, bevor du Panel-Updates aktivierst.')}</p>
-          <details className="rounded-xl border">
+          {!state.releaseInstallation && <p className="text-sm text-muted-foreground">{t('Install a verified Shelter release before enabling panel updates.', 'Installiere zuerst eine geprüfte Version von Shelter, bevor du Updates im Panel aktivierst.')}</p>}
+          <details open={expert} className="rounded-xl border">
             <summary className="cursor-pointer rounded-xl bg-muted/40 px-4 py-3 text-sm font-medium focus-visible:ring-2 focus-visible:ring-ring">
               {t('Commands for administrators', 'Befehle für Administratoren')}
             </summary>
             <div className="flex min-w-0 flex-col gap-3 p-4">
+              {state.releaseInstallation && <p className="text-sm text-muted-foreground">{t('The updater needs GitHub CLI authentication as root and an active systemd timer.', 'Der Updater benötigt eine GitHub-CLI-Anmeldung als root und einen aktiven systemd-Timer.')}</p>}
               <p className="text-sm">{t('On the server after installing a verified release', 'Auf dem Server nach der Installation einer verifizierten Version')}</p>
               <pre className="rounded-lg bg-terminal p-3 font-mono text-xs leading-6 whitespace-pre-wrap wrap-anywhere text-terminal-foreground">
                 <code>cd /opt/shelter{'\n'}./ops/enable-panel-updates.sh</code>

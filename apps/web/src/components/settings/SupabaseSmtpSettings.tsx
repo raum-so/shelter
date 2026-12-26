@@ -69,7 +69,7 @@ export function SupabaseSmtpSettings({
       }
       await api.selectSupabaseSmtp(instance.id, input);
       setEditing(false);
-      setNotice(t("SMTP update queued.", "SMTP-Aktualisierung eingereiht."));
+      setNotice(t("Your email settings will be updated shortly.", "Die E-Mail-Einstellungen werden in Kürze übernommen."));
       await Promise.all([
         client.invalidateQueries({ queryKey: ["supabase"] }),
         client.invalidateQueries({ queryKey: ["smtp"] }),
@@ -87,9 +87,9 @@ export function SupabaseSmtpSettings({
       <p className="text-sm font-medium">
         {t("Mail server", "Mailserver")}:{" "}
         {current === "global"
-          ? t("Global SMTP", "Globales SMTP")
+          ? t("Shared mail server", "Gemeinsamer Mailserver")
           : current === "custom"
-            ? t("Own SMTP settings", "Eigene SMTP-Einstellungen")
+            ? t("Separate mail server", "Eigener Mailserver")
             : t("Disabled", "Deaktiviert")}
         {instance.settings.smtpPending
           ? ` · ${t("Update pending", "Aktualisierung ausstehend")}`
@@ -111,7 +111,7 @@ export function SupabaseSmtpSettings({
           </Button>
           <Button asChild variant="ghost">
             <Link to="/settings/smtp">
-              {t("Global SMTP settings", "Globale SMTP-Einstellungen")}
+              {t("Shared email settings", "Gemeinsamer Mailserver")}
             </Link>
           </Button>
         </div>
@@ -133,10 +133,10 @@ export function SupabaseSmtpSettings({
                   }}
                 >
                   <NativeSelectOption value="global">
-                    {t("Use global SMTP", "Globales SMTP verwenden")}
+                    {t("Use shared mail server", "Gemeinsamer Mailserver")}
                   </NativeSelectOption>
                   <NativeSelectOption value="custom">
-                    {t("Own SMTP settings", "Eigene SMTP-Einstellungen")}
+                    {t("Separate mail server", "Eigener Mailserver")}
                   </NativeSelectOption>
                   <NativeSelectOption value="disabled">
                     {t("Disable email", "E-Mail deaktivieren")}
@@ -145,7 +145,7 @@ export function SupabaseSmtpSettings({
                 <FieldDescription>
                   {t(
                     "Own settings apply only to this instance. Saving verifies the connection and briefly restarts its Auth service. Stopped instances stay stopped.",
-                    "Eigene Einstellungen gelten nur für diese Instanz. Beim Speichern wird die Verbindung geprüft und ihr Auth-Dienst kurz neu gestartet. Gestoppte Instanzen bleiben gestoppt.",
+                    "Ein eigener Mailserver gilt nur für diese Datenbank. Beim Speichern prüft Shelter die Verbindung und startet den Anmeldedienst kurz neu. Gestoppte Datenbanken bleiben gestoppt.",
                   )}
                 </FieldDescription>
               </Field>
@@ -153,7 +153,7 @@ export function SupabaseSmtpSettings({
                 <>
                   {(
                     [
-                      ["host", t("SMTP host", "SMTP-Host"), "text", smtp?.host],
+                      ["host", t("Mail server address (SMTP)", "Adresse des Mailservers (SMTP)"), "text", smtp?.host],
                       [
                         "user",
                         t("SMTP username", "SMTP-Benutzername"),

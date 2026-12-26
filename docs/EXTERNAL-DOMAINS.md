@@ -16,7 +16,7 @@ that link opens the basic setup and returns you to the same project afterward.
 ## Operator setup
 
 1. Connect Cloudflare to Shelter and deploy the target project successfully.
-2. In **Settings → Cloudflare → Cloudflare for SaaS — basic setup**, choose
+2. In **Settings → Web addresses → Cloudflare for SaaS — basic setup**, choose
    **Set up Cloudflare for SaaS**. Shelter suggests its configured primary
    domain and the corresponding Cloudflare zone, for example `hosting.example.com`.
 3. Enable **Cloudflare for SaaS** for that zone in Cloudflare. Review

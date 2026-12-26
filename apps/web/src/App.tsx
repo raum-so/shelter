@@ -30,6 +30,7 @@ const ServerMetricsPage = lazy(() => import('./pages/ServerMetricsPage').then((m
 const ApiSettingsPage = lazy(() => import('./pages/ApiSettingsPage').then((module) => ({ default: module.ApiSettingsPage })));
 const BuildSettingsPage = lazy(() => import('./pages/BuildSettingsPage').then((module) => ({ default: module.BuildSettingsPage })));
 const BrandingPage = lazy(() => import('./pages/BrandingPage').then((module) => ({ default: module.BrandingPage })));
+const SettingsOverviewPage = lazy(() => import('./pages/SettingsOverviewPage').then(module => ({ default: module.SettingsOverviewPage })));
 const SettingsPage = lazy(() => import('./pages/SettingsPage').then((module) => ({ default: module.SettingsPage })));
 const UpdatesPage = lazy(() => import('./pages/UpdatesPage').then((module) => ({ default: module.UpdatesPage })));
 const UploadProjectSourcePage = lazy(() => import('./pages/UploadProjectSourcePage').then((module) => ({ default: module.UploadProjectSourcePage })));
@@ -156,7 +157,9 @@ export function App() {
             <Route path="server" element={<ServerMetricsPage />} />
             <Route
               path="settings"
-              element={<Navigate to={`/settings/cloudflare${location.search}${location.hash}`} replace />}
+              element={location.search || location.hash
+                ? <Navigate to={`/settings/cloudflare${location.search}${location.hash}`} replace />
+                : <SettingsOverviewPage />}
             />
             <Route path="settings/cloudflare" element={<SettingsPage key="cloudflare" section="cloudflare" />} />
             <Route path="settings/github" element={<SettingsPage key="github" section="github" />} />

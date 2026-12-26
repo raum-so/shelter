@@ -6,6 +6,7 @@ import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import { I18nProvider } from '../i18n';
 import type { Project } from '../types';
+import { ExpertModeProvider } from '../components/ExpertMode';
 import { ProjectPage } from './ProjectPage';
 
 vi.mock('../components/services/SupabaseConnections', () => ({ SupabaseConnections: () => null }));
@@ -15,7 +16,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function open(tab: string, data: Partial<Project> = {}) {
+function open(tab: string, data: Partial<Project> = {}, expert = false) {
+  vi.stubGlobal('localStorage', { getItem: (key: string) => key === 'shelter.expert.test' && expert ? '1' : null });
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
   client.setQueryData<Project>(['project', 'site'], {
@@ -31,7 +33,7 @@ function open(tab: string, data: Partial<Project> = {}) {
   render(
     <I18nProvider>
       <QueryClientProvider client={client}>
-        <RouterProvider router={router} />
+        <ExpertModeProvider userId="test"><RouterProvider router={router} /></ExpertModeProvider>
       </QueryClientProvider>
     </I18nProvider>,
   );
@@ -72,7 +74,8 @@ it('does not advertise a pending public address, even when a forwarding domain i
   });
   expect(screen.queryByRole('link', { name: 'Visit' })).toBeNull();
   expect(screen.getByText(/The primary domain is inactive/)).toBeTruthy();
-  expect(screen.getByRole('link', { name: 'live_rel' }).getAttribute('href')).toBe('/projects/site/deployments/live_release');
+  expect(screen.queryByRole('link', { name: 'live_rel' })).toBeNull();
+  expect(screen.getByRole('link', { name: 'View details' }).getAttribute('href')).toBe('/projects/site/deployments/live_release');
 });
 
 it('keeps build details out of the default settings view and save accessible', async () => {
@@ -83,4 +86,33 @@ it('keeps build details out of the default settings view and save accessible', a
   expect(screen.getByText('App resources')).toBeDefined();
   await user.click(screen.getByRole('button', { name: 'Hide advanced settings' }));
   expect(screen.queryByText('Build and routing')).toBeNull();
+});
+
+it('shows the same version link with its identifier and opens build controls in expert mode', async () => {
+  const user = open('overview', {}, true);
+  expect(screen.getByRole('link', { name: 'live_rel' }).getAttribute('href')).toBe('/projects/site/deployments/live_release');
+  expect(screen.getByText('Build settings').closest('details')?.open).toBe(true);
+  await user.click(screen.getByRole('tab', { name: 'Settings' }));
+  expect(screen.getByText('App resources')).toBeTruthy();
+  await user.click(screen.getByRole('button', { name: 'Hide advanced settings' }));
+  expect(screen.queryByText('App resources')).toBeNull();
+});
+
+it('changes the task description and help with the current project section', async () => {
+  const user = open('overview');
+  expect(screen.getByText(/Check which version is live/)).toBeTruthy();
+  await user.click(screen.getByRole('tab', { name: /Variables/ }));
+  expect(screen.queryByText(/Check which version is live/)).toBeNull();
+  expect(screen.getByText(/Saved changes take effect with the next publication/)).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Help with Site' })).toBeTruthy();
+});
+
+it('does not promise to apply variables on the next file upload', () => {
+  open('environment', {
+    sourceType: 'upload',
+    deployments: [{ id: 'live_release', status: 'ready', runtimeKind: 'files' }],
+  });
+  expect(screen.getByText(/The files you publish here do not use them/)).toBeTruthy();
+  expect(screen.getByText(/Saving leaves your files unchanged/)).toBeTruthy();
+  expect(screen.queryByText(/Saved changes take effect with the next publication/)).toBeNull();
 });

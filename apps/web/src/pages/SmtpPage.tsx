@@ -1,3 +1,4 @@
+import { WithHelp } from '@/components/Help';
 import { smtpError } from "@/lib/smtp-errors";
 import { useEffect, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -290,7 +291,11 @@ function SmtpForm({ state }: { state: SmtpState }) {
                   ] as const
                 ).map(([key, label, type]) => (
                   <Field key={key}>
-                    <FieldLabel htmlFor={`smtp-${key}`}>{label}</FieldLabel>
+                    <WithHelp topic={label} text={key === 'host'
+                      ? t("Copy the outgoing mail server address from your email provider. It often starts with smtp.", "Übernimm den Postausgangsserver deines E-Mail-Anbieters. Die Adresse beginnt oft mit smtp.")
+                      : key === 'user' ? t("The sign-in name for the outgoing mail server. Often this is your full email address.", "Der Anmeldename für den Postausgangsserver ist oft deine vollständige E-Mail-Adresse.") : undefined}>
+                      <FieldLabel htmlFor={`smtp-${key}`}>{label}</FieldLabel>
+                    </WithHelp>
                     <Input
                       id={`smtp-${key}`}
                       type={type}

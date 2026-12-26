@@ -76,7 +76,7 @@ export function UploadProjectSourcePage() {
         />
         <ErrorState
           title={t('Upload unavailable for this project', 'Upload für dieses Projekt nicht verfügbar')}
-          message={t('This project is built from a Git repository. Start a new deployment from the current branch instead.', 'Dieses Projekt wird aus einem Git-Repository gebaut. Starte dort ein neues Deployment aus der aktuellen Branch.')}
+          message={t('This project is built from a Git repository. Start a new deployment from the current branch instead.', 'Dieses Projekt bezieht seine Dateien aus Git. Veröffentliche die neue Version über den gewählten Branch.')}
           action={<Button asChild><Link to={`/projects/${project.id}?tab=deployments`}>{t('Go to deployments', 'Zu den Deployments')}</Link></Button>}
         />
       </div>
@@ -103,6 +103,7 @@ export function UploadProjectSourcePage() {
           <ArrowLeft className="size-3.5" aria-hidden="true" />{t('Back to deployments', 'Zurück zu Deployments')}
         </Link>}
         title={project.name}
+        description={t('Upload the complete new version. It replaces the previous files when it goes live.', 'Lade die vollständige neue Version hoch. Sobald sie online ist, ersetzt sie die bisherigen Dateien.')}
         actions={<StatusBadge status={project.status} />}
       />
 

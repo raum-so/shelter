@@ -283,7 +283,7 @@ export function registerOpenApiRoutes(app: FastifyInstance, database: Database):
             type: "http",
             scheme: "bearer",
             bearerFormat: "shelter_pat_v1_…",
-            description: "Create an expiring token in Settings → API & CLI. Send it only over HTTPS."
+            description: "Create an expiring token in Settings → AI & access. Send it only over HTTPS."
           },
           sessionCookie: {
             type: "apiKey",

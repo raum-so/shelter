@@ -1,3 +1,4 @@
+import { Help } from '@/components/Help';
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CheckCircle2, Download, ImagePlus, Moon, RotateCcw, Save, Sun, Trash2, TriangleAlert, Upload } from 'lucide-react';
@@ -192,7 +193,7 @@ export function BrandingPage() {
       save.mutate();
     }}>
       <fieldset disabled={locked} className="grid min-w-0 gap-6">
-        <Card><CardHeader><CardTitle>{t('Identity', 'Identität')}</CardTitle><CardDescription>{t('Used throughout navigation, page titles, sign-in and public access pages.', 'Gilt für Navigation, Seitentitel, Anmeldung und öffentliche Zugriffsseiten.')}</CardDescription></CardHeader><CardContent><FieldGroup className="grid gap-4 sm:grid-cols-2">
+        <Card><CardHeader><CardTitle>{t('Identity', 'Name und Kurzbeschreibung')}</CardTitle><CardDescription>{t('Used throughout navigation, page titles, sign-in and public access pages.', 'Gilt für Navigation, Seitentitel, Anmeldung und öffentliche Zugriffsseiten.')}</CardDescription></CardHeader><CardContent><FieldGroup className="grid gap-4 sm:grid-cols-2">
           {textFields.map(([key, label, maxLength]) => (
             <Field key={key} className={key !== 'name' && key !== 'claim' ? 'sm:col-span-2' : undefined}>
               <FieldLabel htmlFor={`brand-${key}`}>{label}</FieldLabel>
@@ -204,7 +205,8 @@ export function BrandingPage() {
             </Field>
           ))}
         </FieldGroup></CardContent></Card>
-        <Card><CardHeader><CardTitle>{t('Logos and app icon', 'Logos und App-Symbol')}</CardTitle><CardDescription>{t('PNG, JPEG or WebP, up to 2 MB. Stored as PNG at up to 1024 px and 512 KiB per image. The icon is also used for the favicon and installed app.', 'PNG, JPEG oder WebP, bis 2 MB. Speicherung als PNG mit maximal 1024 px und 512 KiB je Bild. Das Symbol gilt auch für Favicon und installierte App.')}</CardDescription></CardHeader><CardContent><FieldGroup>
+        <Card><CardHeader><div className="flex items-center gap-1"><CardTitle>{t('Logos and app icon', 'Logos und App-Symbol')}</CardTitle>
+          <Help topic={t('App icon', 'App-Symbol')} text={t('A square image without fine text works well at small sizes. Shelter stores each image as a PNG up to 1024 pixels and 512 KiB.', 'Ein quadratisches Bild ohne kleine Schrift ist auch im Browser-Tab gut erkennbar. Shelter speichert jedes Bild als PNG mit bis zu 1024 Pixeln und 512 KiB.')} /></div><CardDescription>{t('Choose images for light and dark mode. Use PNG, JPEG or WebP up to 2 MB. The icon appears in browser tabs and on the home screen.', 'Lade je ein Bild für den hellen und dunklen Modus hoch. PNG, JPEG oder WebP bis 2 MB. Das Symbol erscheint im Browser-Tab und auf dem Startbildschirm.')}</CardDescription></CardHeader><CardContent><FieldGroup>
           <Field><FieldLabel htmlFor="logo-layout">{t('Logo layout', 'Logo-Darstellung')}</FieldLabel><NativeSelect id="logo-layout" value={draft.logoLayout} onChange={(event) => update('logoLayout', event.target.value as Branding['logoLayout'])}><NativeSelectOption value="symbol">{t('Symbol beside the platform name', 'Symbol neben dem Plattformnamen')}</NativeSelectOption><NativeSelectOption value="wordmark">{t('Wide logo replaces the name', 'Breites Logo ersetzt den Namen')}</NativeSelectOption></NativeSelect></Field>
           {(['logoLight', 'logoDark', 'icon'] as const).map((key) => (
             <LogoField
@@ -321,7 +323,7 @@ export function BrandingPage() {
                     </div>
                     <div className="grid min-w-0 grid-cols-1 gap-2 rounded-lg border p-4" style={{ backgroundColor: palette.surface }}>
                       <strong className="font-display text-2xl font-medium tracking-tight">{t('Sign in', 'Anmelden')}</strong>
-                      <p className="text-sm leading-relaxed">{draft.loginMessage || t('Use your {name} administrator account.', 'Verwende dein {name}-Administratorkonto.', { name: draft.name })}</p>
+                      <p className="text-sm leading-relaxed">{draft.loginMessage || t('Sign in with your {name} administrator account to manage your websites.', 'Melde dich mit deinem Admin-Konto bei {name} an, um deine Websites zu verwalten.', { name: draft.name })}</p>
                       <span className="action-primary mt-2 rounded-lg p-2 text-center text-sm font-medium" style={{ backgroundColor: palette.primary, color: contrastText(palette.primary) }}>
                         {t('Sign in', 'Anmelden')}
                       </span>

@@ -119,7 +119,7 @@ function ProjectRow({ project }: { project: Project }) {
       </div>
 
       <div className="min-w-0 text-sm">
-        <span className="block text-xs text-muted-foreground">{t('Latest deploy', 'Letzter Deploy')}</span>
+        <span className="block text-xs text-muted-foreground">{t('Latest version', 'Letzte Version')}</span>
         {deployment ? (
           <Link className="mt-1 flex min-w-0 flex-wrap items-center gap-2 hover:underline hover:underline-offset-4" to={`${projectUrl}/deployments/${deployment.id}`}>
             <StatusBadge status={deployment.status} />
@@ -128,7 +128,7 @@ function ProjectRow({ project }: { project: Project }) {
             </span>
           </Link>
         ) : (
-          <span className="mt-1 block text-muted-foreground">{t('No deployment yet', 'Noch kein Deployment')}</span>
+          <span className="mt-1 block text-muted-foreground">{t('No deployment yet', 'Noch nicht veröffentlicht')}</span>
         )}
       </div>
       <ProjectPin project={project} className="absolute top-4 right-0 md:top-1/2 md:-translate-y-1/2" />
@@ -173,7 +173,7 @@ function ProjectGridCard({ project }: { project: Project }) {
           )}
         </div>
         <div className="flex items-center justify-between gap-3">
-          <span className="text-muted-foreground">{t('Latest deploy', 'Letzter Deploy')}</span>
+          <span className="text-muted-foreground">{t('Latest version', 'Letzte Version')}</span>
           {deployment ? (
             <Link to={`${projectUrl}/deployments/${deployment.id}`} className="flex min-w-0 flex-wrap items-center justify-end gap-1.5 hover:underline">
               <StatusBadge status={deployment.status} />
@@ -221,7 +221,7 @@ export function DashboardPage() {
     all: t('All projects', 'Alle Projekte'),
     pinned: t('Pinned', 'Angeheftet'),
     live: t('In production', 'In Produktion'),
-    deploying: t('Active builds', 'Aktive Builds'),
+    deploying: t('Active builds', 'In Vorbereitung'),
     domains: t('With domains', 'Mit Domains'),
     attention: t('Needs attention', 'Handlungsbedarf'),
   };
@@ -244,14 +244,14 @@ export function DashboardPage() {
   const cloudflareConnected = data?.cloudflare?.connected ?? data?.system?.tunnelConfigured ?? false;
   const infrastructureIssue = data?.system?.workerOnline === false
     ? {
-        title: t('The build service is offline', 'Der Build-Dienst ist offline'),
+        title: t('The build service is offline', 'Neue Versionen können gerade nicht veröffentlicht werden'),
         description: t('New versions have to wait. Sites that are already live keep running.', 'Neue Versionen müssen warten. Bereits veröffentlichte Websites laufen weiter.'),
         action: t('Reload status', 'Status neu laden'),
         kind: 'worker' as const,
       }
     : !overview.isLoading && data && !cloudflareConfigured
       ? {
-          title: t('Cloudflare routing is not configured', 'Cloudflare Routing ist noch nicht eingerichtet'),
+          title: t('Cloudflare routing is not configured', 'Webadressen sind noch nicht eingerichtet'),
           description: t('Connect Cloudflare so projects become available on their own domains.', 'Verbinde Cloudflare, damit Projekte über eigene Domains erreichbar werden.'),
           action: t('Set up Cloudflare', 'Cloudflare einrichten'),
           kind: 'cloudflare' as const,
@@ -278,7 +278,7 @@ export function DashboardPage() {
       <div className="flex min-w-0 w-full flex-col gap-6">
         <PageIntro
           title={t('Projects', 'Projekte')}
-          description={t('Manage websites, deployments, and domains in one place.', 'Verwalte deine Websites, Deployments und Domains an einem Ort.')}
+          description={t('Open a project to manage its website, versions and addresses.', 'Öffne ein Projekt, um seine Website, Versionen und Adressen zu verwalten.')}
         />
         <ErrorState
           title={t('Project overview unavailable', 'Projektübersicht nicht erreichbar')}
@@ -298,7 +298,7 @@ export function DashboardPage() {
       <PageIntro
         mark={<WorkspaceIcon name="projects" className="size-11 sm:size-13" />}
         title={t('Projects', 'Projekte')}
-        description={t('Find a website or pin it to your home page.', 'Finde deine Websites und hefte sie auf der Startseite an.')}
+        description={t('Open a project to manage its website. Pin it to find it on Home.', 'Öffne ein Projekt, um seine Website zu verwalten. Hefte es an, damit es auf der Startseite erscheint.')}
         actions={(
           <Button asChild size="lg">
             <Link to="/projects/new"><Plus aria-hidden="true" /> {t('New project', 'Neues Projekt')}</Link>

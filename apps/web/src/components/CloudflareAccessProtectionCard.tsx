@@ -54,9 +54,9 @@ export function CloudflareAccessProtectionCard({
   if (!hostname || accessProtection.status === 'not_applicable') return null;
 
   const checklist = [
-    t('Create a Self-hosted Access application for exactly {hostname}.', 'Erstelle eine Self-hosted-Access-Anwendung exakt für {hostname}.', { hostname }),
-    t('Allow only your operator email or a dedicated identity group.', 'Erlaube ausschließlich deine Operator-E-Mail oder eine eigene Identitätsgruppe.'),
-    t('Require MFA and remove public Everyone or Bypass rules.', 'Fordere MFA und entferne öffentliche Everyone- oder Bypass-Regeln.'),
+    t('Create a Self-hosted Access application for exactly {hostname}.', 'Lege in Cloudflare Access eine Anwendung vom Typ „Self-hosted“ für genau diese Adresse an: {hostname}.', { hostname }),
+    t('Allow only your admin email address or a group set up for this panel.', 'Erlaube nur deine Admin-E-Mail-Adresse oder eine eigene Gruppe für dieses Panel.'),
+    t('Require a second sign-in step (MFA). Remove public “Everyone” and “Bypass” rules.', 'Verlange einen zweiten Anmeldeschritt (MFA). Entferne öffentliche Regeln wie „Everyone“ und „Bypass“.'),
   ];
 
   return (
@@ -68,7 +68,7 @@ export function CloudflareAccessProtectionCard({
       <CardHeader className="gap-4 border-b sm:grid-cols-[minmax(0,1fr)_auto]">
         <div className="min-w-0">
           <p className="mb-1.5 text-xs font-medium tracking-wide text-muted-foreground uppercase">
-            {t('Production security', 'Produktionssicherheit')}
+            Cloudflare Access
           </p>
           <CardTitle id="cloudflare-access-protection-title" className="flex items-center gap-2 text-lg">
             {confirmed
@@ -78,8 +78,8 @@ export function CloudflareAccessProtectionCard({
           </CardTitle>
           <CardDescription className="mt-1.5 max-w-2xl leading-6">
             {t(
-              'The tunnel publishes the panel, but it does not restrict who may open it. Add Cloudflare Access before treating this hostname as production-safe.',
-              'Der Tunnel veröffentlicht das Panel, beschränkt aber nicht, wer es öffnen darf. Richte Cloudflare Access ein, bevor du diesen Hostnamen als produktionssicher betrachtest.',
+              'The tunnel makes your panel reachable online. Set up Cloudflare Access to control who can open the sign-in page.',
+              'Der Tunnel macht dein Panel im Internet erreichbar. Lege in Cloudflare Access fest, wer die Anmeldeseite öffnen darf.',
             )}
           </CardDescription>
         </div>
@@ -87,14 +87,14 @@ export function CloudflareAccessProtectionCard({
           <Badge variant={confirmed ? 'outline' : 'destructive'}>
             {confirmed
               ? t('Confirmed by administrator', 'Vom Administrator bestätigt')
-              : t('Production unsafe', 'Produktion unsicher')}
+              : t('Protection unconfirmed', 'Schutz nicht bestätigt')}
           </Badge>
         </CardAction>
       </CardHeader>
 
       <CardContent className="grid gap-6">
         <div className="rounded-lg border bg-background/70 p-4">
-          <p className="text-xs font-medium text-muted-foreground">{t('Panel hostname', 'Panel-Hostname')}</p>
+          <p className="text-xs font-medium text-muted-foreground">{t('Panel address', 'Adresse des Panels')}</p>
           <code className="mt-1.5 block break-all font-mono text-sm font-semibold text-foreground">{hostname}</code>
         </div>
 
@@ -104,18 +104,18 @@ export function CloudflareAccessProtectionCard({
               <span className="grid size-7 place-items-center rounded-full border bg-muted/30 text-xs font-semibold text-muted-foreground" aria-hidden="true">
                 {index + 1}
               </span>
-              <span>{item}</span>
+              <span className="[overflow-wrap:anywhere]">{item}</span>
             </li>
           ))}
         </ol>
 
         <Alert role="note" className="items-start">
           <LockKeyhole aria-hidden="true" />
-          <AlertTitle>{t('Administrator confirmation only', 'Nur Administrator-Bestätigung')}</AlertTitle>
+          <AlertTitle>{t('Check the rules yourself', 'Prüfe die Regeln selbst')}</AlertTitle>
           <AlertDescription>
             {t(
               'Shelter does not inspect your Access application or policies automatically. Confirm only after you reviewed the exact hostname in Cloudflare.',
-              'Shelter prüft deine Access-Anwendung oder Policies nicht automatisch. Bestätige erst, nachdem du den exakten Hostnamen in Cloudflare geprüft hast.',
+              'Shelter prüft die Zugriffsregeln nicht automatisch. Bestätige erst, wenn du in Cloudflare alle drei Punkte für genau diese Adresse geprüft hast.',
             )}
           </AlertDescription>
         </Alert>
@@ -131,14 +131,14 @@ export function CloudflareAccessProtectionCard({
           <Alert role="status" className="[&>svg]:text-success">
             <Check aria-hidden="true" />
             <AlertTitle>{t('Administrator confirmation saved', 'Administrator-Bestätigung gespeichert')}</AlertTitle>
-            <AlertDescription>{t('This confirmation stays tied to the exact panel hostname above.', 'Diese Bestätigung bleibt an den exakten Panel-Hostnamen oben gebunden.')}</AlertDescription>
+            <AlertDescription>{t('This confirmation stays tied to the exact panel hostname above.', 'Die Bestätigung gilt nur für die oben angezeigte Adresse.')}</AlertDescription>
           </Alert>
         )}
         {success === 'revoked' && (
           <Alert role="status" className="[&>svg]:text-warning">
             <RotateCcw aria-hidden="true" />
             <AlertTitle>{t('Confirmation revoked', 'Bestätigung widerrufen')}</AlertTitle>
-            <AlertDescription>{t('Shelter now marks this panel hostname as production-unsafe again.', 'Shelter markiert diesen Panel-Hostnamen jetzt wieder als produktionsunsicher.')}</AlertDescription>
+            <AlertDescription>{t('Protection for this panel address is now marked as unconfirmed.', 'Der Schutz dieser Adresse ist jetzt wieder als unbestätigt markiert.')}</AlertDescription>
           </Alert>
         )}
 
@@ -156,7 +156,7 @@ export function CloudflareAccessProtectionCard({
           ) : (
             <Button type="button" onClick={onConfirm} loading={pending} disabled={pending} className="w-full sm:w-auto">
               {!pending && <ShieldCheck aria-hidden="true" />}
-              {pending ? t('Saving confirmation …', 'Bestätigung wird gespeichert …') : t('I configured these protections', 'Ich habe diese Schutzmaßnahmen eingerichtet')}
+              {pending ? t('Saving confirmation …', 'Bestätigung wird gespeichert …') : t('I configured these protections', 'Schutz eingerichtet und geprüft')}
             </Button>
           )}
         </div>

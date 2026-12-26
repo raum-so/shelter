@@ -1,3 +1,4 @@
+import { useExpertMode } from '@/components/ExpertMode';
 import { SectionTabs } from '@/components/SectionTabs';
 import { WorkspaceIcon } from '@/components/WorkspaceIcon';
 import { useState } from 'react';
@@ -70,7 +71,9 @@ function Workspace({ model, available }: { model: ManagedModel; available: boole
   const [params, setParams] = useSearchParams();
   const [confirm, setConfirm] = useState<'model-stop' | 'model-delete' | null>(null);
   const [typed, setTyped] = useState('');
-  const tab = params.get('tab') ?? 'overview';
+  const { expert } = useExpertMode();
+  const requested = params.get('tab');
+  const tab = requested === 'apps' || requested === 'settings' ? requested : 'overview';
   const info = model.active ?? model.desired;
   const job = model.job;
   const running = busyJob(job);
@@ -115,7 +118,14 @@ function Workspace({ model, available }: { model: ManagedModel; available: boole
         mark={<WorkspaceIcon name="model" className="size-11 sm:size-13" />}
         eyebrow={<ServicesBack />}
         title={info.repository.split('/')[1]}
-        description={info.repository + ' · ' + taskName(info.task, t)}
+        description={<>
+          {tab === 'apps'
+            ? t('Choose which apps may use this model. Review the changes before updating an app.', 'Wähle, welche Apps dieses Modell nutzen dürfen. Prüfe die Änderungen vor dem Aktualisieren.')
+            : tab === 'settings'
+              ? t('Check the installed version, replace it or remove the model from this server.', 'Prüfe die installierte Version, ersetze sie oder entferne das Modell vom Server.')
+              : t('Check whether this model responds on your server and try it with a short text.', 'Prüfe, ob das Modell auf deinem Server antwortet, und probiere es mit einem kurzen Text aus.')}
+          {expert && <span className="mt-1 block text-xs">{info.repository} · {taskName(info.task, t)}</span>}
+        </>}
         actions={
           <>
             <ModelStatus model={model} />
@@ -225,12 +235,12 @@ function Workspace({ model, available }: { model: ManagedModel; available: boole
         </Alert>
       )}
       <Tabs
-        value={tabs.some(([key]) => tab === key) ? tab : 'overview'}
+        value={tab}
         onValueChange={choose}
         className="gap-6"
       >
         <SectionTabs label={t('Model sections', 'Modellbereiche')} items={tabs.map(([id, label]) => ({ id, label }))}
-          selected={tabs.some(([key]) => tab === key) ? tab : 'overview'} onSelect={choose} />
+          selected={tab} onSelect={choose} />
         <TabsContent
           value="overview"
           className="grid items-start gap-6 lg:grid-cols-[minmax(0,1.8fr)_minmax(16rem,1fr)]"
@@ -269,20 +279,20 @@ function Workspace({ model, available }: { model: ManagedModel; available: boole
                   </div>
                 ))}
               </dl>
-              <details className="border-t pt-4">
+              <details open={expert} className="border-t pt-4">
                 <summary className="cursor-pointer rounded-sm text-sm font-medium focus-visible:ring-2 focus-visible:ring-ring">
                   {t('Performance', 'Leistung')}
                 </summary>
                 {model.metrics ? (
                   <dl className="mt-4 grid gap-3 text-sm">
                     {[
-                      [t('Peak memory', 'RAM-Spitze'), formatBytes(model.metrics.peakMemory, locale)],
+                      [t('Peak memory', 'Höchster Speicherbedarf'), formatBytes(model.metrics.peakMemory, locale)],
                       [
-                        t('Median latency', 'Mittlere Antwortzeit (Median)'),
+                        t('Median latency', 'Mittlere Antwortzeit'),
                         model.metrics.p50 === null ? '—' : model.metrics.p50 + ' ms',
                       ],
                       [
-                        t('95th percentile', '95. Perzentil'),
+                        t('95th percentile', '95 % der Antworten in höchstens'),
                         model.metrics.p95 === null ? '—' : model.metrics.p95 + ' ms',
                       ],
                       [t('Completed', 'Abgeschlossen'), model.metrics.completed],
@@ -335,7 +345,7 @@ function Workspace({ model, available }: { model: ManagedModel; available: boole
                     ? t('License · {license}', 'Lizenz · {license}', { license: licenseName(info.license) })
                     : t('Check license', 'Lizenz prüfen')}
                 </span>
-                <details className="min-w-0 text-muted-foreground">
+                <details open={expert} className="min-w-0 text-muted-foreground">
                   <summary className="w-fit cursor-pointer rounded-sm py-2 text-sm font-medium focus-visible:ring-2 focus-visible:ring-ring">
                     {t('Version details', 'Versionsdetails')}
                   </summary>

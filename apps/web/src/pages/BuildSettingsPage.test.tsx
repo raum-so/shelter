@@ -24,8 +24,9 @@ describe('build memory controls', () => {
     const html = render({ memoryLimit: '6g' });
     expect(html).toContain('role="slider"');
     expect(html).toContain('aria-valuetext="6 GB"');
-    expect(html).toContain('Laufende Apps haben eigene Arbeitsspeicher-Limits');
+    expect(html).toContain('Wie viel Speicher eine laufende App nutzen darf, stellst du im jeweiligen Projekt ein.');
     expect(html).toContain('Angewendet');
+    expect(html).toContain('Speicherlimit speichern');
     const bounded = render({ maximumMemory: '2g', effectiveMemory: '2g', appliedMemory: '2g', availableOptions: ['1g', '2g'] });
     expect(bounded).not.toContain('aria-valuetext="6 GB"');
     expect(bounded).toContain('Server-Limit: 2 GB');

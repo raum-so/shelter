@@ -7,7 +7,7 @@ codex plugin marketplace add .
 codex plugin add shelter@shelter-tools
 ```
 
-The ZIP from **Shelter → Settings → API & CLI → AI agents** includes the MCP server. A Git checkout uses an installed `shelter-mcp` executable on PATH. The bundled version needs no global package.
+The ZIP from **Shelter → Settings → AI & access → AI agents** includes the MCP server. A Git checkout uses an installed `shelter-mcp` executable on PATH. The bundled version needs no global package.
 
 Start a new chat in the app repository. Ask Codex to connect Shelter and identify the current project. Enter the trusted panel origin in the connection dialog. Use the hidden desktop prompt for an existing dedicated token or pair your device in the panel. Start with read access to a single project. Keep credentials, pairing codes and environment values out of chat.
 
