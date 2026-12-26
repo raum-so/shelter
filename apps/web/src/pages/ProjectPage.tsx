@@ -975,12 +975,12 @@ function ProjectWorkspace({ id }: { id: string }) {
 
             ) : null}
 
-            <div className={cn('grid min-w-0 items-start gap-5', project.activeDeploymentId && !deletionFailed && 'lg:grid-cols-[minmax(0,1.7fr)_minmax(20rem,1fr)]')}>
-              {project.activeDeploymentId && !deletionFailed && (
+            <div className={cn('grid min-w-0 items-start gap-5', project.activeDeploymentId && !deletionFailed && !uncertain && 'lg:grid-cols-[minmax(0,1.7fr)_minmax(20rem,1fr)]')}>
+              {project.activeDeploymentId && !deletionFailed && !uncertain && (
                 <ProjectPreviewCard project={project} publicUrl={primaryUrl} />
               )}
 
-              <aside className={cn('grid min-w-0 gap-4', (!project.activeDeploymentId || deletionFailed) && 'xl:grid-cols-3')} aria-label={t('Production status and project information', 'Produktionsstatus und Projektinformationen')}>
+              <aside className={cn('order-first grid min-w-0 gap-4 lg:order-last', (!project.activeDeploymentId || deletionFailed || uncertain) && 'xl:grid-cols-3')} aria-label={t('Production status and project information', 'Produktionsstatus und Projektinformationen')}>
                 <Card className="gap-3">
                   <CardHeader className="flex items-center justify-between gap-2">
                     <CardTitle>{t('Production', 'Öffentliche Version')}</CardTitle>

@@ -128,6 +128,9 @@ review without sending a real deployment.
 - Simulate two missed observations. Verify a pending recheck, no restart
   prompt and no manual backup until health is known. After a missed backup
   window, verify the next start and the list of apps affected by a manual pause.
+- On a narrow project page the address and database action precede the
+  preview. A failed automatic rollback must never claim a healthy version.
+  Check empty logs, first useful error, full output and a later successful release.
 - Simulate missing database storage and follow **Review backups**. Confirm that
   incompatible versions cannot be tested or restored and that a failed upload
   leaves the separate restore-test result visible. Open a restore confirmation,
