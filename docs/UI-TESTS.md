@@ -6,6 +6,8 @@ Run `npm run check` in addition to these browser checks.
 
 ## Guidance and display preferences
 
+Compare the [default settings view](images/settings-simple-light.png) with [expert mode enabled](images/settings-expert-dark.png). On a phone, check the open Hugging Face hint in [light mode](images/model-help-mobile-light.png) and [dark mode](images/model-help-mobile-dark.png). These screenshots use synthetic data.
+
 1. Open Settings from the menu and by searching for Expert mode. Check all eight destinations, the link back and the legacy Cloudflare callback with its query and fragment intact.
 2. Start with a new browser profile. Confirm the switch is off. Open project settings, Supabase setup, a completed publication and Server. Expand a single section and verify the preference stays off. A failed or running publication must show its output immediately. A finished publication loads its log on request.
 3. Turn on Expert mode, reload and repeat. Check the branch, version identifiers, server measurements and build options. Confirm other accounts in the browser still start simple. With storage blocked, check the session-only notice. No mode change should submit a form or start a deployment.
