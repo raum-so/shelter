@@ -26,6 +26,7 @@ const NotFoundPage = lazy(() => import('./pages/NotFoundPage').then((module) => 
 const ProjectPage = lazy(() => import('./pages/ProjectPage').then((module) => ({ default: module.ProjectPage })));
 const ServerMetricsPage = lazy(() => import('./pages/ServerMetricsPage').then((module) => ({ default: module.ServerMetricsPage })));
 const ApiSettingsPage = lazy(() => import('./pages/ApiSettingsPage').then((module) => ({ default: module.ApiSettingsPage })));
+const BuildSettingsPage = lazy(() => import('./pages/BuildSettingsPage').then((module) => ({ default: module.BuildSettingsPage })));
 const BrandingPage = lazy(() => import('./pages/BrandingPage').then((module) => ({ default: module.BrandingPage })));
 const SettingsPage = lazy(() => import('./pages/SettingsPage').then((module) => ({ default: module.SettingsPage })));
 const UpdatesPage = lazy(() => import('./pages/UpdatesPage').then((module) => ({ default: module.UpdatesPage })));
@@ -157,6 +158,7 @@ export function App() {
             <Route path="settings/branding" element={<BrandingPage />} />
             <Route path="settings/smtp" element={<SmtpPage />} />
             <Route path="settings/api" element={<ApiSettingsPage />} />
+            <Route path="settings/builds" element={<BuildSettingsPage />} />
             <Route path="settings/security" element={<SettingsPage key="security" section="security" />} />
             <Route path="settings/updates" element={<UpdatesPage />} />
             <Route path="*" element={<NotFoundPage />} />

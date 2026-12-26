@@ -16,6 +16,7 @@ import type { Database } from "../lib/database.js";
 import { decryptString, resolveWithin } from "../lib/security.js";
 import type { DeploymentFailureKind, DeploymentRollbackStatus, DeploymentRow, ProjectRow } from "../types/models.js";
 import { createBuildPlan } from "./build-plan.js";
+import { APPLIED_BUILD_MEMORY_SETTING, effectiveBuildMemory } from "./build-resources.js";
 import { prepareGitSource } from "./git-source.js";
 import { GitHubService } from "./github.js";
 import { ProjectDeletionWorker } from "./project-deletion.js";
@@ -158,6 +159,8 @@ export class DeploymentWorker {
   private readonly metrics: ServerMetricsCollector;
   private readonly projectNetworks: ProjectNetworkReconciler;
   private buildResourceLimitsSupported = false;
+  private buildMemory: string;
+  private builderRetryAt = 0;
   private lastProjectNetworkReconcile = 0;
   private networkCapacityWarning = "";
 
@@ -168,6 +171,7 @@ export class DeploymentWorker {
     private readonly diskStat: WorkerDiskStatProvider = async (target) => fs.promises.statfs(target, { bigint: true })
   ) {
     this.supabase = new SupabaseWorker(config, database, command);
+    this.buildMemory = effectiveBuildMemory(config, database);
     this.projectDeletion = new ProjectDeletionWorker(config, database);
     this.github = new GitHubService(config, database);
     this.metrics = new ServerMetricsCollector(config, database);
@@ -201,6 +205,15 @@ export class DeploymentWorker {
           } catch { /* Invalid state stays paused and requires operator inspection. */ }
           await wait(750);
           continue;
+        }
+        // A failed idle resize must not stop backups, routing or deletion.
+        // Each build still requires a validated builder before it starts.
+        if (Date.now() >= this.builderRetryAt) {
+          try {
+            await this.refreshBuildMemory();
+          } catch {
+            this.builderRetryAt = Date.now() + 30_000;
+          }
         }
         await this.reconcileProjectNetworks();
         await this.reconcileCloudflaredRestart();
@@ -333,7 +346,7 @@ export class DeploymentWorker {
   private buildxFingerprint(): string {
     return createHash("sha256").update(JSON.stringify({
       version: 1,
-      memory: this.config.BUILD_MEMORY,
+      memory: this.buildMemory,
       memorySwap: this.config.BUILD_MEMORY_SWAP,
       cpus: this.config.BUILD_CPUS,
       pidsLimit: this.config.BUILD_PIDS_LIMIT,
@@ -402,7 +415,7 @@ export class DeploymentWorker {
     return {
       owned,
       matches: marker === `${markerPrefix}${fingerprint}`
-        && Number(memory) === parseDockerMemoryBytes(this.config.BUILD_MEMORY)
+        && Number(memory) === parseDockerMemoryBytes(this.buildMemory)
         && Number(memorySwap) === parseDockerMemoryBytes(this.config.BUILD_MEMORY_SWAP)
         && Number(cpuPeriod) === BUILD_CPU_PERIOD
         && Number(cpuQuota) === this.buildCpuQuota()
@@ -416,7 +429,7 @@ export class DeploymentWorker {
       "--name", BUILDX_BUILDER_NAME,
       "--node", BUILDX_BUILDER_NODE,
       "--driver", "docker-container",
-      "--driver-opt", `memory=${this.config.BUILD_MEMORY}`,
+      "--driver-opt", `memory=${this.buildMemory}`,
       "--driver-opt", `memory-swap=${this.config.BUILD_MEMORY_SWAP}`,
       "--driver-opt", `cpu-period=${BUILD_CPU_PERIOD}`,
       "--driver-opt", `cpu-quota=${this.buildCpuQuota()}`,
@@ -507,6 +520,25 @@ export class DeploymentWorker {
     });
     this.buildResourceLimitsSupported = help.exitCode === 0 && /(^|\s)--resource(?:\s|$)/m.test(`${help.stdout}\n${help.stderr}`);
     await this.reconcileBuildxBuilder();
+    this.database.setSetting(APPLIED_BUILD_MEMORY_SETTING, this.buildMemory);
+  }
+
+  private async refreshBuildMemory(): Promise<void> {
+    const desired = effectiveBuildMemory(this.config, this.database);
+    if (desired === this.buildMemory && !this.builderRetryAt) return;
+    const previous = this.buildMemory;
+    this.buildMemory = desired;
+    try {
+      await this.reconcileBuildxBuilder();
+      this.database.setSetting(APPLIED_BUILD_MEMORY_SETTING, desired);
+      this.builderRetryAt = 0;
+    } catch (error) {
+      this.buildMemory = previous;
+      // Buildx may have already removed the previous container.
+      this.builderRetryAt = Date.now() + 30_000;
+      this.database.deleteSetting(APPLIED_BUILD_MEMORY_SETTING);
+      throw error;
+    }
   }
 
   private async ensureDockerReady(): Promise<void> {
@@ -1016,6 +1048,9 @@ export class DeploymentWorker {
     fileStorage: boolean,
     signal: AbortSignal
   ): Promise<void> {
+    // Capture changes admitted immediately before this deployment was claimed.
+    // The API blocks changes after the claim, keeping this build's budget stable.
+    await this.refreshBuildMemory();
     const args = [
       "buildx", "build",
       "--builder", BUILDX_BUILDER_NAME,
@@ -1029,7 +1064,7 @@ export class DeploymentWorker {
     ];
     if (this.buildResourceLimitsSupported) {
       args.push(
-        "--resource", `memory=${this.config.BUILD_MEMORY}`,
+        "--resource", `memory=${this.buildMemory}`,
         "--resource", `memory-swap=${this.config.BUILD_MEMORY_SWAP}`,
         "--resource", `cpu-period=${BUILD_CPU_PERIOD}`,
         "--resource", `cpu-quota=${this.buildCpuQuota()}`

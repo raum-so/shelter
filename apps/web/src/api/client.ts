@@ -6,6 +6,7 @@ import { brandCopy, type Branding, type BrandingState } from '../lib/brand';
 import type {
   ControlPlaneUpdateState,
   AgentGrantInput,
+  BuildResourceState,
   ApiTokenSummary,
   CloudflareInput,
   CloudflareAccessProtection,
@@ -33,6 +34,7 @@ import type {
   HostnameAvailability,
   Overview,
   Project,
+  ProjectResourceCapacity,
   PullRequestPreviewsResponse,
   ProjectObservabilityRange,
   ProjectObservabilityResponse,
@@ -284,6 +286,9 @@ export const api = {
   supabaseConnections: () => request<SupabaseConnectionCatalog>('/api/supabase/connections'),
   connectSupabase: (id:string,input:SupabaseConnectionInput) => request<{connection:SupabaseConnection;redeployRequired:boolean}>(`/api/supabase/${encodeURIComponent(id)}/connections`,{method:'POST',body:JSON.stringify(input)}),
   disconnectSupabase: (id:string,projectId:string) => request<{environmentRetained:boolean;redeployRequired:boolean}>(`/api/supabase/${encodeURIComponent(id)}/connections/${encodeURIComponent(projectId)}`,{method:'DELETE'}),
+  buildResources: () => request<BuildResourceState>('/api/settings/builds'),
+  saveBuildResources: (input: { memoryLimit: string | null; currentPassword: string }) =>
+    request<BuildResourceState>('/api/settings/builds', { method: 'PUT', body: JSON.stringify(input) }),
   controlPlaneUpdates: () => request<ControlPlaneUpdateState>('/api/settings/updates'),
   checkControlPlaneUpdates: () => request<ControlPlaneUpdateState>('/api/settings/updates/check', { method: 'POST' }),
   startControlPlaneUpdate: (input: { tag: string; fromVersion: string; currentPassword: string; backupConfirmed: true }) =>
@@ -353,6 +358,8 @@ export const api = {
       method: 'DELETE', body: JSON.stringify({ generation }),
     });
   },
+  projectResources: (id: string) => request<ProjectResourceCapacity>(`/api/projects/${encodeURIComponent(id)}/resources`),
+
   async projectObservability(id: string, range: ProjectObservabilityRange) {
     return unwrap(await request<ProjectObservabilityResponse | { data: ProjectObservabilityResponse }>(
       `/api/projects/${encodeURIComponent(id)}/observability?range=${encodeURIComponent(range)}`,

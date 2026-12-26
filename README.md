@@ -541,6 +541,14 @@ File-storage runtimes never receive project environment variables because they d
 
 `NEXT_PUBLIC_*` and similar variables are public by design and must not contain secrets. Trusted build code can still print or persist any value it receives; see [SECURITY.md](SECURITY.md#project-variables).
 
+### Application resources
+
+Project RAM and CPU controls display server capacity, current available memory,
+and the limits configured for other projects. Their sliders follow the calculated
+project budget instead of a fixed 6 GB endpoint; exact values remain editable.
+These are planning budgets rather than reservations. Keep enough capacity for the
+OS, Shelter, and builds, and deploy again to apply saved application limits.
+
 ### Domains
 
 Project domains are selected from active zones in the connected Cloudflare account. Both apex domains such as `example.com` and subdomains such as `app.example.com` are supported.
@@ -628,7 +636,7 @@ Start from `.env.example`. The most commonly changed settings are:
 | `BUILD_TIMEOUT_MINUTES` | `30` | Docker build timeout |
 | `GIT_TIMEOUT_MINUTES` | `10` | Git clone timeout |
 | `BUILD_CACHE_MAX_GB` | `8` | Dedicated BuildKit builder-cache target |
-| `BUILD_MEMORY` | `2g` | Dedicated BuildKit builder memory limit |
+| `BUILD_MEMORY` | `2g` | Dedicated BuildKit memory default and operator ceiling for panel choices |
 | `BUILD_MEMORY_SWAP` | `2g` | Dedicated BuildKit builder memory-plus-swap limit |
 | `BUILD_CPUS` | `1.0` | Dedicated BuildKit builder CPU limit |
 | `BUILD_PIDS_LIMIT` | `1024` | Dedicated BuildKit builder PID limit |
@@ -645,6 +653,22 @@ Start from `.env.example`. The most commonly changed settings are:
 | `PROJECT_NETWORK_POOL` | empty | Optional reserved private `/16` for new project networks |
 
 The control subnet and fixed service IPs are also configurable. If the default `10.253.253.0/24` overlaps a VPS, VPN, or cloud network, change `CONTROL_SUBNET` and all four `*_CONTROL_IP` values together.
+
+**Settings → Builds** lets the administrator choose shared build RAM from 1 GB
+through 6 GB, up to the operator's `BUILD_MEMORY` ceiling. The server default
+preserves the configured value, including budgets outside those panel choices.
+The current administrator password is required, and deployments and project
+deletions must finish first. The worker applies the change before the next
+build, preserves the BuildKit cache, and confirms the applied limit in the
+panel. If resizing fails, the worker continues unrelated tasks and retries.
+A pending budget must be validated before a build proceeds. App memory and
+CPU limits are under **Project → Settings → Advanced settings**.
+
+To allow 6 GB, set `BUILD_MEMORY=6g` and `BUILD_MEMORY_SWAP=6g` in the VPS `.env`
+and recreate API and worker. Check available host RAM first. The swap variable
+remains the operator's total RAM-plus-swap budget; the panel only changes RAM.
+If the operator later reduces the ceiling below a saved choice, the worker
+uses the new server default. Panel changes persist across restarts and upgrades.
 
 Apply supported `.env` changes with:
 

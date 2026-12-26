@@ -1,3 +1,14 @@
+export interface BuildResourceState {
+  memoryLimit: string | null;
+  effectiveMemory: string;
+  maximumMemory: string;
+  availableOptions: string[];
+  appliedMemory: string | null;
+  pending: boolean;
+  workerOnline: boolean;
+  busy: boolean;
+}
+
 export type ProjectStatus = 'live' | 'deploying' | 'failed' | 'stopped' | 'draft' | string;
 export type DeploymentStatus =
   | 'queued'
@@ -758,4 +769,12 @@ export interface ControlPlaneUpdateState {
   releaseInstallation: boolean;
   workerOnline: boolean;
   job: { id: string; tag: string; fromVersion: string; phase: 'queued' | 'verifying' | 'installing' | 'succeeded' | 'failed'; updatedAt?: string } | null;
+}
+
+export interface ProjectResourceCapacity {
+  sampledAt: string | null;
+  capacity: {
+    memory: { totalBytes: number; availableBytes: number; otherProjectLimitsBytes: number; systemHeadroomBytes: number; maximumBytes: number };
+    cpu: { totalCores: number; usagePercent: number; otherProjectLimitsCores: number; maximumCores: number };
+  } | null;
 }

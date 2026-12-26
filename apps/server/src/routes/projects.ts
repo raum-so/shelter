@@ -1,16 +1,18 @@
+import { isWorkerOnline } from "../lib/worker-heartbeat.js";
 import { allowAgentRead, visibleProject, visibleProjects } from "../services/agent-read.js";
 import fs from "node:fs";
 import type { ExternalDomains } from "../services/external-domains.js";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import type { AppConfig } from "../config.js";
+import { projectResources } from "../services/project-resources.js";
+import { parseDockerMemoryBytes, type AppConfig } from "../config.js";
 import type { Database } from "../lib/database.js";
 import { presentDeployment, presentProject } from "../lib/presenters.js";
 import { badRequest, conflict, HttpError, notFound } from "../lib/errors.js";
 import { decryptString, encryptString, hashPassword, newId, normalizeHostname, toSlug, validEnvironmentKey } from "../lib/security.js";
 import { isValidStaticBasePath, STATIC_BASE_PATH_ERROR } from "../lib/static-base-path.js";
 import type { DeploymentRow, ProjectRow } from "../types/models.js";
-import { requireScopedAuth, requireScopedMutation, requireSessionMutationAuth } from "../services/auth.js";
+import { requireScopedAuth, requireScopedMutation, requireSessionAuth, requireSessionMutationAuth } from "../services/auth.js";
 import type { CloudflareService } from "../services/cloudflare.js";
 import type { ProjectDeletionService } from "../services/project-deletion.js";
 import { MAX_PROJECT_PREVIEW_BYTES, projectPreviewImagePath, projectPreviewState } from "../services/project-preview.js";
@@ -34,17 +36,17 @@ const RelativePath = z.string().min(1).max(240).refine((value) => {
 const reservedEnvironmentKeys = new Set(["PORT", "HOSTNAME", "NODE_ENV"]);
 const MAX_ENVIRONMENT_BYTES = 256 * 1024;
 const StaticBasePath = z.union([z.string(), z.null()]).refine(isValidStaticBasePath, STATIC_BASE_PATH_ERROR);
-const MemoryLimit = z.string().trim().regex(/^\d+(?:\.\d+)?[bkmgBKMG]?$/).refine((value) => {
+const MemoryLimit = z.string().trim().max(64).regex(/^\d+(?:\.\d+)?[bkmgBKMG]?$/).refine((value) => {
   const unit = value.at(-1)?.toLowerCase();
   const number = Number(unit && /[bkmg]/.test(unit) ? value.slice(0, -1) : value);
   const multiplier = unit === "g" ? 1024 ** 3 : unit === "m" ? 1024 ** 2 : unit === "k" ? 1024 : 1;
   const bytes = number * multiplier;
-  return Number.isFinite(bytes) && bytes >= 64 * 1024 ** 2 && bytes <= 64 * 1024 ** 3;
-}, "Arbeitsspeicher-Limit muss zwischen 64 MiB und 64 GiB liegen");
-const CpuLimit = z.string().trim().regex(/^\d+(?:\.\d+)?$/).refine((value) => {
+  return Number.isFinite(bytes) && bytes >= 64 * 1024 ** 2 && Number.isSafeInteger(Math.ceil(bytes));
+}, "Arbeitsspeicher-Limit muss mindestens 64 MiB betragen und endlich sein");
+const CpuLimit = z.string().trim().max(64).regex(/^\d+(?:\.\d+)?$/).refine((value) => {
   const number = Number(value);
-  return Number.isFinite(number) && number >= 0.1 && number <= 64;
-}, "CPU-Limit muss zwischen 0.1 und 64 liegen");
+  return Number.isFinite(number) && number >= 0.1 && number <= 1_000_000;
+}, "CPU-Limit muss mindestens 0.1 betragen und endlich sein");
 
 function presentApiProject(config: AppConfig, ...args: Parameters<typeof presentProject>): ReturnType<typeof presentProject> {
   const project = presentProject(...args);
@@ -565,7 +567,7 @@ export function registerProjectRoutes(
       if (!latestByProject.has(deployment.project_id)) latestByProject.set(deployment.project_id, deployment);
     }
     const heartbeat = database.getSetting("worker.heartbeat");
-    const workerOnline = heartbeat ? Date.now() - new Date(heartbeat).getTime() < 15_000 : false;
+    const workerOnline = isWorkerOnline(heartbeat);
     return {
       stats: {
         projects: projects.length,
@@ -638,6 +640,11 @@ export function registerProjectRoutes(
         database.getProjectDeletion(project.id)
       ))
     };
+  });
+
+  app.get<{ Params: { id: string } }>("/api/projects/:id/resources", { preHandler: requireSessionAuth }, async (request, reply) => {
+    reply.header("cache-control", "no-store");
+    return projectResources(config, database, mutableProject(database, request.params.id));
   });
 
   app.get<{ Params: { id: string } }>("/api/projects/:id/preview", { preHandler: requireScopedAuth("projects:read") }, async (request, reply) => {
@@ -822,6 +829,16 @@ export function registerProjectRoutes(
     );
     const changesDeploymentConfiguration = Object.keys(input).some((key) => key !== "name");
     if (changesDeploymentConfiguration) assertNoActiveDeployment(database, current.id);
+    const resourceCapacity = projectResources(config, database, current).capacity;
+    const memory = input.memoryLimit === undefined ? null : parseDockerMemoryBytes(input.memoryLimit);
+    const cpu = input.cpuLimit === undefined ? null : Number(input.cpuLimit);
+    // Preserve existing installations and permit reductions even after a VPS downsizing.
+    const memoryCeiling = resourceCapacity?.memory.totalBytes ?? 64 * 1024 ** 3;
+    const cpuCeiling = resourceCapacity?.cpu.totalCores ?? 64;
+    if ((memory !== null && memory > Math.max(memoryCeiling, parseDockerMemoryBytes(current.memory_limit)))
+      || (cpu !== null && cpu > Math.max(cpuCeiling, Number(current.cpu_limit)))) {
+      throw badRequest("Resource limit exceeds the server capacity", resourceCapacity ? "PROJECT_RESOURCE_CAPACITY_EXCEEDED" : "PROJECT_RESOURCE_CAPACITY_UNAVAILABLE");
+    }
     const updates: Parameters<Database["updateProject"]>[1] = {};
     if (input.name !== undefined) updates.name = input.name;
     if (input.repositoryUrl !== undefined) updates.repository_url = input.repositoryUrl;

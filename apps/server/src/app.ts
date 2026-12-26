@@ -1,3 +1,4 @@
+import { isWorkerOnline } from "./lib/worker-heartbeat.js";
 import { installSecurityAudit } from "./services/security-audit.js";
 import { registerSmtpRoutes } from "./routes/smtp.js";
 import { registerSupabaseStudioRoutes } from "./routes/supabase-studio.js";
@@ -29,6 +30,7 @@ import { registerProjectRoutes } from "./routes/projects.js";
 import { registerProjectObservabilityRoutes } from "./routes/project-observability.js";
 import { registerAnalyticsRoutes } from "./routes/analytics.js";
 import { registerSettingsRoutes } from "./routes/settings.js";
+import { registerBuildSettingsRoutes } from "./routes/build-settings.js";
 import { registerServerMetricsRoutes } from "./routes/server-metrics.js";
 import { registerPullRequestPreviewRoutes } from "./routes/pull-request-previews.js";
 import { bootstrapAdmin, installAuthHook, registerAuthRoutes } from "./services/auth.js";
@@ -143,6 +145,7 @@ export async function createApp(config: AppConfig, database = new Database(confi
   registerSupabaseStudioRoutes(app, config, database);
   registerSmtpRoutes(app, config, database);
   registerSettingsRoutes(app, cloudflare);
+  registerBuildSettingsRoutes(app, config, database);
   registerGithubRoutes(app, github);
   registerServerMetricsRoutes(app, config, database);
   previewDns.start();
@@ -152,7 +155,7 @@ export async function createApp(config: AppConfig, database = new Database(confi
     const heartbeat = database.getSetting("worker.heartbeat");
     return {
       status: "ok",
-      worker: heartbeat && Date.now() - new Date(heartbeat).getTime() < 15_000 ? "online" : "offline"
+      worker: isWorkerOnline(heartbeat) ? "online" : "offline"
     };
   });
 

@@ -4,6 +4,16 @@ Shelter exposes the same project and deployment capabilities used by its web pan
 
 ## Discover the API
 
+Build resources are also browser-session-only: `GET /api/settings/builds`
+returns the selected, effective, and worker-applied memory limits, available
+choices, operator ceiling, pending status, and worker/deployment state.
+`PUT /api/settings/builds` accepts `{memoryLimit, currentPassword}` with CSRF;
+`memoryLimit` is `null` (server default) or `1g` through `6g`, bounded by
+`BUILD_MEMORY`. The worker must be online and deployments and project deletions
+must be idle. An accepted change is persisted before the worker applies it;
+poll GET until `pending` is false and `workerOnline` is true. API tokens cannot
+access these routes. This setting does not change application-container limits.
+
 Control-plane updates are browser-session-only endpoints, excluded from the
 personal-access-token contract: `GET /api/settings/updates` reads cached release
 and host status, `POST /api/settings/updates/check` refreshes verified stable
@@ -454,3 +464,19 @@ code to `POST /api/auth/mfa/challenge` using that cookie to obtain the usual
 session and CSRF token. Personal API tokens keep their existing scope model;
 MFA enrollment and removal require an authenticated browser session and CSRF
 protection. Enabling or disabling MFA revokes other sessions and personal tokens.
+### Project resource capacity
+
+`GET /api/projects/:id/resources` requires a browser session and returns the latest
+fresh host measurements plus a planning budget for the project. The memory budget
+accounts for other configured project limits, current available memory (including
+this project's measured usage), and at least 1 GiB of system headroom. CPU budget
+is the host's logical cores minus other configured project CPU limits. Limits are
+ceilings, not reserved resources; instantaneous CPU utilization is shown separately.
+Missing or stale measurements return `capacity: null`.
+
+Project settings use these budgets for RAM and CPU sliders while retaining exact
+inputs. `PATCH /api/projects/:id` permits limits above the former 64 GiB/64 vCPU
+bounds when fresh host measurements justify them. Increases cannot exceed host
+capacity; existing limits may be retained or reduced after downsizing. Without fresh
+measurements, increases remain bounded by the previous 64 GiB/64 vCPU limits.
+Build memory remains independent in Settings → Builds.
