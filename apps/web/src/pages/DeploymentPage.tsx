@@ -75,8 +75,8 @@ function failureDescription(kind: string | null, hasActiveProduction: boolean, t
   if (kind === 'timeout') {
     return hasActiveProduction
       ? t(
-          'The build exceeded its configured time limit and was stopped. The active production version was not replaced.',
-          'Shelter hat die Vorbereitung gestoppt. Die bisherige Website bleibt online.',
+          'The build exceeded its time limit. Check which step took too long.',
+          'Das Zeitlimit ist abgelaufen. Prüfe, welcher Schritt zu lange gedauert hat.',
         )
       : t(
           'The build exceeded its configured time limit and was stopped. No version was activated, so this project still has no production deployment.',
@@ -92,8 +92,8 @@ function failureDescription(kind: string | null, hasActiveProduction: boolean, t
   if (kind === 'activation') {
     return hasActiveProduction
       ? t(
-          'Shelter could not switch production traffic to this version safely. The active version stayed unchanged.',
-          'Shelter konnte die neue Version nicht sicher freigeben. Die bisherige Website blieb unverändert.',
+          'Shelter could not safely switch to this version.',
+          'Shelter konnte die neue Version nicht sicher freigeben.',
         )
       : t(
           'Shelter could not activate this first version safely. The project still has no production deployment.',
@@ -108,12 +108,12 @@ function failureDescription(kind: string | null, hasActiveProduction: boolean, t
   }
   return hasActiveProduction
     ? t(
-        'The build output contains more details about the cause. The active production version was not replaced.',
-        'Die bisherige Website bleibt online. Im Protokoll findest du Hinweise zur Ursache.',
+        'Check the build output before trying again.',
+        'Prüfe vor einem neuen Versuch die Build-Ausgabe.',
       )
     : t(
-        'The build output contains more details about the cause. No version was activated, so this project still has no production deployment.',
-        'Es ist noch keine Version online. Im Protokoll findest du Hinweise zur Ursache.',
+        'No version was activated. Check the build output before trying again.',
+        'Es ist noch keine Version online. Prüfe vor einem neuen Versuch die Build-Ausgabe.',
       );
 }
 
@@ -212,7 +212,7 @@ export function DeploymentPage() {
   const deployment = deploymentQuery.data;
   const deploymentBelongsToProject = Boolean(project && deployment?.projectId === project.id);
   const preview = deployment?.scope === 'preview';
-  const production = Boolean(!preview && deployment && project?.activeDeploymentId === deployment.id);
+  const production = Boolean(!preview && deployment?.status === 'ready' && project?.activeDeploymentId === deployment.id);
   const hasActiveProduction = Boolean(project?.activeDeploymentId);
   const cancelDeployment = useMutation({
     mutationFn: () => api.cancelDeployment(deploymentId),
@@ -336,6 +336,11 @@ export function DeploymentPage() {
 
   const failureKind = deployment.error === 'PROJECT_NETWORK_CAPACITY' ? 'network' : deploymentFailureKind(deployment);
   const automaticRecovery = deploymentAutomaticRecovery(deployment);
+  const laterActive = !!project.activeDeploymentId && project.activeDeploymentId !== deployment.id &&
+    project.activeDeploymentId !== automaticRecovery.deploymentId &&
+    project.deployments?.some(candidate => candidate.id === project.activeDeploymentId &&
+      candidate.status === 'ready' && Date.parse(candidate.createdAt ?? '') > Date.parse(deployment.createdAt ?? ''));
+  const showRecovery = !preview && automaticRecovery.status && !laterActive;
   const historyUrl = preview
     ? `/projects/${project.id}?tab=previews${deployment.pullRequestPreviewId ? '&preview=' + encodeURIComponent(deployment.pullRequestPreviewId) : ''}`
     : `/projects/${project.id}?tab=deployments`;
@@ -472,24 +477,23 @@ export function DeploymentPage() {
         </Alert>
       )}
 
-      {deployment.status === 'failed' && (
+      {deployment.status === 'failed' && !showRecovery && (
         <Alert variant="destructive">
           {failureKind === 'timeout' ? <TimerOff /> : <AlertTriangle />}
           <AlertTitle>{failureTitle(failureKind, t)}</AlertTitle>
           <AlertDescription>
             <span className="block">{preview && failureKind !== 'capacity' ? t('Review the build output to find out why this preview failed.', 'Prüfe in der Build-Ausgabe, warum diese Vorschau fehlgeschlagen ist.') : failureDescription(failureKind, hasActiveProduction, t, deployment.error)}</span>
+            {!preview && project.activeDeploymentId && project.activeDeploymentId !== deployment.id && (
+              <Link className="font-medium underline underline-offset-4" to={'/projects/'+project.id+'/deployments/'+project.activeDeploymentId}>
+                {t('Open active version', 'Aktive Version öffnen')}{expert && ` · ${project.activeDeploymentId.slice(-8)}`}
+              </Link>
+            )}
             {failureKind === 'capacity' && <Link className="font-medium underline underline-offset-4" to="/server">{t('Check server', 'Server prüfen')}</Link>}
           </AlertDescription>
         </Alert>
       )}
 
-      {deployment.status==='failed' && !preview && project.activeDeploymentId && project.activeDeploymentId!==deployment.id &&
-        automaticRecovery.status!=='succeeded' && automaticRecovery.status!=='failed' && <Alert>
-          <ShieldCheck/><AlertTitle>{t('Your previous version remains active','Deine vorige Version ist weiter aktiv')}</AlertTitle>
-          <AlertDescription><Link className="font-medium underline underline-offset-4" to={'/projects/'+project.id+'/deployments/'+project.activeDeploymentId}>
-            {t('Open active version','Aktive Version öffnen')}{expert && ` · ${project.activeDeploymentId.slice(-8)}`}</Link></AlertDescription>
-        </Alert>}
-      {automaticRecovery.status === 'succeeded' && (
+      {showRecovery && automaticRecovery.status === 'succeeded' && (
         <Alert className="border-success/30 bg-success/5">
           <ShieldCheck className="text-success" />
           <AlertTitle>{t('Production recovered automatically', 'Produktion automatisch wiederhergestellt')}</AlertTitle>
@@ -505,13 +509,13 @@ export function DeploymentPage() {
         </Alert>
       )}
 
-      {automaticRecovery.status === 'failed' && (
+      {showRecovery && automaticRecovery.status === 'failed' && (
         <Alert variant="destructive">
           <AlertTriangle />
           <AlertTitle>{t('Automatic recovery failed', 'Automatische Wiederherstellung fehlgeschlagen')}</AlertTitle>
           <AlertDescription>{t(
-            'Shelter could not confirm a healthy production version. Review the project immediately and roll back manually if a ready version is available.',
-            'Shelter konnte keine fehlerfreie Produktionsversion bestätigen. Prüfe das Projekt sofort und rolle manuell zurück, falls eine bereite Version verfügbar ist.',
+            'We could not confirm which version is online. Check your website now.',
+            'Wir konnten nicht bestätigen, welche Version erreichbar ist. Prüfe jetzt deine Website.',
           )}</AlertDescription>
           <Button asChild variant="outline" size="sm" className="col-start-2 mt-2 w-fit">
             <Link to={`/projects/${project.id}?tab=deployments`}>{t('Review versions', 'Versionen prüfen')}</Link>

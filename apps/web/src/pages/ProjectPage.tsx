@@ -95,6 +95,7 @@ import { formatDate, formatDuration, formatRelative } from '../utils/format';
 import {
   activeDeploymentStates,
   configuredGitBranch,
+  deploymentAutomaticRecovery,
   deploymentSourceLabel,
   withQueuedDeployment,
 } from '../utils/deployment';
@@ -347,6 +348,8 @@ function ProjectWorkspace({ id }: { id: string }) {
   const deletionFailed = project?.status === 'deletion_failed' || project?.deletionStatus === 'failed';
   const deployments = project?.deployments ?? [];
   const latestDeployment = project?.currentDeployment ?? deployments[0];
+  const uncertain = latestDeployment?.status === 'failed' &&
+    deploymentAutomaticRecovery(latestDeployment).status === 'failed';
   const manualDeployBranch = project ? configuredGitBranch(project) : 'main';
   const deploymentActive = project?.status === 'deploying'
     || activeDeploymentStates.has(project?.currentDeployment?.status ?? '');
@@ -822,7 +825,9 @@ function ProjectWorkspace({ id }: { id: string }) {
         title={project.name}
         besideTitle={
           <div className="inline-flex min-w-0 items-center sm:gap-2">
-            <StatusBadge status={project.status} />
+            {uncertain
+              ? <StatusBadge status="error" label={t('Check website', 'Website prüfen')} />
+              : <StatusBadge status={project.status} />}
             <ProjectPin project={project} />
           </div>
         }
@@ -936,7 +941,9 @@ function ProjectWorkspace({ id }: { id: string }) {
               <Alert variant="destructive">
                 <AlertTriangle />
                 <AlertTitle>{t('The latest deployment failed', 'Die letzte Veröffentlichung ist fehlgeschlagen')}</AlertTitle>
-                <AlertDescription>{latestDeployment.error ?? t('Open the build output to investigate the cause.', 'Öffne die Build-Ausgabe, um die Ursache zu prüfen.')}</AlertDescription>
+                <AlertDescription>{uncertain
+                  ? t('We could not confirm which version is online. Check your website now.', 'Wir konnten nicht bestätigen, welche Version erreichbar ist. Prüfe jetzt deine Website.')
+                  : t('Check the cause and the publication log before trying again.', 'Prüfe vor einem neuen Versuch die Ursache und das Protokoll.')}</AlertDescription>
                 <Button asChild variant="outline" size="sm" className="col-start-2 mt-2 w-fit">
                   <Link to={`/projects/${project.id}/deployments/${latestDeployment.id}`}>{t('Open errors and logs', 'Fehler und Logs öffnen')}</Link>
                 </Button>
@@ -1006,7 +1013,7 @@ function ProjectWorkspace({ id }: { id: string }) {
                     )}
                     {project.activeDeploymentId && !deletionFailed ? (
                       <div className="flex items-center justify-between gap-3 border-t pt-3 text-xs">
-                        <span className="text-muted-foreground">{t('Active deployment', 'Aktuelle Version')}</span>
+                        <span className="text-muted-foreground">{uncertain ? t('Last known version', 'Zuletzt bekannte Version') : t('Active deployment', 'Aktuelle Version')}</span>
                         <Link className={cn('inline-flex items-center gap-1 font-medium hover:underline', expert && 'font-mono')} to={`/projects/${project.id}/deployments/${project.activeDeploymentId}`}>
                           {expert ? project.activeDeploymentId.slice(0, 8) : t('View details', 'Details ansehen')} <ChevronRight className="size-3.5" aria-hidden="true" />
                         </Link>

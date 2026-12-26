@@ -145,7 +145,8 @@ A delivery records the intended app, connection, current configuration, previous
 deployment and accepted action. The worker rechecks relevant permissions and
 configuration at each transition. A pending delivery can be cancelled before
 publication starts. Once a deployment exists, inspect that deployment instead.
-A failed candidate leaves the old app active and retains the prepared connection.
+An unsuccessful candidate retains the prepared connection. If automatic recovery
+fails, check the website and review versions before assuming the previous one is online.
 Review the error and retry from the same instance. A successful deployment followed
 by a failed connectivity test needs diagnosis. It does not roll back an already
 published app.
