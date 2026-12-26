@@ -1,4 +1,5 @@
-import '@fontsource-variable/geist/wght.css';
+import '@fontsource-variable/dm-sans/wght.css';
+import '@fontsource-variable/newsreader/wght.css';
 import '@fontsource-variable/geist-mono/wght.css';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MotionConfig } from 'motion/react';

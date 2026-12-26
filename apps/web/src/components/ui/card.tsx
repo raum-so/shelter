@@ -40,7 +40,7 @@ function CardTitle({ className, variant = "default", ...props }: React.Component
       className={cn(
         variant === "metric"
           ? "mt-4 text-3xl leading-tight font-semibold tracking-[-0.035em] tabular-nums data-[alert=true]:text-destructive"
-          : "text-base leading-snug font-semibold tracking-tight group-data-[size=sm]/card:text-sm",
+          : "text-[1.075rem] leading-snug font-semibold tracking-[-0.028em] group-data-[size=sm]/card:text-[0.9375rem]",
         className
       )}
       {...props}

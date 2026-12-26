@@ -11,6 +11,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
 import { Input } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/textarea';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -192,7 +193,16 @@ export function BrandingPage() {
     }}>
       <fieldset disabled={locked} className="grid min-w-0 gap-6">
         <Card><CardHeader><CardTitle>{t('Identity', 'Identität')}</CardTitle><CardDescription>{t('Used throughout navigation, page titles, sign-in and public access pages.', 'Gilt für Navigation, Seitentitel, Anmeldung und öffentliche Zugriffsseiten.')}</CardDescription></CardHeader><CardContent><FieldGroup className="grid gap-4 sm:grid-cols-2">
-          {textFields.map(([key, label, maxLength]) => <Field key={key} className={key !== 'name' && key !== 'claim' ? 'sm:col-span-2' : undefined}><FieldLabel htmlFor={`brand-${key}`}>{label}</FieldLabel><Input id={`brand-${key}`} value={draft[key]} required={key === 'name'} maxLength={maxLength} onChange={(event) => update(key, event.target.value)} /></Field>)}
+          {textFields.map(([key, label, maxLength]) => (
+            <Field key={key} className={key !== 'name' && key !== 'claim' ? 'sm:col-span-2' : undefined}>
+              <FieldLabel htmlFor={`brand-${key}`}>{label}</FieldLabel>
+              {key === 'description' || key === 'loginMessage'
+                ? <Textarea id={`brand-${key}`} value={draft[key]} rows={2} maxLength={maxLength}
+                    onChange={event => update(key, event.target.value.replace(/[\r\n]+/g, ' '))} />
+                : <Input id={`brand-${key}`} value={draft[key]} required={key === 'name'} maxLength={maxLength}
+                    onChange={event => update(key, event.target.value)} />}
+            </Field>
+          ))}
         </FieldGroup></CardContent></Card>
         <Card><CardHeader><CardTitle>{t('Logos and app icon', 'Logos und App-Symbol')}</CardTitle><CardDescription>{t('PNG, JPEG or WebP, up to 2 MB. Stored as PNG at up to 1024 px and 512 KiB per image. The icon is also used for the favicon and installed app.', 'PNG, JPEG oder WebP, bis 2 MB. Speicherung als PNG mit maximal 1024 px und 512 KiB je Bild. Das Symbol gilt auch für Favicon und installierte App.')}</CardDescription></CardHeader><CardContent><FieldGroup>
           <Field><FieldLabel htmlFor="logo-layout">{t('Logo layout', 'Logo-Darstellung')}</FieldLabel><NativeSelect id="logo-layout" value={draft.logoLayout} onChange={(event) => update('logoLayout', event.target.value as Branding['logoLayout'])}><NativeSelectOption value="symbol">{t('Symbol beside the platform name', 'Symbol neben dem Plattformnamen')}</NativeSelectOption><NativeSelectOption value="wordmark">{t('Wide logo replaces the name', 'Breites Logo ersetzt den Namen')}</NativeSelectOption></NativeSelect></Field>
@@ -298,7 +308,7 @@ export function BrandingPage() {
                       {logo
                         ? <img src={logo} alt="" className={wordmark ? 'h-10 w-32 object-contain' : 'size-9 shrink-0 object-contain'} />
                         : draft.name === 'Shelter'
-                          ? <img src="/brand/shelter-icon-64.png" alt="" className="size-8 shrink-0" />
+                          ? <img src="/brand/shelter-icon-64.png" alt="" className="size-8 shrink-0 rounded-[23%]" />
                           : <span className="grid size-8 shrink-0 place-items-center rounded-md text-xl font-semibold" style={{ backgroundColor: draft.light.primary, color: contrastText(draft.light.primary) }}>
                               {Array.from(draft.name)[0]?.toUpperCase()}
                             </span>}
@@ -310,9 +320,9 @@ export function BrandingPage() {
                       )}
                     </div>
                     <div className="grid min-w-0 grid-cols-1 gap-2 rounded-lg border p-4" style={{ backgroundColor: palette.surface }}>
-                      <strong>{t('Sign in', 'Anmelden')}</strong>
+                      <strong className="font-display text-2xl font-medium tracking-tight">{t('Sign in', 'Anmelden')}</strong>
                       <p className="text-sm leading-relaxed">{draft.loginMessage || t('Use your {name} administrator account.', 'Verwende dein {name}-Administratorkonto.', { name: draft.name })}</p>
-                      <span className="mt-2 rounded-md p-2 text-center text-sm font-medium" style={{ backgroundColor: palette.primary, color: contrastText(palette.primary) }}>
+                      <span className="action-primary mt-2 rounded-lg p-2 text-center text-sm font-medium" style={{ backgroundColor: palette.primary, color: contrastText(palette.primary) }}>
                         {t('Sign in', 'Anmelden')}
                       </span>
                     </div>

@@ -86,7 +86,6 @@ export function Field({
       </FieldLabel>
       <Input
         id={id}
-        className="h-9"
         aria-describedby={descriptionId}
         aria-invalid={Boolean(error) || undefined}
         {...props}
@@ -126,7 +125,7 @@ export function SelectField({
       </FieldLabel>
       <NativeSelect
         id={id}
-        className="w-full [&_[data-slot=native-select]]:h-9"
+        className="w-full"
         aria-describedby={descriptionId}
         aria-invalid={Boolean(error) || undefined}
         {...props}
@@ -149,7 +148,7 @@ const successStates = new Set(['live', 'success', 'running', 'active', 'connecte
 const progressStates = new Set(['deploying', 'preparing', 'building', 'checking', 'switching', 'queued', 'pending', 'provisioning']);
 const failedStates = new Set(['failed', 'error', 'cancelled', 'offline', 'deletion_failed']);
 
-export function StatusBadge({ status, label, className }: { status?: string; label?: string; className?: string }) {
+export function StatusBadge({ status, label, className, plain }: { status?: string; label?: string; className?: string; plain?: boolean }) {
   const { t } = useI18n();
   const statusLabels: Record<string, string> = {
     live: 'Live',
@@ -158,10 +157,10 @@ export function StatusBadge({ status, label, className }: { status?: string; lab
     active: t('Active', 'Aktiv'),
     connected: t('Connected', 'Verbunden'),
     ready: t('Ready', 'Bereit'),
-    deploying: t('Deploying', 'Deploy läuft'),
+    deploying: t('Deploying', 'Wird veröffentlicht'),
     preparing: t('Preparing', 'Wird vorbereitet'),
     building: t('Building', 'Build läuft'),
-    checking: t('Health check', 'Healthcheck'),
+    checking: t('Health check', 'Wird geprüft'),
     switching: t('Activating', 'Wird aktiviert'),
     queued: t('Queued', 'In Warteschlange'),
     pending: t('Pending', 'Ausstehend'),
@@ -176,6 +175,8 @@ export function StatusBadge({ status, label, className }: { status?: string; lab
     unknown: t('Unknown', 'Unbekannt'),
   };
   const normalized = (status ?? 'unknown').toLowerCase();
+  const text = label ?? statusLabels[normalized] ?? status;
+  if (plain) return <span className={className}>{text}</span>;
   const tone = failedStates.has(normalized)
     ? 'border-destructive/15 bg-destructive/8 text-destructive'
     : successStates.has(normalized)
@@ -192,7 +193,7 @@ export function StatusBadge({ status, label, className }: { status?: string; lab
         : 'bg-current';
 
   return (
-    <Badge variant="outline" className={cn('h-auto min-h-6 max-w-full gap-1.5 px-2.5 font-medium whitespace-normal [overflow-wrap:anywhere] shadow-none', tone, className)}>
+    <Badge variant="outline" className={cn('status-label h-auto min-h-6 max-w-full gap-1.5 px-2 font-medium whitespace-normal [overflow-wrap:anywhere] shadow-none', tone, className)}>
       <span
         className={cn(
           'size-1.5 shrink-0 rounded-full',
@@ -201,30 +202,42 @@ export function StatusBadge({ status, label, className }: { status?: string; lab
         )}
         aria-hidden="true"
       />
-      {label ?? statusLabels[normalized] ?? status}
+      {text}
     </Badge>
   );
 }
 
 export function PageIntro({
   eyebrow,
+  mark,
   title,
+  besideTitle,
   description,
   actions,
 }: {
   eyebrow?: ReactNode;
+  mark?: ReactNode;
+  besideTitle?: ReactNode;
   title: ReactNode;
   description?: ReactNode;
   actions?: ReactNode;
 }) {
   return (
-    <header className="flex min-w-0 flex-col gap-4 sm:flex-row sm:items-start sm:justify-between sm:gap-6">
+    <header className="page-intro flex min-w-0 flex-col gap-4 md:flex-row md:items-start md:justify-between md:gap-6">
       <div className="min-w-0 max-w-3xl">
         {eyebrow && <div className="mb-2 flex items-center gap-2 text-xs font-medium text-muted-foreground">{eyebrow}</div>}
-        <h1 className="min-w-0 text-balance text-[1.625rem] leading-tight font-semibold tracking-[-0.04em] sm:text-3xl [overflow-wrap:anywhere]">{title}</h1>
-        {description && <p className="mt-2 min-w-0 max-w-2xl text-sm leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">{description}</p>}
+        <div className="flex min-w-0 items-center gap-3 sm:gap-4">
+          {mark}
+          <div className="min-w-0">
+            <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+              <h1 className="page-title">{title}</h1>
+              {besideTitle}
+            </div>
+            {description && <p className="mt-1.5 min-w-0 max-w-2xl text-sm leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">{description}</p>}
+          </div>
+        </div>
       </div>
-      {actions && <div className="flex min-w-0 max-w-full shrink-0 flex-wrap items-center gap-2 sm:max-w-[52%] sm:justify-end sm:pt-0.5">{actions}</div>}
+      {actions && <div className="flex min-w-0 max-w-full shrink-0 flex-wrap items-center gap-2 md:max-w-[50%] md:justify-end md:pt-1">{actions}</div>}
     </header>
   );
 }

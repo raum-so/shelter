@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom';
 import { cn } from '@/lib/utils';
 import { BRAND_CLAIM, BRAND_NAME, useBranding } from '@/lib/brand';
-import { ShelterFrog } from './ShelterFrog';
+import { ShelterIcon } from './ShelterIcon';
 import { useI18n } from '@/i18n';
 
 interface BrandProps {
@@ -24,11 +24,11 @@ export function Brand({ compact = false, inverse = false, linkTo = '/', showClai
         inverse ? 'text-sidebar-foreground' : 'text-foreground',
       )}
       to={linkTo}
-      aria-label={t('Shelter home', 'Shelter Startseite')}
+      aria-label={showClaim && !wordmark && !compact ? undefined : t('Shelter home', 'Shelter Startseite')}
     >
       <span
         className={cn(
-          'grid size-7 shrink-0 place-items-center rounded-lg',
+          'grid size-8 shrink-0 place-items-center rounded-lg',
           compact && 'size-7',
           wordmark && 'w-32 max-w-full',
         )}
@@ -37,11 +37,11 @@ export function Brand({ compact = false, inverse = false, linkTo = '/', showClai
         {light ? <>
           <img src={light} alt="" className="size-full object-contain dark:hidden" />
           <img src={dark ?? light} alt="" className="hidden size-full object-contain dark:block" />
-        </> : <ShelterFrog className="size-full" />}
+        </> : <ShelterIcon className="size-full" />}
       </span>
       {!compact && !wordmark && (
         <span className="grid min-w-0 gap-0.5 leading-none">
-          <span className="truncate text-xl font-semibold tracking-[-0.035em]">{BRAND_NAME}</span>
+          <span className="truncate text-[1.45rem] font-bold tracking-[-0.05em]">{BRAND_NAME}</span>
           {showClaim && BRAND_CLAIM && <span className="break-words text-[0.65rem] font-medium tracking-[0.06em] text-muted-foreground">{BRAND_CLAIM}</span>}
         </span>
       )}

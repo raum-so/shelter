@@ -58,7 +58,7 @@ describe("upload deployment source snapshots", () => {
     fs.mkdirSync(path.join(sourceRoot, "__MACOSX"));
     fs.writeFileSync(path.join(sourceRoot, ".DS_Store"), "metadata");
     fs.writeFileSync(path.join(sourceRoot, "Thumbs.db"), "metadata");
-    fs.writeFileSync(path.join(wrapper, "frog.jpg"), "image");
+    fs.writeFileSync(path.join(wrapper, "meadow.jpg"), "image");
 
     expect(findContentRoot(sourceRoot)).toBe(wrapper);
   });

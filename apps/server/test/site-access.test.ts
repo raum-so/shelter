@@ -82,6 +82,12 @@ async function context(): Promise<{
     APP_SECRET: "a".repeat(64),
     LOG_LEVEL: "silent"
   });
+  fs.mkdirSync(path.join(config.WEB_DIST, "assets"), { recursive: true });
+  fs.mkdirSync(path.join(config.WEB_DIST, "illustrations"), { recursive: true });
+  for (const file of ["dm-sans-latin-wght-normal-Test.woff2", "newsreader-latin-wght-normal-Test.woff2", "panel.js"]) {
+    fs.writeFileSync(path.join(config.WEB_DIST, "assets", file), file);
+  }
+  fs.writeFileSync(path.join(config.WEB_DIST, "illustrations", "shelter-day.webp"), "day");
   fs.mkdirSync(path.join(config.WEB_DIST, "brand"), { recursive: true });
   fs.writeFileSync(
     path.join(config.WEB_DIST, "brand", "shelter-icon-64.png"),
@@ -172,6 +178,7 @@ describe("per-domain site access", () => {
     expect(page.body).toContain("&lt;script&gt;unsafe&lt;/script&gt;");
     expect(page.body).not.toContain("<script>unsafe");
     expect(page.body).not.toContain("Shelter");
+    expect(page.body).not.toContain('class="landscape"');
     expect(page.body).toContain("--accent:#123456");
   });
 
@@ -231,9 +238,22 @@ describe("per-domain site access", () => {
     expect(page.body).toContain("Diese Seite ist geschützt");
     expect(page.body).toContain("Private launch");
     expect(page.body).toContain('src="/_shelter/access/brand.png"');
-    expect(page.body).not.toContain('class="frog"');
+    expect(page.body).toContain('class="brand"');
     expect(page.body).not.toContain("Admin");
 
+    expect(page.body).toContain('class="landscape"');
+    for (const [file, text] of [
+      ["body.woff2", "dm-sans-latin-wght-normal-Test.woff2"],
+      ["title.woff2", "newsreader-latin-wght-normal-Test.woff2"],
+      ["day.webp", "day"]
+    ] as const) {
+      const asset = await app.inject({ url: "/_shelter/access/assets/" + file });
+      expect(asset.statusCode).toBe(200);
+      expect(asset.body).toBe(text);
+      expect(asset.headers["content-type"]).toMatch(file.endsWith("woff2") ? /font\/woff2/ : /image\/webp/);
+    }
+    expect((await app.inject({ url: "/_shelter/access/assets/night.webp" })).statusCode).toBe(404);
+    expect((await app.inject({ url: "/_shelter/access/assets/panel.js" })).statusCode).toBe(404);
     const brand = await app.inject({
       method: "GET",
       url: "/_shelter/access/brand.png",

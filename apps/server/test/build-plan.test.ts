@@ -400,7 +400,7 @@ describe("build plan detection", () => {
     const directory = temporaryProject();
     fs.mkdirSync(path.join(directory, "gallery"));
     fs.writeFileSync(path.join(directory, "cover.jpg"), Buffer.from([0xff, 0xd8, 0xff]));
-    fs.writeFileSync(path.join(directory, "gallery", "frog.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+    fs.writeFileSync(path.join(directory, "gallery", "meadow.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
     fs.writeFileSync(path.join(directory, "gallery", "credits.txt"), "Shelter\n");
 
     const plan = createBuildPlan(project(), directory, generated(directory));

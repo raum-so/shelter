@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="apps/web/public/brand/shelter-icon-192.png" width="88" height="88" alt="Shelter frog" />
+  <img src="apps/web/public/brand/shelter-icon-192.png" width="88" height="88" alt="Shelter" />
   <h1>Shelter</h1>
   <p><strong>give your code a home</strong></p>
   <p>
@@ -67,7 +67,7 @@ Most deployment platforms trade ownership for convenience. Traditional self-host
 - **Shared outgoing email:** configure Resend, Zoho CPaaS, or another SMTPS provider once, verify the connection, and apply it to opted-in Supabase instances. See [global SMTP](docs/SMTP.md).
 - **Automation-ready:** scoped, expiring personal access tokens, a documented HTTP API, OpenAPI, and an installable `shelter` CLI.
 - **Verifiable releases:** immutable GitHub Releases, digest-pinned multi-platform images, signed provenance, downloadable SBOMs, and a fail-closed release installer.
-- **Workspace design:** neutral surfaces, locally served Geist typography, restrained controls and borders, and matching light, dark, and system themes. Shared forms, tabs, dialogs, and status treatments follow the [workspace design guide](docs/DESIGN.md). Navigation adapts to mobile screens. Preview the [dark](docs/images/workspace-dark.png) and [light](docs/images/workspace-light.png) dashboard with illustrative data.
+- **Workspace design** pairs illustrated project folders with local fonts, a responsive layout and light, dark and system themes. Browse the [desktop](docs/images/workspace-light.png), [dark](docs/images/workspace-dark.png) and [mobile](docs/images/workspace-mobile.png) examples in the [design guide](docs/DESIGN.md).
 - **Multilingual panel:** English and German with browser detection and a persistent language preference.
 
 ## Quick start
@@ -619,8 +619,8 @@ Open **Settings → Branding** to configure one identity for the whole installat
 The profile applies to the panel, login, browser metadata, web app manifest, public
 site-password pages, and newly generated GitHub App names. Existing GitHub App
 registrations are not renamed. Without a custom image, a custom platform name
-uses an initial instead of the default mascot. A newly installed browser app uses
-the current identity; already installed apps may retain cached icons or names.
+uses its initial. New installations use the same default symbol as shelter.host.
+Already installed browser apps may retain cached icons or names.
 
 Preview changes before saving. **Export saved profile** downloads a portable,
 versioned JSON file with embedded images and no credentials or project settings.
@@ -632,7 +632,7 @@ not supported. Imports cannot alter authentication, routing, or provider setting
 
 Concurrent edits fail with a conflict instead of overwriting another saved
 profile. **Restore defaults** restores the original identity after confirmation.
-An untouched saved legacy default follows the current neutral theme without rewriting stored settings. Custom identities and palettes keep their configured appearance.
+An untouched saved default follows the current theme without rewriting stored settings. Custom identities and palettes keep their configured appearance.
 
 Branding lives in the existing SQLite data volume and is included in normal
 backups. Technical identifiers, API paths, CLI/package names, Docker resources,
