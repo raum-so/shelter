@@ -1,3 +1,4 @@
+import { useExpertMode } from '@/components/ExpertMode';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
@@ -25,6 +26,7 @@ export function ModelApps({
   send: (decision: ModelDecision) => void;
 }) {
   const { t } = useI18n();
+  const { expert } = useExpertMode();
   const [selected, setSelected] = useState(initial);
   const [disconnect, setDisconnect] = useState('');
   const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects });
@@ -153,7 +155,7 @@ export function ModelApps({
                     </dd>
                   </div>
                 </dl>
-                <details className="text-xs text-muted-foreground">
+                <details open={expert} className="text-xs text-muted-foreground">
                   <summary className="cursor-pointer rounded-sm font-medium focus-visible:ring-2 focus-visible:ring-ring">
                     {t('Variable names', 'Variablennamen')}
                   </summary>
@@ -187,7 +189,7 @@ export function ModelApps({
               {t('Cancel', 'Abbrechen')}
             </Button>
           )}
-          <details className="min-w-0 border-t pt-4">
+          <details open={expert} className="min-w-0 border-t pt-4">
             <summary className="cursor-pointer rounded-sm text-sm font-medium focus-visible:ring-2 focus-visible:ring-ring">
               {t('Server code example', 'Codebeispiel für den Server')}
             </summary>
