@@ -264,6 +264,17 @@ export const api = {
   applySmtp: (revision:string|null) => request<{queued:string[]}>('/api/settings/smtp/apply',{method:'POST',body:JSON.stringify({revision})}),
   testSupabaseSender: (id:string,input:SupabaseSmtpInput) => request<{accepted:true}>(`/api/supabase/${encodeURIComponent(id)}/smtp/test-email`,{method:'POST',body:JSON.stringify(input)}),
   selectSupabaseSmtp: (id:string,input:SupabaseSmtpInput) => request<{jobId:string}>(`/api/supabase/${encodeURIComponent(id)}/smtp`,{method:'PUT',body:JSON.stringify(input)}),
+  models: () => request<{models:import('./model-types').ManagedModel[];playgroundAvailable?:boolean}>('/api/models'),
+  inspectModel: (input:{repository:string;task:import('./model-types').ModelTask;file?:string}) =>
+    request<import('./model-types').ModelReview>('/api/models/inspect',{method:'POST',body:JSON.stringify(input)}),
+  modelAction: (input:import('./model-types').ModelDecision) =>
+    request<{job:import('./model-types').ModelJob}>('/api/models/actions',{method:'POST',body:JSON.stringify(input)}),
+  previewModelConnection: (input:{projectId:string;modelId:string;remove:boolean}) =>
+    request<import('./model-types').ModelConnection>('/api/models/connection-preview',{method:'POST',body:JSON.stringify(input)}),
+  predictModel: (input:{modelId:string;revision:number;input:{text:string;labels:string[]}|{text:string;maxTokens:number}},signal:AbortSignal)=>
+    request<{latency:number;output:{text:string}|{label:string}}>('/api/models/predict',{method:'POST',body:JSON.stringify(input),signal}),
+  cancelModelAction: (input:{jobId:string;modelId:string}) =>
+    request<{job:import('./model-types').ModelJob}>('/api/models/cancel',{method:'POST',body:JSON.stringify(input)}),
   supabaseReadiness: () => request<SupabaseReadiness>('/api/supabase/readiness'),
   supabaseInstances: () => request<{instances:SupabaseInstance[]}>('/api/supabase'),
   createSupabase: (input:SupabaseCreateInput) => request<{instance:SupabaseInstance}>('/api/supabase', {method:'POST',body:JSON.stringify(input)}),

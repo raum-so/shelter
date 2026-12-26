@@ -698,6 +698,7 @@ export interface GitProjectInput {
 }
 
 export interface UploadProjectInput extends Omit<GitProjectInput, 'repositoryUrl' | 'branch'> {
+  runtimeProfile?: "inference-cpu";
   sourceLabel?: string;
 }
 

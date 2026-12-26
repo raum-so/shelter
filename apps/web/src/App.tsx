@@ -15,6 +15,8 @@ import type { Session } from './types';
 
 const SmtpPage = lazy(() => import("./pages/SmtpPage").then(module => ({default:module.SmtpPage})));
 const SupabaseInstancePage = lazy(() => import("./pages/SupabaseInstancePage").then(module => ({default:module.SupabaseInstancePage})));
+const ModelSetupPage=lazy(()=>import('./pages/ModelSetupPage').then(module=>({default:module.ModelSetupPage})));
+const ModelPage=lazy(()=>import('./pages/ModelPage').then(module=>({default:module.ModelPage})));
 const SupabasePage = lazy(() => import('./pages/SupabasePage').then(module => ({default:module.SupabasePage})));
 const SetupPage = lazy(() => import('./pages/SetupPage').then((module) => ({ default: module.SetupPage })));
 const OverviewPage = lazy(() => import('./pages/OverviewPage').then((module) => ({ default: module.OverviewPage })));
@@ -146,6 +148,9 @@ export function App() {
             <Route path="projects/:id/deployments/:deploymentId" element={<DeploymentPage />} />
             <Route path="projects/:id/upload" element={<UploadProjectSourcePage />} />
             <Route path="services" element={<SupabasePage />} />
+            <Route path="services/models/new" element={<ModelSetupPage />} />
+            <Route path="services/models/:id/update" element={<ModelSetupPage />} />
+            <Route path="services/models/:id" element={<ModelPage />} />
             <Route path="services/:id" element={<SupabaseInstancePage />} />
             <Route path="studio/:id/launch" element={<StudioLaunchPage />} />
             <Route path="server" element={<ServerMetricsPage />} />
