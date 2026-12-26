@@ -6,7 +6,7 @@ import { api } from "@/api/client";
 import { useI18n } from "@/i18n";
 import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
+import { Card, CardHeader, CardTitle, CardContent, CardDescription } from "@/components/ui/card";
 import { Spinner } from "@/components/ui/spinner";
 
 export function StudioLaunchPage() {
@@ -35,6 +35,7 @@ export function StudioLaunchPage() {
         <CardTitle>
           <h1 className="page-title flex items-center gap-3"><WorkspaceIcon name="database" className="size-10" /> Supabase Studio</h1>
         </CardTitle>
+        <CardDescription>{t("Studio opens your database so you can view and edit tables and user accounts.", "In Studio kannst du Tabellen und Benutzerkonten deiner Datenbank ansehen und bearbeiten.")}</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-5">
         {failed ? (
@@ -42,7 +43,7 @@ export function StudioLaunchPage() {
             <Alert variant="destructive">
               <AlertTitle>{t("Studio could not be opened", "Studio konnte nicht geöffnet werden")}</AlertTitle>
               <AlertDescription>
-                {t("Make sure the instance is running and you are signed in to Shelter.", "Prüfe, ob die Instanz läuft und du bei Shelter angemeldet bist.")}
+                {t("Make sure the instance is running and you are signed in to Shelter.", "Prüfe, ob die Datenbank läuft und du bei Shelter angemeldet bist.")}
               </AlertDescription>
             </Alert>
             <div className="flex flex-wrap items-center justify-between gap-2">

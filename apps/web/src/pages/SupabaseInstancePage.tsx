@@ -1,3 +1,4 @@
+import { useExpertMode } from '@/components/ExpertMode';
 import { SectionTabs } from '@/components/SectionTabs';
 import { WorkspaceIcon } from "@/components/WorkspaceIcon";
 import { useState } from "react";
@@ -75,16 +76,27 @@ function InstanceWorkspace({ id }: { id: string }) {
   const { t, locale } = useI18n(),
     client = useQueryClient();
   const [search, setSearch] = useSearchParams();
+  const { expert } = useExpertMode();
   const tabs = [
-    { id: "overview", label: t("Overview", "Übersicht") },
-    { id: "apps", label: t("Apps", "Apps") },
-    { id: "functions", label: "Edge Functions" },
-    { id: "backups", label: t("Backups", "Backups") },
-    { id: "settings", label: t("Settings", "Einstellungen") },
-    { id: "activity", label: t("Activity", "Aktivitäten") },
-  ];
-  const selected = search.get("tab") ?? "overview",
-    tab = tabs.some(item => item.id === selected) ? selected : "overview";
+    { id: "overview", label: t("Overview", "Übersicht"),
+      guide: t("Check if your database is ready, which apps use it and when it was last backed up.", "Prüfe, ob die Datenbank bereit ist, welche Apps sie nutzen und wann sie zuletzt gesichert wurde."),
+      help: t("Supabase stores your app’s data and manages sign-ins. Studio lets you open the tables and manage accounts.", "Supabase speichert die Daten deiner App und verwaltet Anmeldungen. In Studio kannst du Tabellen öffnen und Konten verwalten.") },
+    { id: "apps", label: t("Apps", "Apps"),
+      guide: t("Choose an app to connect. Review what will change before updating the app.", "Wähle die App, die auf diese Datenbank zugreifen soll. Prüfe die Änderungen vor der Aktualisierung."),
+      help: t("Connecting saves the database address and access key for the next publication. Updating also publishes a new app version.", "Verbinden speichert Adresse und Schlüssel für die nächste Veröffentlichung. Aktualisieren veröffentlicht zusätzlich eine neue App-Version.") },
+    { id: "functions", label: t("Edge Functions", "Funktionen"),
+      guide: t("Write and test small tasks for your app, such as sending a welcome email.", "Erstelle und teste kleine Aufgaben für deine App, etwa den Versand einer Begrüßungsmail."),
+      help: t("An Edge Function is code that runs on your server when called. Keep private keys on the server.", "Eine Edge Function ist Code, der bei einem Aufruf auf deinem Server läuft. Private Schlüssel gehören nur auf den Server.") },
+    { id: "backups", label: t("Backups", "Sicherungen"),
+      guide: t("Save a copy of your data, check whether it can be restored or schedule automatic backups.", "Sichere deine Daten, teste die Wiederherstellung oder plane automatische Sicherungen."),
+      help: t("A test checks a separate copy. Restoring replaces the current data with the selected backup.", "Ein Test prüft eine getrennte Kopie. Eine Wiederherstellung ersetzt die aktuellen Daten durch den gewählten Stand.") },
+    { id: "settings", label: t("Settings", "Einstellungen"),
+      guide: t("Set up sign-in emails, review a data import and manage access to this database.", "Richte Anmelde-E-Mails ein, prüfe einen Datenimport und verwalte den Zugang zur Datenbank.") },
+    { id: "activity", label: t("Activity", "Aktivitäten"),
+      guide: t("See which tasks finished, which are still running and where something went wrong.", "Hier siehst du, was erledigt ist, welche Aufgaben noch laufen und wo etwas schiefging.") },
+  ] as const;
+  const currentTab = tabs.find(item => item.id === search.get("tab")) ?? tabs[0];
+  const tab = currentTab.id;
   const query = useQuery({
     queryKey: ["supabase", id],
     queryFn: () => api.supabaseInstance(id),
@@ -176,7 +188,10 @@ function InstanceWorkspace({ id }: { id: string }) {
         mark={<WorkspaceIcon name="database" className="size-11 sm:size-13" />}
         eyebrow={<Link to="/services" className="inline-flex items-center gap-1.5 hover:text-foreground"><ArrowLeft className="size-3.5" aria-hidden="true" />{t("Services", "Dienste")}</Link>}
         title={instance.name}
-        description={new URL(instance.apiUrl).hostname}
+        help={'help' in currentTab ? currentTab.help : undefined}
+        description={<>{currentTab.guide}
+          {expert && <span className="mt-1 block font-mono text-xs">{new URL(instance.apiUrl).hostname}</span>}
+        </>}
         actions={
           <div className="flex flex-wrap items-center gap-3">
             <SupabaseStatus instance={instance} />

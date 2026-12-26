@@ -114,8 +114,8 @@ export function SupabaseOverview({
       detail:
         instance.status === "running"
           ? t(
-              "Your instance is running and ready for requests.",
-              "Deine Instanz läuft und kann Anfragen verarbeiten.",
+              "Your database is running and ready for requests.",
+              "Deine Datenbank läuft und kann Anfragen verarbeiten.",
             )
           : t(
               "Open the activity log to see the current operation.",
