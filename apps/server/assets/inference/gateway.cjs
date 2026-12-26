@@ -3,7 +3,9 @@
 const http = require("node:http");
 const crypto = require("node:crypto");
 const { TextDecoder } = require("node:util");
-const relay = !!process.env.ROUTER;
+const router = process.env.ROUTER;
+const relay = Boolean(router);
+if (relay && !/^shelter-ai-router-[a-f0-9]{32}$/.test(router)) process.exit(1);
 const credential = process.env.KEY;
 const upstreamKey = process.env.UPSTREAM_KEY;
 const task = process.env.TASK;
@@ -19,7 +21,10 @@ const send = (res, status, data = {}) => {
   });
   res.end(JSON.stringify(data));
 };
-let active = null,
+// Keep the job's numeric ID across the control boundary. The gateway owns
+// the Docker hostname, port and path for every outbound request.
+const runtimeName = (id) => id === null ? null : "shelter-ai-run-" + id.toString(16).padStart(32, "0");
+let activeId = null,
   busy = false,
   windowStart = 0,
   used = 0;
@@ -69,9 +74,10 @@ async function request(host, endpoint, body) {
   }
   return read(response.body, 32768);
 }
-async function predict(target, input) {
+async function predict(jobId, input) {
+  if (relay) return request(router + ":8700", path, input);
+  const target = runtimeName(jobId);
   if (!target) throw new Error();
-  if (relay) return request(target + ":8700", path, input);
   if (task === "classify") {
     const data = await request(target + ":8000", path, input);
     if (!input.labels.includes(data.label)) throw new Error();
@@ -87,7 +93,7 @@ async function predict(target, input) {
   if (typeof data.content !== "string" || !data.content.trim()) throw new Error();
   return { text: data.content.slice(0, 4096) };
 }
-async function execute(target, input, res, example = false) {
+async function execute(jobId, input, res, example = false) {
   if (busy) {
     if (!example) stats.busy++;
     return send(res, 429);
@@ -95,7 +101,7 @@ async function execute(target, input, res, example = false) {
   busy = true;
   const start = Date.now();
   try {
-    const output = await predict(target, input);
+    const output = await predict(jobId, input);
     const latency = Date.now() - start;
     if (example) {
       // Only a fixed classification or a count leaves the synthetic probe.
@@ -144,8 +150,8 @@ const server = http.createServer(
     if (!valid(input)) return send(res, 422);
     // Compare immediately before dispatch, after the complete body has arrived.
     const target = req.headers["x-shelter-expected"];
-    if (!relay && target !== undefined && target !== active) return send(res, 409);
-    return execute(relay ? process.env.ROUTER : active, input, res);
+    if (!relay && target !== undefined && target !== runtimeName(activeId)) return send(res, 409);
+    return execute(activeId, input, res);
   },
 );
 server.maxConnections = 32;
@@ -154,14 +160,15 @@ server.listen(8700, "0.0.0.0");
 
 http
   .createServer(async (req, res) => {
-    if (req.method === "GET" && req.url === "/stats") return send(res, 200, { ...stats, active });
+    if (req.method === "GET" && req.url === "/stats") return send(res, 200, { ...stats, active: runtimeName(activeId) });
     if (relay || req.method !== "POST") return send(res, 404);
-    const match = /^\/(probe|switch|second)\/(shelter-ai-run-[a-f0-9]{32})$/.exec(req.url);
+    const match = /^\/(probe|switch|second)\/shelter-ai-run-([a-f0-9]{32})$/.exec(req.url);
     if (!match) return send(res, 400);
-    const [, action, target] = match;
+    const [, action, hex] = match;
+    const jobId = BigInt("0x" + hex);
     if (action === "switch") {
-      active = target;
-      return send(res, 200, { active });
+      activeId = jobId;
+      return send(res, 200, { active: runtimeName(activeId) });
     }
     const second = action === "second";
     const sample =
@@ -174,6 +181,6 @@ http
             text: second ? "Counting in order: one, two, three," : "The capital of France is",
             maxTokens: 12,
           };
-    return execute(target, sample, res, true);
+    return execute(jobId, sample, res, true);
   })
   .listen(8809, "127.0.0.1");
