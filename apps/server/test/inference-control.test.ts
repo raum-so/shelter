@@ -49,3 +49,17 @@ it.each([
   expect(flow.pause).not.toHaveBeenCalled();
   expect(flow.write).not.toHaveBeenCalled();
 });
+
+it("pins the same patched CPU build of PyTorch for both Laya images", () => {
+  const asset = (file: string) => readFileSync(new URL("../assets/inference/laya/" + file, import.meta.url), "utf8");
+  const pins = asset("requirements.txt").split("\n").filter((line) => line.startsWith("torch=="));
+  expect(pins).toHaveLength(1);
+  const version = /^torch==(\d+)\.(\d+)\.(\d+)$/.exec(pins[0]!);
+  expect(version).not.toBeNull();
+  const major = Number(version![1]);
+  const minor = Number(version![2]);
+  expect(major > 2 || (major === 2 && minor >= 13)).toBe(true);
+  for (const file of ["Dockerfile", "Dockerfile.managed"]) {
+    expect(asset(file)).toContain("--index-url https://download.pytorch.org/whl/cpu " + pins[0] + " &&");
+  }
+});
