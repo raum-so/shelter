@@ -1,3 +1,4 @@
+import { useExpertMode } from '@/components/ExpertMode';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowRight, ArrowUpRight, ChevronDown, Cloud, Globe2, Plus, RefreshCw, Server, ShieldCheck, TriangleAlert } from 'lucide-react';
@@ -41,6 +42,11 @@ function Welcome({ firstVisit }: { firstVisit: boolean }) {
         {firstVisit ? t('Welcome to Shelter.', 'Willkommen bei Shelter.') :
           firstName && firstName.length <= 24 && !firstName.includes('@') ? `${greeting}, ${firstName}.` : `${greeting}.`}
       </h1>
+      <p className="welcome-guide mt-2 max-w-[46%] text-sm leading-relaxed text-muted-foreground max-sm:max-w-full">
+        {firstVisit
+          ? t('Start with your first website. The setup guide walks you through each step.', 'Starte mit deiner ersten Website. Die Einrichtung führt dich Schritt für Schritt ans Ziel.')
+          : t('See which sites are online and which projects need your attention.', 'Hier siehst du, welche Websites online sind und wo du etwas tun musst.')}
+      </p>
       <div className="welcome-actions">
         <Button size="lg" asChild><Link to="/projects/new">
           <Plus data-icon="inline-start" />{t('New project', 'Neues Projekt')}
@@ -136,7 +142,8 @@ export function OverviewPage() {
   const data = overview.data;
   const projects = data?.projects ?? [];
   const [expanded, setExpanded] = useState(false);
-  const [showMetrics, setShowMetrics] = useState(false);
+  const { expert } = useExpertMode();
+  const [showMetrics, setShowMetrics] = useState(expert);
   const pinned = pinnedProjects(data);
   const featured = (pinned.length ? pinned : [...projects].sort((a, b) =>
     new Date(b.updatedAt ?? b.createdAt ?? 0).getTime() - new Date(a.updatedAt ?? a.createdAt ?? 0).getTime()
@@ -159,7 +166,7 @@ export function OverviewPage() {
   if (overview.isError && !data) {
     return (
       <div className="grid gap-8">
-        <PageIntro mark={<WorkspaceIcon name="home" className="size-11 sm:size-13" />} title={t('Home', 'Startseite')} />
+        <PageIntro mark={<WorkspaceIcon name="home" className="size-11 sm:size-13" />} title={t('Home', 'Startseite')} description={t('Check your projects and recent publications.', 'Prüfe deine Projekte und die letzten Veröffentlichungen.')} />
         <ErrorState
           title={t('Home unavailable', 'Startseite nicht erreichbar')}
           message={overview.error instanceof Error ? overview.error.message : t('The overview could not be loaded.', 'Die Übersicht konnte nicht geladen werden.')}
@@ -171,7 +178,7 @@ export function OverviewPage() {
 
   const attention = workerOnline === false
     ? {
-        title: t('Build service offline', 'Build-Dienst offline'),
+        title: t('Build service offline', 'Veröffentlichen nicht möglich'),
         description: t('New versions have to wait. Sites that are already live keep running.', 'Neue Versionen müssen warten. Bereits veröffentlichte Websites laufen weiter.'),
         to: '/server',
         action: t('Check system', 'System prüfen'),
@@ -189,7 +196,7 @@ export function OverviewPage() {
         }
       : !tunnelConfigured
         ? {
-            title: t('Set up Cloudflare routing', 'Cloudflare Routing einrichten'),
+            title: t('Set up Cloudflare routing', 'Webadressen mit Cloudflare verbinden'),
             description: t('Connect Cloudflare so your sites can use their own domains.', 'Verbinde Cloudflare, damit deine Websites eigene Domains nutzen können.'),
             to: '/settings/cloudflare',
             action: t('Open Cloudflare', 'Cloudflare öffnen'),
@@ -209,7 +216,7 @@ export function OverviewPage() {
             </Link>
             {deployingCount > 0 && <Link to="/projects?filter=deploying">
               <span className="status-pulse bg-info" aria-hidden="true" />
-              {deployingCount === 1 ? t('1 active build', '1 Build läuft') : t('{count} active builds', '{count} Builds laufen', { count: deployingCount })}
+              {deployingCount === 1 ? t('1 active build', '1 Projekt wird vorbereitet') : t('{count} active builds', '{count} Projekte werden vorbereitet', { count: deployingCount })}
             </Link>}
             {failedCount > 0 && <Link to="/projects?filter=attention" className="text-destructive">
               <TriangleAlert className="size-3.5" aria-hidden="true" />
@@ -269,7 +276,7 @@ export function OverviewPage() {
 
           <section className="min-w-0" aria-labelledby="deployment-activity-title">
             <div className="mb-2 flex flex-wrap items-center justify-between gap-1">
-              <h2 id="deployment-activity-title" className="section-name">{t('Recent deployments', 'Letzte Deployments')}</h2>
+              <h2 id="deployment-activity-title" className="section-name">{t('Recent publications', 'Letzte Veröffentlichungen')}</h2>
               {deployments.length > 4 && <Button variant="ghost" size="sm" aria-expanded={expanded} aria-controls="recent-deployments"
                 onClick={() => setExpanded(current => !current)} className="text-muted-foreground">
                 {expanded ? t('Show fewer', 'Weniger') : t('View all', 'Alle anzeigen')}
@@ -303,7 +310,7 @@ export function OverviewPage() {
         </Empty>
       )}
 
-      <details className="workspace-health group border-t" onToggle={event => setShowMetrics(event.currentTarget.open)}>
+      <details open={expert} className="workspace-health group border-t" onToggle={event => setShowMetrics(event.currentTarget.open)}>
         <summary className="flex min-h-14 cursor-pointer list-none flex-wrap items-center gap-2 rounded-lg py-3 text-sm font-medium text-muted-foreground outline-offset-2 hover:text-foreground [&::-webkit-details-marker]:hidden">
           <WorkspaceIcon name="server" />{t('Server & connections', 'Server & Verbindungen')}
           <span className="ml-auto hidden text-xs font-normal sm:inline">
@@ -320,7 +327,7 @@ export function OverviewPage() {
               </CardHeader>
               <CardContent className="grid divide-y px-0">
                 <SystemRow icon={Globe2} label={t('Project domains', 'Projekt-Domains')} to="/projects?filter=domains" tone="neutral" value={String(domainCount)} />
-                <SystemRow icon={Server} to="/server" label={t('Build service', 'Build-Dienst')}
+                <SystemRow icon={Server} to="/server" label={t('Build service', 'Veröffentlichungen')}
                   tone={workerOnline == null ? 'neutral' : workerOnline ? 'success' : 'destructive'}
                   value={workerOnline == null ? t('Unknown', 'Unbekannt') : workerOnline ? 'Online' : 'Offline'} />
                 <SystemRow icon={Cloud} label="Cloudflare Tunnel" to="/settings/cloudflare"

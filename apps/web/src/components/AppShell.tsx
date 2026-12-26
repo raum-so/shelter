@@ -125,8 +125,8 @@ export function AppShell({ session }: { session: Session }) {
     : overview.isError || workerOnline == null
       ? { label: t('Status unknown', 'Status unbekannt'), detail: t('Check server', 'Server prüfen'), dot: 'bg-muted-foreground' }
       : workerOnline
-        ? { label: t('Build service ready', 'Build-Dienst bereit'), detail: t('Server details', 'Serverdetails'), dot: 'bg-success' }
-        : { label: t('Builds paused', 'Builds pausiert'), detail: t('Action required', 'Eingriff erforderlich'), dot: 'bg-destructive' };
+        ? { label: t('Ready to publish', 'Bereit zum Veröffentlichen'), detail: t('Server details', 'Serverdetails'), dot: 'bg-success' }
+        : { label: t('Builds paused', 'Veröffentlichung pausiert'), detail: t('Action required', 'Eingriff erforderlich'), dot: 'bg-destructive' };
 
   const renderSidebarContent = (mobile = false) => (
     <div className="workspace-sidebar flex h-full min-h-full flex-col overflow-y-auto text-sidebar-foreground">
