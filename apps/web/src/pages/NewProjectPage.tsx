@@ -1,3 +1,6 @@
+import { useExpertMode } from '@/components/ExpertMode';
+import { Help } from '@/components/Help';
+import { projectHelp } from '@/components/project-help';
 import { WorkspaceIcon } from '@/components/WorkspaceIcon';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AnimatePresence, motion } from 'motion/react';
@@ -204,8 +207,10 @@ export function NewProjectPage() {
   const [skippedDetectedEnvironmentKeys, setSkippedDetectedEnvironmentKeys] = useState<Set<string>>(new Set());
   const [progress, setProgress] = useState<{ percent: number; label: string; detail?: string } | null>(null);
   const [submitAttempted, setSubmitAttempted] = useState(false);
-  const [advancedOpen, setAdvancedOpen] = useState('');
-  const [environmentOpen, setEnvironmentOpen] = useState('');
+  const { expert } = useExpertMode();
+  const help = projectHelp(t);
+  const [advancedOpen, setAdvancedOpen] = useState(expert ? 'advanced' : '');
+  const [environmentOpen, setEnvironmentOpen] = useState(expert ? 'environment' : '');
   const [projectCreated, setProjectCreated] = useState(false);
   const [localAnalysis, setLocalAnalysis] = useState<LocalAnalysisState>({ status: 'idle' });
   const [selectedApplicationId, setSelectedApplicationId] = useState('');
@@ -452,7 +457,7 @@ export function NewProjectPage() {
           return;
         }
         if (transfer.phase === 'queueing') {
-          setProgress({ percent: 99, label: t('Creating project', 'Projekt wird angelegt'), detail: t('Queuing deployment', 'Deployment wird in die Warteschlange gestellt') });
+          setProgress({ percent: 99, label: t('Creating project', 'Projekt wird angelegt'), detail: t('Queuing deployment', 'Die Veröffentlichung wartet auf einen freien Platz') });
           return;
         }
         setProgress({
@@ -468,7 +473,7 @@ export function NewProjectPage() {
     },
     onSuccess: (project) => {
       setProjectCreated(true);
-      setProgress({ percent: 100, label: t('Project created', 'Projekt angelegt'), detail: t('Preparing deployment', 'Deployment wird vorbereitet') });
+      setProgress({ percent: 100, label: t('Project created', 'Projekt angelegt'), detail: t('Preparing deployment', 'Veröffentlichung wird vorbereitet') });
       void queryClient.invalidateQueries({ queryKey: ['projects'] });
       void queryClient.invalidateQueries({ queryKey: ['overview'] });
       toast.success(t('Project created', 'Projekt wurde angelegt'), {
@@ -658,7 +663,7 @@ export function NewProjectPage() {
       const missingError = requirement.required
         && !skippedDetectedEnvironmentKeys.has(requirement.key)
         && !(detectedEnvironmentValues[requirement.key] ?? '').trim()
-        ? t('{key} is required before the first deployment.', '{key} wird vor dem ersten Deployment benötigt.', { key: requirement.key })
+        ? t('{key} is required before the first deployment.', '{key} wird vor der ersten Veröffentlichung benötigt.', { key: requirement.key })
         : undefined;
       return [requirement.key, missingError ?? entryError];
     }),
@@ -700,7 +705,7 @@ export function NewProjectPage() {
             ? t('The project name may contain at most {count} characters.', 'Der Projektname darf höchstens {count} Zeichen lang sein.', { count: MAX_PROJECT_NAME_LENGTH })
             : undefined,
       environment: firstUnresolvedEnvironmentRequirement
-        ? t('{key} is required before the first deployment.', '{key} wird vor dem ersten Deployment benötigt.', { key: firstUnresolvedEnvironmentRequirement.key })
+        ? t('{key} is required before the first deployment.', '{key} wird vor der ersten Veröffentlichung benötigt.', { key: firstUnresolvedEnvironmentRequirement.key })
         : firstEnvironmentError?.key ?? firstEnvironmentError?.value ?? environmentGlobalError,
       port: config.port && (!Number.isInteger(port) || port < 1 || port > 65535)
         ? t('The port must be an integer between 1 and 65535.', 'Der Port muss eine ganze Zahl zwischen 1 und 65535 sein.')
@@ -760,7 +765,7 @@ export function NewProjectPage() {
       : undefined,
     validationErrors.name ? t('Add project name', 'Projektname ergänzen') : undefined,
     validationErrors.environment ? t('Check environment variables', 'Umgebungsvariablen prüfen') : undefined,
-    !buildRoutingReady ? t('Check build and routing', 'Build und Routing prüfen') : undefined,
+    !buildRoutingReady ? t('Check build and routing', 'Start und Erreichbarkeit prüfen') : undefined,
   ].filter((item): item is string => Boolean(item));
   const actionStatus = analysisInProgress
     ? t('Analyzing source', 'Quelle wird analysiert')
@@ -780,7 +785,7 @@ export function NewProjectPage() {
       ? { label: 'Branch', value: branch.trim() }
       : undefined,
     sourceMode === 'git'
-      ? { label: t('Deployment', 'Bereitstellung'), value: gitSourceMode === 'github' ? autoDeploy ? t('Auto-deploy on push', 'Auto-Deploy bei Push') : t('Manual only', 'Nur manuell') : t('Manual only', 'Nur manuell') }
+      ? { label: t('Deployment', 'Bereitstellung'), value: gitSourceMode === 'github' ? autoDeploy ? t('Auto-deploy on push', 'Automatisch bei Änderungen') : t('Manual only', 'Nur manuell') : t('Manual only', 'Nur manuell') }
       : undefined,
     (config.buildType !== 'auto' || fileStorageDetected)
       ? { label: 'Build', value: buildTypeLabel }
@@ -912,8 +917,11 @@ export function NewProjectPage() {
         <Card className="gap-0 divide-y px-4 py-0 sm:px-6">
           <section className="py-5 sm:py-6" aria-labelledby="source-step-title">
             <div className="mb-5">
-              <h2 id="source-step-title" className="text-lg font-semibold">{t('Source', 'Quelle')}</h2>
-              <p className="mt-1 text-sm text-muted-foreground">{t('Choose a GitHub repository, use a public Git URL, or upload files directly.', 'Wähle ein GitHub-Repository, verwende eine öffentliche Git-URL oder lade Dateien direkt hoch.')}</p>
+              <div className="flex items-center gap-1">
+                <h2 id="source-step-title" className="text-lg font-semibold">{t('Source', 'Wo liegen deine Dateien?')}</h2>
+                <Help topic="Git" text={help.repository} />
+              </div>
+              <p className="mt-1 text-sm text-muted-foreground">{t('Choose Upload for files on your computer. Choose Git if your code is already online.', 'Dateien auf deinem Computer? Wähle „Hochladen“. Liegt dein Code bei GitHub oder einem anderen Git-Dienst, wähle „Git-Repository“.')}</p>
             </div>
 
             <Tabs
@@ -979,7 +987,7 @@ export function NewProjectPage() {
                         <AlertDescription className="grid gap-3">
                           <p>{githubSettings.isError
                             ? (githubSettings.error instanceof Error ? githubSettings.error.message : t('Please try again.', 'Bitte versuche es erneut.'))
-                            : t('Install the Shelter GitHub App once. You can then select private repositories here as well.', 'Installiere die Shelter GitHub App einmalig. Danach kannst du hier auch private Repositories auswählen.')}</p>
+                            : t('Install the Shelter GitHub App once. You can then select private repositories here as well.', 'Verbinde GitHub einmalig, um hier deine Projekte auszuwählen. Du kannst auch Dateien von deinem Computer hochladen.')}</p>
                           <div className="flex flex-wrap gap-2">
                             {githubSettings.isError && <Button type="button" variant="outline" size="sm" onClick={() => githubSettings.refetch()}>{t('Try again', 'Erneut versuchen')}</Button>}
                             <Button asChild size="sm"><Link id="github-connect-link" to="/settings/github">{t('Set up GitHub', 'GitHub einrichten')} <ArrowRight /></Link></Button>
@@ -1042,6 +1050,7 @@ export function NewProjectPage() {
                             <Field
                               id="repository-branch"
                               label="Branch"
+                              help={help.branch}
                               value={branch}
                               onChange={(event) => {
                                 resetGitAnalysis();
@@ -1055,6 +1064,7 @@ export function NewProjectPage() {
                             <SelectField
                               id="repository-branch"
                               label="Branch"
+                              help={help.branch}
                               value={branch}
                               onChange={(event) => {
                                 resetGitAnalysis();
@@ -1086,7 +1096,7 @@ export function NewProjectPage() {
                               checked={autoDeploy}
                               onCheckedChange={setAutoDeploy}
                               disabled={createProject.isPending}
-                              aria-label={t('Automatic deployments', 'Automatische Deployments')}
+                              aria-label={t('Automatic deployments', 'Automatisch veröffentlichen')}
                               aria-describedby="new-project-auto-deploy-description"
                             />
                           </div>
@@ -1107,6 +1117,7 @@ export function NewProjectPage() {
                         <Field
                           id="repository-url"
                           label="Repository URL"
+                          help={help.repository}
                           name="repositoryUrl"
                           type="url"
                           value={repositoryUrl}
@@ -1126,6 +1137,7 @@ export function NewProjectPage() {
                         <Field
                           id="repository-branch"
                           label="Branch"
+                          help={help.branch}
                           name="branch"
                           value={branch}
                           onChange={(event) => {
@@ -1205,7 +1217,7 @@ export function NewProjectPage() {
                   updateConfig('name', event.target.value);
                 }}
                 placeholder="Acme Website"
-                hint={t('Shown in the dashboard and deployment logs', 'Wird im Dashboard und in Deployment-Logs angezeigt')}
+                hint={t('Shown in the dashboard and deployment logs', 'So findest du das Projekt auf der Startseite wieder.')}
                 minLength={2}
                 maxLength={MAX_PROJECT_NAME_LENGTH}
                 error={submitAttempted ? validationErrors.name : undefined}
@@ -1248,8 +1260,8 @@ export function NewProjectPage() {
                 <AccordionTrigger className="py-0 hover:no-underline">
                   <span className="flex min-w-0 flex-1 items-start justify-between gap-2 pr-1 text-left sm:gap-4 sm:pr-3">
                     <span className="min-w-0">
-                      <strong id="advanced-step-title" className="block text-base font-semibold">{t('Build and routing', 'Build und Routing')}</strong>
-                      <small className="mt-1 block font-normal leading-relaxed text-muted-foreground">{t('Optional: customize detection, paths, and runtime details.', 'Optional: Erkennung, Pfade und Laufzeitdetails anpassen.')}</small>
+                      <strong id="advanced-step-title" className="block text-base font-semibold">{t('Build and routing', 'Start und Erreichbarkeit')}</strong>
+                      <small className="mt-1 block font-normal leading-relaxed text-muted-foreground">{t('Keep the defaults unless your app requires custom settings.', 'Die Voreinstellungen passen für die meisten Websites.')}</small>
                     </span>
                     <Badge variant="secondary" className="mt-0.5 shrink-0">{buildTypeLabel}</Badge>
                   </span>
@@ -1258,6 +1270,7 @@ export function NewProjectPage() {
                   <div className="grid gap-5 md:grid-cols-2">
                     <SelectField
                       label={t('Build type', 'Build-Typ')}
+                      help={help.build}
                       name="buildType"
                       value={config.buildType}
                       onChange={(event) => updateConfig('buildType', event.target.value)}
@@ -1272,11 +1285,12 @@ export function NewProjectPage() {
                     <Field
                       id="root-directory"
                       label={t('Root directory', 'Root-Verzeichnis')}
+                      help={help.directory}
                       name="rootDirectory"
                       value={config.rootDirectory}
                       onChange={(event) => updateConfig('rootDirectory', event.target.value)}
                       placeholder="apps/web"
-                      hint={t('Leave empty for the repository root', 'Leer lassen für das Repository-Root')}
+                      hint={t('Leave empty for the repository root', 'Leer lassen, wenn dein Projekt direkt im Hauptordner liegt')}
                       maxLength={MAX_RELATIVE_PATH_LENGTH}
                       error={submitAttempted ? validationErrors.rootDirectory : undefined}
                       disabled={createProject.isPending}
@@ -1284,6 +1298,7 @@ export function NewProjectPage() {
                     <Field
                       id="project-port"
                       label={t('Internal port', 'Interner Port')}
+                      help={help.port}
                       name="port"
                       type="number"
                       inputMode="numeric"
@@ -1291,13 +1306,14 @@ export function NewProjectPage() {
                       max="65535"
                       value={config.port}
                       onChange={(event) => updateConfig('port', event.target.value)}
-                      hint={t('Port the application listens on inside the container', 'Port, auf dem die App im Container lauscht')}
+                      hint={t('Port the application listens on inside the container', 'Diese Nummer muss zur Einstellung deiner App passen')}
                       error={submitAttempted ? validationErrors.port : undefined}
                       disabled={createProject.isPending}
                     />
                     <Field
                       id="healthcheck-path"
                       label={t('Health-check path', 'Healthcheck-Pfad')}
+                      help={help.health}
                       name="healthcheckPath"
                       value={config.healthcheckPath}
                       onChange={(event) => updateConfig('healthcheckPath', event.target.value)}
@@ -1311,6 +1327,7 @@ export function NewProjectPage() {
                       <Field
                         id="dockerfile-path"
                         label={t('Dockerfile path', 'Dockerfile-Pfad')}
+                        help={help.dockerfile}
                         name="dockerfilePath"
                         value={config.dockerfilePath}
                         onChange={(event) => updateConfig('dockerfilePath', event.target.value)}
@@ -1344,7 +1361,7 @@ export function NewProjectPage() {
                   <span className="flex min-w-0 flex-1 items-start justify-between gap-2 pr-1 text-left sm:gap-4 sm:pr-3">
                     <span className="min-w-0">
                       <strong id="environment-step-title" className="block text-base font-semibold [overflow-wrap:anywhere]">{t('Environment variables', 'Umgebungsvariablen')}</strong>
-                      <small className="mt-1 block font-normal leading-relaxed text-muted-foreground">{t('Optionally add them before the first build.', 'Optional vor dem ersten Build hinterlegen.')}</small>
+                      <small className="mt-1 block font-normal leading-relaxed text-muted-foreground">{t('Add any settings your app needs to start.', 'Hier kannst du Werte hinterlegen, die deine App zum Starten braucht.')}</small>
                     </span>
                     <Badge variant="secondary" className="mt-0.5 shrink-0">
                       {environment.length === 0
@@ -1477,7 +1494,7 @@ export function NewProjectPage() {
           <Card className="gap-0 py-0">
             <CardHeader className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-5">
               <div className="min-w-0">
-                <CardTitle><h2 className="text-base">{t('Deploy', 'Bereitstellen')}</h2></CardTitle>
+                <CardTitle><h2 className="text-base">{t('Publish', 'Veröffentlichen')}</h2></CardTitle>
               </div>
               <Badge variant="outline" className="shrink-0">{actionStatus}</Badge>
             </CardHeader>
@@ -1554,7 +1571,7 @@ export function NewProjectPage() {
           <div className="mx-auto flex min-h-18 w-full max-w-[88rem] items-center justify-between gap-3 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6 lg:px-8">
             <div className="min-w-0" aria-live="polite">
               <strong className="block truncate text-sm font-medium">{actionStatus}</strong>
-              <span className="block truncate text-xs text-muted-foreground">{t('Starts the first build immediately', 'Startet direkt den ersten Build')}</span>
+              <span className="block truncate text-xs text-muted-foreground">{t('Starts publishing immediately', 'Startet die Veröffentlichung')}</span>
             </div>
             <Button
               type="submit"
