@@ -1,12 +1,12 @@
 import { WorkspaceIcon } from '@/components/WorkspaceIcon';
 import { useEffect, useRef, type ReactNode } from 'react';
 import { Link, useMatch } from 'react-router-dom';
-import { Check, ListChecks, Menu } from 'lucide-react';
+import { ArrowLeft, Check, ListChecks, Menu } from 'lucide-react';
 import { useI18n } from '@/i18n';
 import { Button, PageIntro } from '@/components/ui';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 
-import { sectionLabels, settingsDestinations, type SettingsSection } from './sections';
+import { sectionGuides, sectionHelp, sectionLabels, settingsDestinations, type SettingsSection } from './sections';
 
 export type { SettingsSection } from './sections';
 
@@ -38,37 +38,8 @@ export function SettingsHeader({
     return () => observer?.disconnect();
   }, [section, t]);
   const labels = sectionLabels(t);
-  const copy = {
-    smtp: {title: labels.smtp, description:t('Configure one secure mail server for this installation and its services.','Konfiguriere einen sicheren Mailserver für diese Installation und ihre Dienste.')},
-    builds: { title: labels.builds, description: t('Limit memory for new builds.', 'Begrenze den Arbeitsspeicher für neue Builds.') },
-    updates: { title: labels.updates, description: t('Check your installed version and update Shelter from a verified release.', 'Prüfe deine installierte Version und aktualisiere Shelter mit einem verifizierten Release.') },
-    branding: { title: labels.branding, description: t('Customize the name, logos, colors and links shown across this installation.', 'Passe Namen, Logos, Farben und Links für diese Installation an.') },
-    cloudflare: {
-      title: labels.cloudflare, description: t(
-        'Manage Cloudflare access, your tunnel, and this panel’s domain.',
-        'Verwalte den Cloudflare-Zugang, deinen Tunnel und die Domain dieses Panels.',
-      ),
-    },
-    github: {
-      title: labels.github, description: t(
-        'Connect repositories securely and deploy new commits automatically.',
-        'Verbinde dein Repository und veröffentliche neue Änderungen automatisch.',
-      ),
-    },
-    api: {
-      title: labels.api, description: t(
-        'Connect Codex and other AI assistants. Manage access for automations and the CLI.',
-        'Verbinde Codex und andere KI-Assistenten. Verwalte den Zugriff für Automationen und die CLI.',
-      ),
-    },
-    security: {
-      title: labels.security, description: t(
-        'Protect administrative access to this Shelter workspace.',
-        'Schütze den administrativen Zugang zu diesem Shelter-Workspace.',
-      ),
-    },
-  } satisfies Record<SettingsSection, { title: string; description: string }>;
-
+  const description = sectionGuides(t)[section];
+  const help = sectionHelp(t)[section];
   const items = settingsDestinations(t);
 
   if (setup) {
@@ -76,10 +47,11 @@ export function SettingsHeader({
     return (
       <PageIntro
         mark={<WorkspaceIcon name={protection ? 'security' : 'setup'} className="size-11 sm:size-13" />}
-        title={protection ? t('Protect your panel', 'Panel schützen') : copy[section].title}
+        title={protection ? t('Protect your panel', 'Panel schützen') : labels[section]}
         description={protection
-          ? t('Review the Cloudflare Access policy for the panel hostname before confirming it.', 'Prüfe die Cloudflare-Access-Richtlinie für den Panel-Hostnamen, bevor du sie bestätigst.')
-          : copy[section].description}
+          ? t('Check who can open your panel before you confirm the rules in Cloudflare.', 'Prüfe vor der Bestätigung, wer dein Panel über Cloudflare öffnen darf.')
+          : description}
+        help={protection ? undefined : help}
         actions={status}
       />
     );
@@ -89,9 +61,10 @@ export function SettingsHeader({
     <div className="flex min-w-0 flex-col gap-6">
       <PageIntro
         mark={<WorkspaceIcon name={section} className="size-11 sm:size-13" />}
-        eyebrow={t('Settings', 'Einstellungen')}
-        title={copy[section].title}
-        description={copy[section].description}
+        eyebrow={<Link to="/settings" className="inline-flex items-center gap-1.5 hover:text-foreground"><ArrowLeft className="size-3.5" aria-hidden="true" />{t('All settings', 'Alle Einstellungen')}</Link>}
+        help={help}
+        title={labels[section]}
+        description={description}
         actions={
           <div className="flex flex-wrap items-center gap-3">
             {status}
@@ -120,7 +93,7 @@ export function SettingsHeader({
         </nav>
         <DropdownMenu modal={false}>
           <DropdownMenuTrigger asChild>
-            <Button size="icon-sm" variant="ghost" aria-label={t('All settings sections', 'Alle Einstellungsbereiche')} className="shrink-0 @min-[49rem]/settings:hidden">
+            <Button size="icon-sm" variant="ghost" aria-label={t('All settings sections', 'Alle Einstellungsbereiche')} className="shrink-0 @min-[51rem]/settings:hidden">
               <Menu />
             </Button>
           </DropdownMenuTrigger>

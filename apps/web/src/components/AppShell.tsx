@@ -1,3 +1,4 @@
+import { ExpertModeProvider } from './ExpertMode';
 import { BrandFooter } from './BrandFooter';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -71,7 +72,7 @@ export function AppShell({ session }: { session: Session }) {
       keywords: 'Supabase Postgres Datenbank Database Studio', detail: t('Databases & AI', 'Datenbanken & KI') },
     { to: '/server', label: t('Server', 'Server'), icon: Gauge, symbol: 'server', end: true },
     { to: '/setup', label: t('Setup guide', 'Einrichtung'), icon: ListChecks, symbol: 'setup', end: false },
-    { to: '/settings', label: t('Settings', 'Einstellungen'), icon: Settings2, symbol: 'settings', end: false },
+    { to: '/settings', label: t('Settings', 'Einstellungen'), icon: Settings2, symbol: 'settings', end: false, keywords: 'Expertenmodus Expert mode Anfänger Einfache Ansicht' },
   ] as const, [t]);
   const settings = settingsDestinations(t);
   const searchLabel = t('Quick search', 'Schnellsuche');
@@ -271,7 +272,9 @@ export function AppShell({ session }: { session: Session }) {
         <div className="workspace-panel mx-auto w-full max-w-[72rem]">
           <Suspense fallback={<RouteFallback />}>
             <ProjectPins.Provider value={overview.data?.pinnedProjectIds}>
-              <Outlet context={session} />
+              <ExpertModeProvider key={session.user?.id} userId={session.user?.id}>
+                <Outlet context={session} />
+              </ExpertModeProvider>
             </ProjectPins.Provider>
           </Suspense>
           <BrandFooter />

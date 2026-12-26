@@ -25,6 +25,14 @@ Quick search works against the local project list and translated destinations. Q
 
 For beginners, lead with the task and one next action. Explain the effect on the live site before publishing or changing a connection. Hide implementation details under named disclosures. Keep warnings, permissions, downtime, known limitations and recovery actions visible. The server page can show detailed measurements. Supabase Studio remains the full database administration surface.
 
+## Explanations and expert mode
+
+Use the first sentence below the title to say what the person can do here and what happens next. Change this sentence with the selected project, database or model tab. Keep it visible in both modes. Keep examples and definitions next to the relevant control with `Help`, `WithHelp` or the `help` prop on `Field`, `SelectField` and `PageIntro`. Keep errors, limits, permission requests, recovery steps and effects on live data visible without hovering.
+
+The settings landing page links to each category. Previous links with Cloudflare return parameters still resolve to the Cloudflare page. Search also recognizes the original technical terms, such as SMTP and CLI.
+
+The simple view is the default. **Settings → Expert mode** expands optional settings and shows additional diagnostic information. It is local to the account and browser. If storage is unavailable, the selection lasts for the current page session. Use `TechnicalDetails` for optional content that can be opened in either mode. Its `lazy` option defers mounting until first use. Never reveal secrets, start a connection or grant access when the display mode changes.
+
 ## Shared controls
 
 - Start a page with `PageIntro`, an optional mark, a short description and its main action. Detail pages provide a return link. Use `SectionTabs` within projects and services. Keep the current tab in view and offer an alternate menu when the strip overflows.
