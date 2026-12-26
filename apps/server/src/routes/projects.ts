@@ -4,6 +4,7 @@ import fs from "node:fs";
 import type { ExternalDomains } from "../services/external-domains.js";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
+import { assertInferenceCapacity } from "../services/inference-capacity.js";
 import { projectResources } from "../services/project-resources.js";
 import { parseDockerMemoryBytes, type AppConfig } from "../config.js";
 import type { Database } from "../lib/database.js";
@@ -125,6 +126,7 @@ const GitHubLinkSchema = z.object({
 }).strict();
 
 const UploadProjectSchema = CommonProjectSchema.extend({
+  runtimeProfile: z.literal("inference-cpu").optional(),
   uploadId: z.string().min(1),
   sourceLabel: z.string().max(255).optional()
 });
@@ -544,6 +546,86 @@ export async function removeProjectDomain(
   return { ok: true };
 }
 
+type UploadReceipt = (project: ProjectRow, deployment: DeploymentRow) => void;
+
+export async function publishUpload(config:AppConfig,database:Database,uploads:UploadService,body:unknown, receipt?:UploadReceipt) {
+    const input = UploadProjectSchema.parse(body);
+    assertStaticBasePathCompatible(input.staticBasePath, input.buildType);
+    const candidateUpload = uploads.consume(input.uploadId);
+    const sourceAnalysis = await analyzeUploadedSource(candidateUpload.archive_path!);
+    const createUploadedProject = database.sqlite.transaction(() => {
+      // Keep consuming the upload and creating its project in one database
+      // transaction so cleanup cannot remove the archive in between.
+      const upload = uploads.consume(input.uploadId);
+      const attached = database.sqlite.prepare("SELECT id FROM projects WHERE source_archive = ? LIMIT 1")
+        .get(upload.archive_path) as { id: string } | undefined;
+      if (attached) throw conflict("Dieser Upload ist bereits einem Projekt zugeordnet", "UPLOAD_ALREADY_ATTACHED");
+      const project = buildProject(config, database, input, {
+        source_type: "upload",
+        repository_url: null,
+        repository_branch: null,
+        source_archive: upload.archive_path,
+        source_analysis_json: sourceAnalysis ? JSON.stringify(sourceAnalysis) : null
+      });
+      if (input.runtimeProfile) {
+        assertInferenceCapacity(config, database);
+        project.memory_limit = "4g";
+        project.cpu_limit = "2";
+      }
+      const environment = initialEnvironmentRows(config, project.id, input.environment);
+      database.createProject(project);
+      if (environment.length > 0) database.replaceEnvironment(project.id, environment);
+      const deployment=queueDeployment(database,project,input.uploadId);
+      receipt?.(project,deployment);
+      return {project,deployment};
+    });
+    return createUploadedProject.immediate();
+}
+
+export async function replaceUploadedSource(database:Database,uploads:UploadService,projectId:string,body:unknown, receipt?:UploadReceipt,check?:()=>void) {
+    const input = ReplaceUploadSourceSchema.parse(body);
+    const candidateUpload = uploads.consume(input.uploadId);
+    const sourceAnalysis = await analyzeUploadedSource(candidateUpload.archive_path!);
+    const replaceSource = database.sqlite.transaction(() => {
+      check?.();
+      const project = mutableProject(database, projectId);
+      if (project.source_type !== "upload") {
+        throw badRequest("Quelldateien können nur bei direkt hochgeladenen Projekten ersetzt werden", "SOURCE_TYPE_MISMATCH");
+      }
+
+      const staticBasePath = input.staticBasePath === undefined ? project.static_base_path : input.staticBasePath;
+      assertStaticBasePathCompatible(staticBasePath, project.build_type);
+      const upload = uploads.consume(input.uploadId);
+      const existingDeployment = project.source_archive === upload.archive_path && project.static_base_path === staticBasePath
+        ? database.findDeploymentBySourceSnapshot(project.id, input.uploadId, staticBasePath)
+        : undefined;
+      if (existingDeployment) return { project, deployment: existingDeployment };
+
+      if (database.listDeployments(project.id, 20).some((deployment) => ["queued", "preparing", "building", "checking", "switching"].includes(deployment.status))) {
+        throw conflict("Für dieses Projekt läuft bereits ein Deployment", "DEPLOYMENT_ACTIVE");
+      }
+
+      const attached = database.sqlite.prepare("SELECT id FROM projects WHERE source_archive = ? AND id != ? LIMIT 1")
+        .get(upload.archive_path, project.id) as { id: string } | undefined;
+      if (attached) throw conflict("Dieser Upload ist bereits einem anderen Projekt zugeordnet", "UPLOAD_ALREADY_ATTACHED");
+
+      const updated = database.updateProject(project.id, {
+        source_archive: upload.archive_path,
+        static_base_path: staticBasePath,
+        source_analysis_json: sourceAnalysis ? JSON.stringify(sourceAnalysis) : null
+      });
+      if (!updated) {
+        mutableProject(database, project.id);
+        throw conflict("Projektstatus hat sich während der Änderung geändert", "PROJECT_MUTATION_CONFLICT");
+      }
+      const deployment = queueDeployment(database, updated, input.uploadId, true);
+      receipt?.(updated,deployment);
+      return { project: updated, deployment };
+    });
+
+    return replaceSource.immediate();
+}
+
 export function registerProjectRoutes(
   app: FastifyInstance,
   config: AppConfig,
@@ -714,72 +796,16 @@ export function registerProjectRoutes(
 
   app.post<{ Body: unknown }>("/api/projects/upload", { preHandler: requireScopedMutation("uploads:write") }, async (request, reply) => {
     const input = UploadProjectSchema.parse(request.body);
-    assertStaticBasePathCompatible(input.staticBasePath, input.buildType);
-    const candidateUpload = uploads.consume(input.uploadId);
-    const sourceAnalysis = await analyzeUploadedSource(candidateUpload.archive_path!);
-    const createUploadedProject = database.sqlite.transaction(() => {
-      // Keep consuming the upload and creating its project in one database
-      // transaction so cleanup cannot remove the archive in between.
-      const upload = uploads.consume(input.uploadId);
-      const attached = database.sqlite.prepare("SELECT id FROM projects WHERE source_archive = ? LIMIT 1")
-        .get(upload.archive_path) as { id: string } | undefined;
-      if (attached) throw conflict("Dieser Upload ist bereits einem Projekt zugeordnet", "UPLOAD_ALREADY_ATTACHED");
-      const project = buildProject(config, database, input, {
-        source_type: "upload",
-        repository_url: null,
-        repository_branch: null,
-        source_archive: upload.archive_path,
-        source_analysis_json: sourceAnalysis ? JSON.stringify(sourceAnalysis) : null
-      });
-      const environment = initialEnvironmentRows(config, project.id, input.environment);
-      database.createProject(project);
-      if (environment.length > 0) database.replaceEnvironment(project.id, environment);
-      return { project, deployment: queueDeployment(database, project, input.uploadId) };
-    });
-    const { project, deployment } = createUploadedProject.immediate();
+    if (input.runtimeProfile) {
+      if (request.auth?.kind !== "session") throw new HttpError(403, "SESSION_REQUIRED", "Browser session required");
+      if (input.buildType !== "dockerfile") throw badRequest("Dockerfile required", "INVALID_RUNTIME_PROFILE");
+    }
+    const {project,deployment} = await publishUpload(config,database,uploads,input);
     await reply.code(201).send({ project: presentApiProject(config, project, [], [deployment]), deployment: presentDeployment(deployment) });
   });
 
   app.put<{ Params: { id: string }; Body: unknown }>("/api/projects/:id/source", { preHandler: requireScopedMutation("uploads:write") }, async (request, reply) => {
-    const input = ReplaceUploadSourceSchema.parse(request.body);
-    const candidateUpload = uploads.consume(input.uploadId);
-    const sourceAnalysis = await analyzeUploadedSource(candidateUpload.archive_path!);
-    const replaceSource = database.sqlite.transaction(() => {
-      const project = mutableProject(database, request.params.id);
-      if (project.source_type !== "upload") {
-        throw badRequest("Quelldateien können nur bei direkt hochgeladenen Projekten ersetzt werden", "SOURCE_TYPE_MISMATCH");
-      }
-
-      const staticBasePath = input.staticBasePath === undefined ? project.static_base_path : input.staticBasePath;
-      assertStaticBasePathCompatible(staticBasePath, project.build_type);
-      const upload = uploads.consume(input.uploadId);
-      const existingDeployment = project.source_archive === upload.archive_path && project.static_base_path === staticBasePath
-        ? database.findDeploymentBySourceSnapshot(project.id, input.uploadId, staticBasePath)
-        : undefined;
-      if (existingDeployment) return { project, deployment: existingDeployment };
-
-      if (database.listDeployments(project.id, 20).some((deployment) => ["queued", "preparing", "building", "checking", "switching"].includes(deployment.status))) {
-        throw conflict("Für dieses Projekt läuft bereits ein Deployment", "DEPLOYMENT_ACTIVE");
-      }
-
-      const attached = database.sqlite.prepare("SELECT id FROM projects WHERE source_archive = ? AND id != ? LIMIT 1")
-        .get(upload.archive_path, project.id) as { id: string } | undefined;
-      if (attached) throw conflict("Dieser Upload ist bereits einem anderen Projekt zugeordnet", "UPLOAD_ALREADY_ATTACHED");
-
-      const updated = database.updateProject(project.id, {
-        source_archive: upload.archive_path,
-        static_base_path: staticBasePath,
-        source_analysis_json: sourceAnalysis ? JSON.stringify(sourceAnalysis) : null
-      });
-      if (!updated) {
-        mutableProject(database, project.id);
-        throw conflict("Projektstatus hat sich während der Änderung geändert", "PROJECT_MUTATION_CONFLICT");
-      }
-      const deployment = queueDeployment(database, updated, input.uploadId, true);
-      return { project: updated, deployment };
-    });
-
-    const result = replaceSource.immediate();
+    const result=await replaceUploadedSource(database,uploads,request.params.id,request.body);
     await reply.code(202).send({
       project: presentApiProject(config,
         result.project,

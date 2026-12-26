@@ -3,6 +3,7 @@ import { installSecurityAudit } from "./services/security-audit.js";
 import { registerSmtpRoutes } from "./routes/smtp.js";
 import { registerSupabaseStudioRoutes } from "./routes/supabase-studio.js";
 import fs from "node:fs";
+import { registerModelRoutes } from "./routes/inference.js";
 import { registerSupabaseRoutes } from "./routes/supabase.js";
 import { ExternalDomains } from "./services/external-domains.js";
 import { registerExternalDomainRoutes } from "./routes/external-domains.js";
@@ -142,6 +143,7 @@ export async function createApp(config: AppConfig, database = new Database(confi
   registerDeploymentRoutes(app, database, config);
   registerAnalyticsRoutes(app, config, database);
   registerSupabaseRoutes(app, config, database);
+  registerModelRoutes(app, config, database);
   registerSupabaseStudioRoutes(app, config, database);
   registerSmtpRoutes(app, config, database);
   registerSettingsRoutes(app, cloudflare);

@@ -44,6 +44,9 @@ export class ProjectDeletionService {
 
   async request(projectId: string, confirmation: string): Promise<{ status: "queued" | "running" }> {
     const prepared = this.database.prepareProjectDeletion(projectId, confirmation);
+    if (prepared.kind === "model_bound") {
+      throw conflict("Disconnect the model before deleting the project.", "MODEL_BOUND");
+    }
     if (prepared.kind === "not_found") throw notFound("Projekt nicht gefunden");
     if (prepared.kind === "confirmation_mismatch") {
       throw badRequest("Der Projektname zur Bestätigung stimmt nicht überein", "PROJECT_CONFIRMATION_MISMATCH");

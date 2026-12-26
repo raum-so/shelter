@@ -1,3 +1,4 @@
+import { modelApiPaths } from "../services/inference-openapi.js";
 import { agentApiPaths, agentApiSchemas, agentLogLimit } from "../services/agent-openapi.js";
 import { smtpOpenApiPaths } from "../services/smtp-openapi.js";
 import { supabaseOpenApiPaths } from "../services/supabase-openapi.js";
@@ -48,11 +49,13 @@ export function registerOpenApiRoutes(app: FastifyInstance, database: Database):
         { name: "Previews" },
         { name: "Uploads" },
         { name: "Domains" },
-        { name: "Supabase" }
+        { name: "Supabase" },
+        { name: "Models" }
       ],
       paths: {
         ...agentApiPaths,
         ...supabaseOpenApiPaths,
+        ...modelApiPaths,
         ...smtpOpenApiPaths,
         "/api/healthz": {
           get: { tags: ["System"], summary: `Check ${name} and worker health`, responses: { "200": { description: "Health state" } } }

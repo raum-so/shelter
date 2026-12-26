@@ -1,4 +1,7 @@
 import fs from "node:fs";
+import { startPlayground } from "./inference-playground.js";
+import { ModelWorker } from "./inference-worker.js";
+import { ModelRuntime } from "./inference-runtime.js";
 import { SupabaseWorker } from "./supabase-worker.js";
 import os from "node:os";
 import path from "node:path";
@@ -153,6 +156,8 @@ export class DeploymentWorker {
   private heartbeatTimer: NodeJS.Timeout | null = null;
   private activeDeploymentAbort: AbortController | null = null;
   private previewBackfillPending = true;
+  private readonly models:ModelWorker;
+  private modelRetryAt=0;
   private readonly supabase: SupabaseWorker;
   private readonly projectDeletion: ProjectDeletionWorker;
   private readonly github: GitHubService;
@@ -170,6 +175,10 @@ export class DeploymentWorker {
     private readonly command: WorkerCommandRunner = runCommand,
     private readonly diskStat: WorkerDiskStatProvider = async (target) => fs.promises.statfs(target, { bigint: true })
   ) {
+    this.models=new ModelWorker(config,database,new ModelRuntime(config,command,{
+      name:BUILDX_BUILDER_NAME,
+      ready:async()=>{await this.refreshBuildMemory();return this.buildxEnvironment();}
+    }));
     this.supabase = new SupabaseWorker(config, database, command);
     this.buildMemory = effectiveBuildMemory(config, database);
     this.projectDeletion = new ProjectDeletionWorker(config, database);
@@ -190,6 +199,9 @@ export class DeploymentWorker {
     reconcileRouting(this.config, this.database);
     this.heartbeatTimer = startWorkerHeartbeat(this.database);
     this.metrics.start();
+    try {await this.models.recover();}catch {this.modelRetryAt=Date.now()+15_000;}
+    let playground: Awaited<ReturnType<typeof startPlayground>> | null = null;
+    let playgroundRetryAt = 0;
     const analyticsAbort = new AbortController();
     const receiver = startAnalyticsReceiver(this.config, this.database);
     const analytics = runAnalytics(this.config, this.database, analyticsAbort.signal);
@@ -197,6 +209,7 @@ export class DeploymentWorker {
     try {
       while (!this.stopping) {
         if (updatePending(this.config)) {
+          await this.models.drain();
           // Acknowledge only between iterations, after all earlier work has drained.
           // The host waits for this exact request before replacing the control plane.
           try {
@@ -205,6 +218,11 @@ export class DeploymentWorker {
           } catch { /* Invalid state stays paused and requires operator inspection. */ }
           await wait(750);
           continue;
+        }
+        if (!playground?.listening && Date.now() >= playgroundRetryAt) {
+          playgroundRetryAt = Date.now() + 15_000;
+          const runtime = new ModelRuntime(this.config, this.command);
+          playground = await startPlayground(this.config, this.database, runtime).catch(() => null);
         }
         // A failed idle resize must not stop backups, routing or deletion.
         // Each build still requires a validated builder before it starts.
@@ -218,6 +236,9 @@ export class DeploymentWorker {
         await this.reconcileProjectNetworks();
         await this.reconcileCloudflaredRestart();
         if (await this.cleanupNextPullRequestPreview()) continue;
+        if(Date.now()>=this.modelRetryAt) {
+          try {await this.models.reconcileApps();}catch{this.modelRetryAt=Date.now()+15_000;}
+        }
         if (await this.supabase.processNext()) continue;
         if (await this.projectDeletion.processNext()) continue;
         if (await this.github.processNextWebhookJob()) continue;
@@ -225,6 +246,9 @@ export class DeploymentWorker {
         this.database.materializePendingGithubPush();
         const deployment = this.database.claimNextQueuedDeployment();
         if (!deployment) {
+          if(Date.now()>=this.modelRetryAt) {
+            try {if(await this.models.processNext(true))continue;}catch{this.modelRetryAt=Date.now()+15_000;}
+          }
           if (this.previewBackfillPending) {
             this.previewBackfillPending = false;
             await this.backfillProjectPreviews();
@@ -293,6 +317,10 @@ export class DeploymentWorker {
         await this.maintainDockerStorage(deployment.id);
       }
     } finally {
+      if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
+      this.database.setSetting("worker.heartbeat", new Date(0).toISOString());
+      playground?.close();
+      await this.models.drain();
       receiver?.close();
       analyticsAbort.abort();
       await Promise.all([this.metrics.stop(), analytics]);
@@ -302,6 +330,7 @@ export class DeploymentWorker {
   stop(): void {
     this.stopping = true;
     this.activeDeploymentAbort?.abort();
+    this.models.stop();
     if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
     void this.metrics.stop();
   }
@@ -1160,8 +1189,10 @@ export class DeploymentWorker {
     ];
     if (deploymentId) args.push("--label", `shelter.deployment=${deploymentId}`);
     for (const [key, value] of environment) args.push("-e", `${key}=${value}`);
+    const ai=this.models.environment(deployment);
+    if(ai)args.push("-e","SHELTER_AI_URL","-e","SHELTER_AI_TOKEN");
     args.push(imageTag);
-    await this.command("docker", args, signal ? { signal } : {});
+    await this.command("docker", args, {...(signal?{signal}:{}),...(ai?{env:{...process.env,...ai}}:{})});
   }
 
   private async waitForHealth(

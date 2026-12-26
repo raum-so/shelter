@@ -2,6 +2,7 @@ import fs from "node:fs";
 import { agentSchema } from "./agent-schema.js";
 import { ANALYTICS_SCHEMA } from "../services/analytics-store.js";
 import { DOMAIN_FORWARDING_SCHEMA, DOMAIN_SELECT } from "../services/domain-forwarding.js";
+import { inferenceSchema } from "./inference-schema.js";
 import { SUPABASE_SCHEMA } from "../services/supabase-store.js";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -654,7 +655,7 @@ export class Database {
         WHERE (o.kind='backup-verify' OR j.action='restore') AND j.status IN ('running','queued','failed')
       `);
     }).immediate();
-    this.sqlite.transaction(() => this.sqlite.exec(agentSchema)).immediate();
+    this.sqlite.transaction(() => this.sqlite.exec(agentSchema+inferenceSchema)).immediate();
     this.sqlite.transaction(() => {
       const columns = this.sqlite.pragma("table_info(external_domains)") as Array<{ name: string }>;
       if (!columns.some(column => column.name === "dns_mode")) {
@@ -2779,6 +2780,7 @@ export class Database {
     | { kind: "preparing" }
     | { kind: "deployment_active" }
     | { kind: "domain_pending" }
+    | { kind: "model_bound" }
     | { kind: "confirmation_mismatch" }
     | { kind: "not_found" } {
     const prepare = this.sqlite.transaction(() => {
@@ -2791,6 +2793,9 @@ export class Database {
         return { kind: "pending", status: existing.status } as const;
       }
       if (existing?.status === "preparing") return { kind: "preparing" } as const;
+      if (this.sqlite.prepare("SELECT 1 FROM inference_bindings WHERE project_id=?").get(projectId)) {
+        return { kind: "model_bound" } as const;
+      }
 
       const externalOperation = this.sqlite.prepare(`SELECT 1 FROM external_domains e
         JOIN domains d ON d.id = e.domain_id WHERE d.project_id = ? AND e.locked_until > ? LIMIT 1`

@@ -517,3 +517,22 @@ The following operations require a browser session and CSRF on changes. Use the 
 | `POST /api/supabase/{id}/backup-policy/check` | Test the reviewed storage with a temporary object. |
 | `POST /api/supabase/{id}/backups/{backupId}/upload` | Copy the encrypted backup to the reviewed destination. |
 | `POST /api/supabase/{id}/backups/{backupId}/verify` | Queue an isolated recovery test without switching the live database. |
+
+### Managed models (administrator session)
+
+1. `GET /api/models` lists states, serving and requested revisions, test timestamps, measurements, app connections and the latest operation.
+2. `POST /api/models/inspect` accepts `repository`, optional `task` (`classify` or `generate`) and optional `file`. Review the returned model and capacity. `suggestedForCapacity` marks a smaller GGUF suggested on an automatic check. Set `file` to keep a particular variant. `capacity.serverBusy` is a scheduling hint. A passing estimate issues a one-use, 15-minute `reviewId`. No download starts yet.
+3. `POST /api/models/actions` with `{"action":{"kind":"model-create","reviewId":"…"}}` queues installation. Expect 202 and a job. Subsequent actions use the current numeric `revision` at the top level and `modelId` inside `action`. An update also requires a fresh review. Follow the returned job to a terminal phase.
+4. `POST /api/models/predict` accepts a ready `modelId`, its `revision` and `input` with `text` and either `labels` or optional `maxTokens`. See [model limits](MODELS.md).
+5. Before `model-bind` or `model-unbind`, use `POST /api/models/connection-preview` with `modelId`, `projectId` and `remove`. Review the target, then submit the model action with both IDs inside `action`, the current model `revision`, plus `appRevision` and `deploymentId` from the preview's `revision` and `activeDeploymentId`.
+6. Use `POST /api/models/cancel` with `modelId` and `jobId` while the operation is cancellable. `model-delete` requires the full repository name in `confirmation` and no app bindings.
+
+### CPU inference upload profile
+
+The panel may send `runtimeProfile: "inference-cpu"` with a Dockerfile project
+to `POST /api/projects/upload`. This requires an administrator session and CSRF.
+The profile sets a 4 GiB memory and two CPU limit on the new project.
+Stale measurements and insufficient capacity return 409 with
+`INFERENCE_METRICS_UNAVAILABLE` and `INFERENCE_CAPACITY_LOW` respectively.
+Omitting the profile keeps the installation defaults. This field selects
+resource limits only. All upload and build validation remains in effect.

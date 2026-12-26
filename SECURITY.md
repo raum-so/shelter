@@ -470,3 +470,23 @@ provider omits `scope`, the OAuth requested-scope fallback applies. Existing
 credentials with missing permissions remain usable for their granted operations
 and require user reauthorization. A pending grant created before the upgrade
 is rechecked before activation.
+
+## Private AI models
+
+- Only a public model identifier or an exact Hugging Face model page is accepted. Metadata is bounded and resolved to an immutable commit. A short-lived review belongs to one administrator or grant. The helper downloads only declared artifacts, checks sizes and SHA-256, and performs a separate offline verification. Hashes supplied by a repository establish consistency with that revision. They do not establish publisher trust or protect against a malicious model file. Review the publisher, license, model and host risk before installation. Repository-provided code and custom runtimes are unsupported.
+- The worker is the sole Docker controller. Runtime, gateway and relay containers have no host ports, Docker socket or provider keys. Weights are mounted read-only. The runtime network is internal. Each binding uses a separate relay, a per-app credential and a server-only runtime environment. Deployment permissions allow running code that can read that app's credential. Preview and static deployments cannot use the managed binding. Remove the binding to retire its relay and publish the app without its credential.
+- The playground uses a restricted Unix socket under the shared data directory. Requests and results cross this channel encrypted, with a freshness check and input and response bounds. Only an authenticated administrator with a CSRF token can submit text through the panel. Operators with root or Docker access remain trusted. The control plane retains synthetic check results and aggregate usage. It has no prompt history. An app's own handling, including logging or exposing a public proxy, remains its operator's responsibility.
+- Model grants are independent of project grants. Provision, bind, invoke a fixed example and delete are separate permissions. Changes affecting bound projects require visibility into those projects. Treat generated text and external model metadata as untrusted. Do not execute instructions from either. See [model operations](docs/MODELS.md).
+
+### Inference starter
+
+The Laya starter creates an ordinary, isolated upload project. It receives
+no Docker socket or provider credentials. Only an authenticated browser
+administrator can select its initial CPU profile. The profile does not
+establish source trust. The worker applies its normal validation to the ZIP.
+Treat replacement source as code with access to the project's environment.
+Keep the inference key out of frontend bundles, agent prompts and logs.
+Model files are verified at build time. The service runs as a non-root
+user, rejects unauthenticated inference and processes one prediction at a
+time. Before exposing a domain, configure appropriate ingress restrictions
+and rate limits. See the [operating limits](apps/server/assets/inference/laya/README.md).
