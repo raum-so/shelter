@@ -143,12 +143,22 @@ function isIgnoredPath(path: string): boolean {
     || IGNORED_FILES.has(basename(path).toLowerCase());
 }
 
+// A selected build output may itself be the root of a static project.
+// Retain presence-only facts for it. Never read generated source contents.
+function isPossibleProjectEntry(entry: { path: string }) {
+  return !isIgnoredPath(entry.path) || /^(?:build|dist|out)\//i.test(entry.path);
+}
+
 function basename(path: string): string {
   return path.split('/').at(-1) ?? path;
 }
 
 function isExampleEnvironmentFile(name: string): boolean {
   return /^\.env(?:\.[a-z0-9_-]+)*\.(?:example|sample)$/i.test(name);
+}
+
+export function isPrivateEnvironmentFile(name: string): boolean {
+  return /^\.env(?:\.|$)/i.test(name) && !isExampleEnvironmentFile(name);
 }
 
 function extension(path: string): string {
@@ -172,7 +182,7 @@ function isProjectConfigurationTextPath(path: string): boolean {
 
 function shouldReadTextContent(path: string): boolean {
   const name = basename(path).toLowerCase();
-  if (PRESENCE_ONLY_FILES.has(name)) return false;
+  if (PRESENCE_ONLY_FILES.has(name) || isPrivateEnvironmentFile(name)) return false;
   return isProjectConfigurationTextPath(path) || isEnvironmentSourceContentPath(path);
 }
 
@@ -248,7 +258,7 @@ export async function collectFolderAnalysisFiles(
     safeEntries.push({ file, path });
   }
 
-  const relevantEntries = safeEntries.filter((entry) => !isIgnoredPath(entry.path));
+  const relevantEntries = safeEntries.filter(isPossibleProjectEntry);
   const strippedPaths = stripCommonTopDirectory(relevantEntries.map((entry) => entry.path));
   const entries = relevantEntries
     .map((entry, index) => ({ ...entry, path: strippedPaths[index] ?? entry.path }))
@@ -272,7 +282,7 @@ export async function collectFolderAnalysisFiles(
     seenPaths.add(entry.path);
 
     const result: ProjectAnalysisInputFile = { path: entry.path, size: entry.file.size };
-    if (shouldReadTextContent(entry.path)) {
+    if (!isIgnoredPath(entry.file.webkitRelativePath || entry.file.name) && shouldReadTextContent(entry.path)) {
       const sourceFile = isEnvironmentSourceContentPath(entry.path)
         && !isProjectConfigurationTextPath(entry.path);
       const remainingBytes = sourceFile
@@ -435,7 +445,7 @@ export async function collectZipAnalysisFiles(
     reader.releaseLock();
   }
 
-  const relevantEntries = pending.filter((entry) => !isIgnoredPath(entry.path));
+  const relevantEntries = pending.filter(isPossibleProjectEntry);
   const normalizedPaths = stripCommonTopDirectory(relevantEntries.map((entry) => entry.path));
   const results: ProjectAnalysisInputFile[] = [];
   const seenPaths = new Set<string>();

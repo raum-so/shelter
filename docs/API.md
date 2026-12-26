@@ -216,7 +216,7 @@ The current production container stays online while the selected image is starte
 
 ### Replace uploaded source
 
-Upload-based projects use a resumable ZIP workflow:
+For individual files and folders, the panel builds a ZIP locally. The API accepts the same chunked archive format for all three choices.
 
 1. `POST /api/uploads` with the filename and exact byte size.
 2. Split the file according to the returned `chunkSize`.

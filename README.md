@@ -46,14 +46,14 @@ Most deployment platforms trade ownership for convenience. Traditional self-host
 
 | Deploy | Route | Control |
 | --- | --- | --- |
-| GitHub, HTTPS Git, ZIP, or local folder | Cloudflare Tunnel, DNS, and Traefik from one panel | Your VPS, data, and credentials |
+| GitHub, HTTPS Git, individual files, ZIP, or local folder | Cloudflare Tunnel, DNS, and Traefik from one panel | Your VPS, data, and credentials |
 | Next.js, React, Astro, Node.js, static sites, and file storage | Multiple hostnames per project | SQLite, encrypted secrets, and portable backups |
 | Candidate health check before switching | No public application ports | Project CRUD, live logs, redeploys, and rollbacks |
 
 ### Highlights
 
 - **Git-native:** private and public GitHub repositories through a minimally scoped GitHub App, with optional push-to-deploy and manual redeploy.
-- **Upload-friendly:** ZIP files and complete folders are uploaded in chunks, validated, and versioned.
+- **File uploads** support individual files, complete folders and ZIP archives with validation and version history. Drop files or one ZIP into the upload area or use the file picker. Choose **Folder** to preserve subdirectories.
 - **Useful defaults:** live source analysis for Next.js, React, Astro, Node.js, Vite, static exports, and safe file collections, with custom Dockerfile support when needed.
 - **Safe activation:** a disposable, resource-bounded helper probes each candidate on its project-only network before Traefik receives the new route.
 - **Cloudflare integration:** OAuth, tunnels, zones, DNS, hostname availability, and multiple project domains in one place. [External customer domains](docs/EXTERNAL-DOMAINS.md) connect through Cloudflare for SaaS with ownership verification and automatic HTTPS. Use CNAME for subdomains and ALIAS or CNAME flattening for root domains. Shared applications and dedicated customer projects are both supported.
@@ -504,15 +504,19 @@ Provide a public HTTPS repository URL and branch. Embedded credentials, custom p
 
 Public URL sources are analyzed after the worker has cloned the repository. Use the GitHub App repository picker when framework and monorepo detection should be visible before the project is created.
 
-### ZIP or folder
+### Files, folders and ZIP archives
 
-Upload a ZIP archive or select a folder in the browser. Folder uploads are compressed locally and sent in chunks with progress feedback. Archives are validated against path traversal, absolute paths, links, device files, excessive expanded size, and suspicious compression ratios.
+Open **New project → Upload** and select **Files**, **Folder** or **ZIP**. No Git connection is required. The panel packages individual files and folders in your browser and sends the archive in chunks with progress feedback. Archives are validated against path traversal, absolute paths, links, device files, excessive expanded size and suspicious compression ratios.
 
-Shelter analyzes the selected ZIP or folder before the upload starts. Only safe relative paths, project manifests, explicit `.env.example`/`.env.sample` files, and a bounded set of supported text source files are inspected; generated trees such as `node_modules`, `.next`, `dist`, and `build` are ignored. Real `.env` contents are never read and repository code is never executed by the analyzer. When a later upload appears to target a different app, root, runtime, or port, Shelter warns without silently changing the saved project settings.
+- Use **Files** for a single document or multiple files at the project root. For example, select `index.html`, `style.css` and an image together. If the single HTML entry has another name, **Use as index.html** renames the uploaded copy. The original file on disk stays unchanged. Selecting one ZIP switches to archive mode.
+- Use **Folder** or **ZIP** when your site uses subfolders such as `images/` or your project has a configured root directory. For a prebuilt site, select the output folder containing `index.html`.
+- Upload only files intended for the project. Exclude credentials and private environment files. The individual file picker rejects private `.env` files. Keep secrets in **Environment variables**.
+
+Shelter analyzes the selected files, ZIP or folder before the upload starts. Only safe relative paths, project manifests, explicit `.env.example`/`.env.sample` files, and a bounded set of supported text source files are inspected; generated trees such as `node_modules`, `.next`, `dist`, and `build` are ignored. Real `.env` contents are never read and repository code is never executed by the analyzer. When a later upload appears to target a different app, root, runtime, or port, Shelter warns without silently changing the saved project settings.
 
 If an upload contains only safe public assets such as images, media, or documents and no application entry point, Shelter publishes it as file storage. Original paths are preserved, directory browsing and dotfiles stay private, and unknown paths return `404` instead of an SPA fallback.
 
-An upload project keeps its most recently accepted source archive. Use **Upload new source** from the project to replace it and trigger a new deployment without creating another project.
+An upload project keeps its most recently accepted source archive. Use **Upload new version** to replace the entire source and trigger a new deployment. Include all files the new version needs. A failed transfer can be retried from the same selection.
 
 ### Build detection
 
@@ -526,7 +530,7 @@ With **Detect automatically**, Shelter recognizes common projects from their fil
 | Node.js | `package.json` with start/build scripts | Node server |
 | Vite | Vite dependency or config | Static output |
 | Static site/export | HTML files or known output directory | Static web server |
-| File storage | Safe asset-only ZIP or folder upload without an app entry point | Direct static files with private directory listings |
+| File storage | Supported public documents, images or media without an app entry point | Direct static files with directory listings disabled |
 | Custom | `Dockerfile` | User-defined image |
 
 GitHub repositories are analyzed as soon as a repository and branch are selected. In a monorepo, Shelter lists the detected applications and applies the chosen root and preset only to fields that have not already been edited manually. Analysis is advisory and is validated again from the checked-out source before each build.
@@ -541,7 +545,7 @@ Production environment changes are rejected while any production deployment is q
 
 Variables are encrypted under `APP_SECRET` at rest. Saved values are not returned to the browser. The worker supplies them to automatic builds using a BuildKit secret and to running containers as environment variables.
 
-During GitHub, ZIP, and folder setup, Shelter detects bounded static references such as `process.env.KEY`, `import.meta.env.KEY`, Deno/Bun environment access, explicit example files, and common Zod/`createEnv` declarations. The setup separates required values from suggestions, server-only secrets from public client variables, and build-time from runtime use. High-confidence required values are requested before the first deployment, every finding links back to its source path and line, and a suspected false positive can be explicitly skipped. Dynamic lookups remain advisory and may need to be added manually.
+During GitHub and upload setup, Shelter detects bounded static references such as `process.env.KEY`, `import.meta.env.KEY`, Deno/Bun environment access, explicit example files, and common Zod/`createEnv` declarations. The setup separates required values from suggestions, server-only secrets from public client variables, and build-time from runtime use. High-confidence required values are requested before the first deployment, every finding links back to its source path and line, and a suspected false positive can be explicitly skipped. Dynamic lookups remain advisory and may need to be added manually.
 
 The project setup, production environment, and pull-request preview environment can also import pasted `.env` content. Parsing happens locally in the browser, supports comments, `export`, quoted values, and multiline quoted values, and never evaluates variable expansion or repository code. The import preview exposes key names only; matching form entries are replaced while unrelated variables remain unchanged. Nothing is persisted until the operator explicitly saves the surrounding form.
 
@@ -591,7 +595,7 @@ The **Access & visibility** section configures each hostname independently:
 ## Project lifecycle
 
 - **Edit settings:** source routing, build type, paths, port, health check, and auto-deploy.
-- **Replace source:** upload a new ZIP or folder for upload-backed projects.
+- **Replace source** with files, a ZIP archive or a folder for upload-backed projects.
 - **Redeploy:** fetch the latest configured Git branch or rebuild the current uploaded source.
 - **Rollback:** reactivate a previously successful deployment.
 - **Observe:** inspect active-container CPU and memory against project limits, network and block I/O, uptime, restarts, OOM and health state, bounded history, and near-live runtime output.

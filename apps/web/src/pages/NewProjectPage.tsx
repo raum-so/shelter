@@ -1,28 +1,25 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AnimatePresence, motion } from 'motion/react';
 import {
-  Archive,
   ArrowLeft,
   ArrowRight,
-  FileArchive,
   Files,
-  FolderOpen,
   LoaderCircle,
   GitBranch,
-  PackageOpen,
   Plus,
   ShieldCheck,
   TriangleAlert,
   UploadCloud,
   X,
 } from 'lucide-react';
-import { type ChangeEvent, type FormEvent, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import { api } from '../api/client';
 import { NavigationGuard } from '../components/NavigationGuard';
 import { GitHubIcon } from '../components/GitHubIcon';
 import { GitHubRepositoryPicker, githubRepositoryKey } from '../components/GitHubRepositoryPicker';
+import { ProjectUploadPicker } from '../components/ProjectUploadPicker';
 import { ProjectAnalysisCard, type ProjectAnalysisStatus } from '../components/ProjectAnalysisCard';
 import { EnvironmentImportDialog } from '../components/EnvironmentImportDialog';
 import { ProjectEnvironmentSetup } from '../components/ProjectEnvironmentSetup';
@@ -39,13 +36,11 @@ import { Badge } from '../components/ui/badge';
 import {
   Card,
   CardContent,
-  CardDescription,
   CardHeader,
   CardTitle,
 } from '../components/ui/card';
 import { Label } from '../components/ui/label';
 import { Progress } from '../components/ui/progress';
-import { RadioGroup, RadioGroupItem } from '../components/ui/radio-group';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs';
 import { Switch } from '../components/ui/switch';
 import type {
@@ -55,9 +50,16 @@ import type {
   ProjectSourceAnalysis,
   UploadProjectInput,
 } from '../types';
-import { archiveFolder, type ArchiveProgress } from '../utils/archive';
 import { isLikelyFileStorageFolder } from '../utils/file-storage';
-import { collectFolderAnalysisFiles, collectZipAnalysisFiles } from '../utils/project-analysis-input';
+import {
+  collectUploadAnalysisFiles,
+  formatBytes,
+  packProjectUpload,
+  uploadNeedsHomepage,
+  uploadRootError,
+  type ProjectUpload,
+  type UploadKind,
+} from '../utils/project-upload';
 import {
   AnalysisRequestCoordinator,
   analysisApplication,
@@ -72,7 +74,6 @@ import { cn } from '@/lib/utils';
 import { localize, useI18n } from '@/i18n';
 
 type SourceMode = 'git' | 'upload';
-type UploadKind = 'zip' | 'folder';
 type GitSourceMode = 'github' | 'url';
 
 interface BuildConfig {
@@ -118,8 +119,10 @@ const MAX_ENVIRONMENT_VALUE_LENGTH = 65_536;
 const MAX_ENVIRONMENT_BYTES = 256 * 1024;
 const utf8Encoder = new TextEncoder();
 
-function projectNameFromFile(fileName: string) {
-  return fileName.replace(/\.zip$/i, '').replace(/[-_]+/g, ' ').trim();
+function projectNameFromUpload(upload: ProjectUpload) {
+  const name = upload.kind === 'folder' ? upload.label : upload.label.replace(/\.[^.]+$/, '');
+  const suggested = name.replace(/[-_]+/g, ' ').trim();
+  return (suggested.length >= 2 ? suggested : upload.label).slice(0, MAX_PROJECT_NAME_LENGTH);
 }
 
 function projectNameFromRepository(repository: string) {
@@ -135,12 +138,6 @@ function configPayload(config: BuildConfig) {
     healthcheckPath: config.healthcheckPath.trim() || '/',
     port: config.port ? Number(config.port) : undefined,
   };
-}
-
-function formatBytes(bytes: number) {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(bytes > 10 * 1024 * 1024 ? 0 : 1)} MB`;
 }
 
 function repositoryUrlError(value: string) {
@@ -187,24 +184,19 @@ export function NewProjectPage() {
   const { t, locale } = useI18n();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const zipInputId = useId();
-  const folderInputId = useId();
-  const zipInput = useRef<HTMLInputElement>(null);
-  const folderInput = useRef<HTMLInputElement>(null);
   const environmentId = useRef(0);
   const projectNameManuallyEdited = useRef(false);
   const manuallyEditedBuildFields = useRef(new Set<DetectableBuildConfigField>());
   const analysisRequests = useRef(new AnalysisRequestCoordinator());
   const [sourceMode, setSourceMode] = useState<SourceMode>('git');
   const [gitSourceMode, setGitSourceMode] = useState<GitSourceMode>('github');
-  const [uploadKind, setUploadKind] = useState<UploadKind>('zip');
+  const [uploadKind, setUploadKind] = useState<UploadKind>('files');
   const [config, setConfig] = useState<BuildConfig>(initialConfig);
   const [repositoryUrl, setRepositoryUrl] = useState('');
   const [branch, setBranch] = useState('main');
   const [selectedRepositoryKey, setSelectedRepositoryKey] = useState('');
   const [autoDeploy, setAutoDeploy] = useState(true);
-  const [zipFile, setZipFile] = useState<File | null>(null);
-  const [folderFiles, setFolderFiles] = useState<File[]>([]);
+  const [upload, setUpload] = useState<ProjectUpload | null>(null);
   const [staticBasePath, setStaticBasePath] = useState<string | null>(null);
   const [environment, setEnvironment] = useState<EnvironmentEntry[]>([]);
   const [skippedDetectedEnvironmentKeys, setSkippedDetectedEnvironmentKeys] = useState<Set<string>>(new Set());
@@ -313,8 +305,7 @@ export function NewProjectPage() {
     setProgress(null);
     createProject.reset();
     if (nextMode === 'upload') {
-      if (zipFile) void runUploadAnalysis('zip', zipFile);
-      else if (folderFiles.length) void runUploadAnalysis('folder', folderFiles);
+      if (upload) void runUploadAnalysis(upload);
     } else {
       void queryClient.cancelQueries({ queryKey: ['github-project-analysis'] });
     }
@@ -329,10 +320,8 @@ export function NewProjectPage() {
   function retrySourceAnalysis() {
     if (sourceMode === 'git') {
       void githubAnalysis.refetch();
-    } else if (zipFile) {
-      void runUploadAnalysis('zip', zipFile);
-    } else if (folderFiles.length) {
-      void runUploadAnalysis('folder', folderFiles);
+    } else if (upload) {
+      void runUploadAnalysis(upload);
     }
   }
 
@@ -341,15 +330,14 @@ export function NewProjectPage() {
     window.setTimeout(() => document.getElementById('advanced-step-title')?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 0);
   }
 
-  async function runUploadAnalysis(kind: UploadKind, input: File | File[]) {
+  async function runUploadAnalysis(selection: ProjectUpload) {
+    if (uploadNeedsHomepage(selection)) return;
     const request = analysisRequests.current.begin();
     setLocalAnalysis({ status: 'analyzing' });
     setSelectedApplicationId('');
 
     try {
-      const files = kind === 'zip'
-        ? await collectZipAnalysisFiles(input as File, { signal: request.signal })
-        : await collectFolderAnalysisFiles(input as File[], { signal: request.signal });
+      const files = await collectUploadAnalysisFiles(selection, request.signal);
       if (!analysisRequests.current.isCurrent(request.version)) return;
 
       const analysis = await analyzeUpload.mutateAsync({ files, signal: request.signal });
@@ -361,40 +349,15 @@ export function NewProjectPage() {
     }
   }
 
-  function selectZip(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0] ?? null;
-    setZipFile(file);
-    setFolderFiles([]);
-    resetDetectedBuildConfig();
-    if (file && !projectNameManuallyEdited.current) updateConfig('name', projectNameFromFile(file.name), false);
-    if (file) void runUploadAnalysis('zip', file);
-    else cancelLocalAnalysis();
-  }
-
-  function selectFolder(event: ChangeEvent<HTMLInputElement>) {
-    const files = Array.from(event.target.files ?? []);
-    setFolderFiles(files);
-    setZipFile(null);
-    resetDetectedBuildConfig();
-    const root = files[0]?.webkitRelativePath.split('/')[0];
-    if (root && !projectNameManuallyEdited.current) updateConfig('name', root.replace(/[-_]+/g, ' '), false);
-    if (files.length) void runUploadAnalysis('folder', files);
-    else cancelLocalAnalysis();
-  }
-
-  function resetFile() {
+  function changeUpload(kind: UploadKind, selection: ProjectUpload | null) {
     cancelLocalAnalysis();
     resetDetectedBuildConfig();
-    setZipFile(null);
-    setFolderFiles([]);
-    if (zipInput.current) zipInput.current.value = '';
-    if (folderInput.current) folderInput.current.value = '';
-  }
-
-  function changeUploadKind(nextKind: UploadKind) {
-    if (nextKind === uploadKind) return;
-    resetFile();
-    setUploadKind(nextKind);
+    createProject.reset();
+    setProgress(null);
+    setUploadKind(kind);
+    setUpload(selection);
+    if (!projectNameManuallyEdited.current) updateConfig('name', selection ? projectNameFromUpload(selection) : '', false);
+    if (selection) void runUploadAnalysis(selection);
   }
 
   function addEnvironmentVariable() {
@@ -470,55 +433,34 @@ export function NewProjectPage() {
         return api.createGitProject(input);
       }
 
-      let file = zipFile;
-      if (uploadKind === 'folder') {
-        setProgress({ percent: 2, label: t('Preparing folder', 'Ordner wird vorbereitet'), detail: t('{count} files', '{count} Dateien', { count: folderFiles.length }) });
-        file = await archiveFolder(folderFiles, (archiveProgress: ArchiveProgress) => {
-          const ratio = archiveProgress.totalBytes > 0
-            ? archiveProgress.processedBytes / archiveProgress.totalBytes
-            : archiveProgress.current / archiveProgress.total;
-          setProgress({
-            percent: 2 + ratio * 16,
-            label: t('Archiving folder', 'Ordner wird gepackt'),
-            detail: t(
-              '{processed} / {totalBytes} · File {current} of {total}',
-              '{processed} / {totalBytes} · Datei {current} von {total}',
-              {
-                processed: formatBytes(archiveProgress.processedBytes),
-                totalBytes: formatBytes(archiveProgress.totalBytes),
-                current: archiveProgress.current,
-                total: archiveProgress.total,
-              },
-            ),
-          });
-        });
-      }
-      if (!file) throw new Error(t('Select a ZIP archive or project folder.', 'Bitte wähle ein ZIP-Archiv oder einen Projektordner aus.'));
-
+      if (!upload) throw new Error(t('Select project files.', 'Wähle Projektdateien aus.'));
+      const file = await packProjectUpload(upload, setProgress);
       setProgress({ percent: 20, label: t('Preparing upload', 'Upload wird vorbereitet'), detail: formatBytes(file.size) });
 
       const metadata: UploadProjectInput = {
         ...configPayload(config),
-        sourceLabel: uploadKind === 'folder'
-          ? folderFiles[0]?.webkitRelativePath.split('/')[0]
-          : file.name,
+        sourceLabel: upload.label,
         environment: environmentPayload(),
         staticBasePath: staticPathSupported ? staticBasePath : null,
       };
-      return api.createUploadProject(metadata, file, (upload) => {
-        const ratio = upload.totalBytes ? upload.uploadedBytes / upload.totalBytes : 0;
-        if (upload.phase === 'verifying') {
+      return api.createUploadProject(metadata, file, (transfer) => {
+        const ratio = transfer.totalBytes ? transfer.uploadedBytes / transfer.totalBytes : 0;
+        if (transfer.phase === 'verifying') {
           setProgress({ percent: 96, label: t('Verifying archive', 'Archiv wird geprüft'), detail: t('Validating ZIP contents and file paths', 'ZIP-Inhalt und Dateipfade werden validiert') });
           return;
         }
-        if (upload.phase === 'queueing') {
+        if (transfer.phase === 'queueing') {
           setProgress({ percent: 99, label: t('Creating project', 'Projekt wird angelegt'), detail: t('Queuing deployment', 'Deployment wird in die Warteschlange gestellt') });
           return;
         }
         setProgress({
-          percent: 20 + ratio * 78,
+          percent: 20 + ratio * 75,
           label: t('Uploading project', 'Projekt wird hochgeladen'),
-          detail: `${formatBytes(upload.uploadedBytes)} / ${formatBytes(upload.totalBytes)} · Chunk ${upload.chunk}/${upload.chunks}`,
+          detail: t(
+            '{uploaded} / {total} · Chunk {chunk}/{chunks}',
+            '{uploaded} / {total} · Block {chunk}/{chunks}',
+            { uploaded: formatBytes(transfer.uploadedBytes), total: formatBytes(transfer.totalBytes), chunk: transfer.chunk, chunks: transfer.chunks },
+          ),
         });
       });
     },
@@ -543,13 +485,12 @@ export function NewProjectPage() {
   const formDirty = useMemo(() => (
     sourceMode !== 'git'
     || gitSourceMode !== 'github'
-    || uploadKind !== 'zip'
+    || uploadKind !== 'files'
     || repositoryUrl.length > 0
     || branch !== 'main'
     || selectedRepositoryKey.length > 0
     || !autoDeploy
-    || zipFile !== null
-    || folderFiles.length > 0
+    || upload !== null
     || staticBasePath !== null
     || environment.length > 0
     || Object.entries(initialConfig).some(([key, initialValue]) => (
@@ -560,14 +501,13 @@ export function NewProjectPage() {
     branch,
     config,
     environment.length,
-    folderFiles.length,
     gitSourceMode,
     repositoryUrl,
     selectedRepositoryKey,
     sourceMode,
     staticBasePath,
     uploadKind,
-    zipFile,
+    upload,
   ]);
   const navigationProtected = createProject.isPending || (formDirty && !projectCreated);
 
@@ -608,7 +548,7 @@ export function NewProjectPage() {
   const activeAnalysis = sourceMode === 'upload' ? localAnalysis.analysis : githubAnalysis.data;
   const activeAnalysisIdentity = activeAnalysis
     ? sourceMode === 'upload'
-      ? `upload:${zipFile?.name ?? folderFiles[0]?.webkitRelativePath.split('/')[0] ?? ''}:${activeAnalysis.fingerprint}`
+      ? `upload:${upload?.label ?? ''}:${activeAnalysis.fingerprint}`
       : `github:${selectedRepositoryKey}:${branch.trim()}:${activeAnalysis.fingerprint}`
     : '';
   const analysisInProgress = analysisStatus === 'analyzing'
@@ -670,17 +610,16 @@ export function NewProjectPage() {
     });
   }
 
-  const folderSize = folderFiles.reduce((sum, file) => sum + file.size, 0);
-  const hasUpload = Boolean(zipFile || folderFiles.length);
+  const needsHomepage = sourceMode === 'upload' && uploadNeedsHomepage(upload);
   const fileStorageDetected = useMemo(() => (
     selectedApplication?.rendering === 'files'
     || (
       sourceMode === 'upload'
-      && uploadKind === 'folder'
+      && upload && upload.kind !== 'zip'
       && config.buildType === 'auto'
-      && isLikelyFileStorageFolder(folderFiles)
+      && isLikelyFileStorageFolder(upload.files)
     )
-  ), [config.buildType, folderFiles, selectedApplication?.rendering, sourceMode, uploadKind]);
+  ), [config.buildType, selectedApplication?.rendering, sourceMode, upload]);
   const staticPathSupported = config.buildType !== 'node'
     && config.buildType !== 'dockerfile';
 
@@ -745,8 +684,8 @@ export function NewProjectPage() {
           : trimmedBranch.length > MAX_BRANCH_LENGTH
             ? t('The branch may contain at most {count} characters.', 'Der Branch darf höchstens {count} Zeichen lang sein.', { count: MAX_BRANCH_LENGTH })
             : undefined,
-      source: sourceMode === 'upload' && !hasUpload
-        ? uploadKind === 'zip' ? t('Select a ZIP archive.', 'Wähle ein ZIP-Archiv aus.') : t('Select a project folder.', 'Wähle einen Projektordner aus.')
+      source: sourceMode === 'upload' && !upload
+        ? t('Select project files.', 'Wähle Projektdateien aus.')
         : undefined,
       staticBasePath: staticPathSupported && staticBasePath !== null
         ? staticBasePathError(staticBasePath)
@@ -769,7 +708,8 @@ export function NewProjectPage() {
         : healthcheckPath.length > MAX_HEALTHCHECK_PATH_LENGTH
           ? t('The health-check path may contain at most {count} characters.', 'Der Healthcheck-Pfad darf höchstens {count} Zeichen lang sein.', { count: MAX_HEALTHCHECK_PATH_LENGTH })
           : undefined,
-      rootDirectory: relativePathError(config.rootDirectory, t('The root directory', 'Das Root-Verzeichnis')),
+      rootDirectory: relativePathError(config.rootDirectory, t('The root directory', 'Das Root-Verzeichnis'))
+        ?? (sourceMode === 'upload' ? uploadRootError(upload, config.rootDirectory) : undefined),
       dockerfilePath: config.buildType === 'dockerfile'
         ? relativePathError(config.dockerfilePath || 'Dockerfile', t('The Dockerfile path', 'Der Dockerfile-Pfad'))
         : undefined,
@@ -787,13 +727,12 @@ export function NewProjectPage() {
     firstUnresolvedEnvironmentRequirement,
     gitSourceMode,
     githubSettings.data?.connected,
-    hasUpload,
+    upload,
     repositoryUrl,
     selectedRepository,
     sourceMode,
     staticBasePath,
     staticPathSupported,
-    uploadKind,
     t,
   ]);
 
@@ -810,6 +749,7 @@ export function NewProjectPage() {
     && !validationErrors.dockerfilePath
     && !validationErrors.staticBasePath;
   const incompleteItems = [
+    needsHomepage ? t('Set up index.html', 'index.html festlegen') : undefined,
     analysisInProgress
       ? t('Finish source analysis', 'Quellanalyse abschließen')
       : undefined,
@@ -818,7 +758,7 @@ export function NewProjectPage() {
       : undefined,
     validationErrors.name ? t('Add project name', 'Projektname ergänzen') : undefined,
     validationErrors.environment ? t('Check environment variables', 'Umgebungsvariablen prüfen') : undefined,
-    !buildRoutingReady ? t('Check build & routing', 'Build & Routing prüfen') : undefined,
+    !buildRoutingReady ? t('Check build and routing', 'Build und Routing prüfen') : undefined,
   ].filter((item): item is string => Boolean(item));
   const actionStatus = analysisInProgress
     ? t('Analyzing source', 'Quelle wird analysiert')
@@ -866,17 +806,17 @@ export function NewProjectPage() {
     ? gitSourceMode === 'github'
       ? selectedRepository?.fullName ?? t('GitHub repository not selected', 'GitHub-Repository noch nicht ausgewählt')
       : repositoryUrl.trim().replace(/^https?:\/\//, '') || t('Repository not entered', 'Repository noch nicht angegeben')
-    : zipFile?.name
-      ?? folderFiles[0]?.webkitRelativePath.split('/')[0]
-      ?? t('No files selected', 'Noch keine Dateien ausgewählt');
+    : upload?.kind === 'files' && upload.files.length > 1
+      ? t('{count} files', '{count} Dateien', { count: upload.files.length })
+      : upload?.label ?? t('No files selected', 'Noch keine Dateien ausgewählt');
 
   function focusFirstError() {
     let targetId: string | undefined;
 
-    if (validationErrors.githubRepository) targetId = 'github-repository';
+    if (validationErrors.githubRepository) targetId = githubSettings.data?.connected ? 'github-repository' : 'github-connect-link';
     else if (validationErrors.repositoryUrl) targetId = 'repository-url';
     else if (validationErrors.branch) targetId = 'repository-branch';
-    else if (validationErrors.source) targetId = uploadKind === 'zip' ? 'zip-upload-trigger' : 'folder-upload-trigger';
+    else if (validationErrors.source) targetId = `${uploadKind}-upload-trigger`;
     else if (validationErrors.name) targetId = 'project-name';
     else if (validationErrors.rootDirectory) {
       setAdvancedOpen('advanced');
@@ -917,7 +857,7 @@ export function NewProjectPage() {
     // Wait for the advisory preflight to apply its detected monorepo root and
     // runtime defaults. A failed analysis switches to the non-blocking error
     // state, so users can always continue manually.
-    if (analysisInProgress) return;
+    if (analysisInProgress || needsHomepage || createProject.isPending) return;
 
     if (validationMessages.length > 0) {
       focusFirstError();
@@ -966,8 +906,8 @@ export function NewProjectPage() {
         noValidate
         aria-busy={createProject.isPending}
       >
-        <div className="min-w-0 divide-y">
-          <section className="pb-8" aria-labelledby="source-step-title">
+        <Card className="gap-0 divide-y px-4 py-0 sm:px-6">
+          <section className="py-5 sm:py-6" aria-labelledby="source-step-title">
             <div className="mb-5">
               <h2 id="source-step-title" className="text-lg font-semibold">{t('Source', 'Quelle')}</h2>
               <p className="mt-1 text-sm text-muted-foreground">{t('Choose a GitHub repository, use a public Git URL, or upload files directly.', 'Wähle ein GitHub-Repository, verwende eine öffentliche Git-URL oder lade Dateien direkt hoch.')}</p>
@@ -983,7 +923,7 @@ export function NewProjectPage() {
                     disabled={createProject.isPending}
                     className="min-w-0 gap-1.5 px-2 text-xs sm:gap-2 sm:px-4 sm:text-sm"
                   >
-                    <GitBranch className="size-4" aria-hidden="true" /> Git Repository
+                    <GitBranch className="size-4" aria-hidden="true" /> {t('Git repository', 'Git-Repository')}
                   </TabsTrigger>
                   <TabsTrigger
                     value="upload"
@@ -1039,7 +979,7 @@ export function NewProjectPage() {
                             : t('Install the Shelter GitHub App once. You can then select private repositories here as well.', 'Installiere die Shelter GitHub App einmalig. Danach kannst du hier auch private Repositories auswählen.')}</p>
                           <div className="flex flex-wrap gap-2">
                             {githubSettings.isError && <Button type="button" variant="outline" size="sm" onClick={() => githubSettings.refetch()}>{t('Try again', 'Erneut versuchen')}</Button>}
-                            <Button asChild size="sm"><Link to="/settings/github">{t('Set up GitHub', 'GitHub einrichten')} <ArrowRight /></Link></Button>
+                            <Button asChild size="sm"><Link id="github-connect-link" to="/settings/github">{t('Set up GitHub', 'GitHub einrichten')} <ArrowRight /></Link></Button>
                             <Button type="button" variant="ghost" size="sm" onClick={() => setGitSourceMode('url')}>{t('Use public URL', 'Öffentliche URL verwenden')}</Button>
                           </div>
                         </AlertDescription>
@@ -1211,146 +1151,25 @@ export function NewProjectPage() {
                 </TabsContent>
 
                 <TabsContent value="upload" className="flex flex-col mt-5 gap-4">
-                  <RadioGroup
-                    value={uploadKind}
-                    onValueChange={(value) => changeUploadKind(value as UploadKind)}
-                    className="grid grid-cols-1 gap-2 sm:grid-cols-2"
-                    aria-label={t('Upload type', 'Upload-Typ')}
+                  <ProjectUploadPicker
+                    kind={uploadKind}
+                    selection={upload}
+                    onChange={changeUpload}
                     disabled={createProject.isPending}
-                  >
-                    <Label
-                      htmlFor="upload-kind-zip"
-                      className={cn(
-                        'flex cursor-pointer items-center gap-2.5 rounded-lg border px-3 py-2.5 text-sm transition-[color,background-color,border-color,box-shadow]',
-                        'has-[button:focus-visible]:border-ring has-[button:focus-visible]:ring-3 has-[button:focus-visible]:ring-ring/25',
-                        'has-[button:disabled]:cursor-not-allowed',
-                        uploadKind === 'zip'
-                          ? 'border-ring/50 bg-accent text-accent-foreground ring-1 ring-ring/20'
-                          : 'border-border bg-background/50 hover:bg-accent/50 hover:text-accent-foreground',
-                      )}
-                    >
-                      <RadioGroupItem id="upload-kind-zip" value="zip" className="focus-visible:ring-0" />
-                      <FileArchive className="size-4 text-muted-foreground" aria-hidden="true" /> {t('ZIP archive', 'ZIP-Archiv')}
-                    </Label>
-                    <Label
-                      htmlFor="upload-kind-folder"
-                      className={cn(
-                        'flex cursor-pointer items-center gap-2.5 rounded-lg border px-3 py-2.5 text-sm transition-[color,background-color,border-color,box-shadow]',
-                        'has-[button:focus-visible]:border-ring has-[button:focus-visible]:ring-3 has-[button:focus-visible]:ring-ring/25',
-                        'has-[button:disabled]:cursor-not-allowed',
-                        uploadKind === 'folder'
-                          ? 'border-ring/50 bg-accent text-accent-foreground ring-1 ring-ring/20'
-                          : 'border-border bg-background/50 hover:bg-accent/50 hover:text-accent-foreground',
-                      )}
-                    >
-                      <RadioGroupItem id="upload-kind-folder" value="folder" className="focus-visible:ring-0" />
-                      <FolderOpen className="size-4 text-muted-foreground" aria-hidden="true" /> {t('Project folder', 'Projektordner')}
-                    </Label>
-                  </RadioGroup>
-
-                  <input
-                    ref={zipInput}
-                    className="sr-only"
-                    id={zipInputId}
-                    type="file"
-                    accept=".zip,application/zip"
-                    onChange={selectZip}
-                    disabled={uploadKind !== 'zip' || createProject.isPending}
-                    tabIndex={-1}
+                    error={submitAttempted ? validationErrors.source : undefined}
                   />
-                  <input
-                    ref={folderInput}
-                    className="sr-only"
-                    id={folderInputId}
-                    type="file"
-                    multiple
-                    webkitdirectory=""
-                    directory=""
-                    onChange={selectFolder}
-                    disabled={uploadKind !== 'folder' || createProject.isPending}
-                    tabIndex={-1}
-                  />
-
-                  {hasUpload ? (
-                    <div className="flex flex-col gap-3">
-                      <div className="flex min-w-0 items-center gap-3 rounded-md border p-3.5">
-                        <span className="grid size-9 shrink-0 place-items-center rounded-md bg-muted text-muted-foreground">
-                          <Archive className="size-5" aria-hidden="true" />
-                        </span>
-                        <div className="min-w-0 flex-1">
-                          <strong className="block truncate text-sm">
-                            {zipFile?.name ?? folderFiles[0]?.webkitRelativePath.split('/')[0] ?? t('Project folder', 'Projektordner')}
-                          </strong>
-                          <span className="mt-1 block text-xs leading-relaxed text-muted-foreground">
-                            {zipFile
-                              ? formatBytes(zipFile.size)
-                              : t('{count} files · {size} · archived locally', '{count} Dateien · {size} · wird lokal gepackt', { count: folderFiles.length, size: formatBytes(folderSize) })}
-                          </span>
-                        </div>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          onClick={resetFile}
-                          disabled={createProject.isPending}
-                          aria-label={t('Remove selection', 'Auswahl entfernen')}
-                          className="shrink-0 text-muted-foreground hover:text-destructive"
-                        >
-                          <X aria-hidden="true" />
-                        </Button>
-                      </div>
-                      {fileStorageDetected && selectedApplication?.rendering !== 'files' && (
-                        <Alert className="border-primary/20 bg-primary/[0.035]">
-                          <Files aria-hidden="true" />
-                          <AlertTitle>{t('File storage detected', 'Dateiablage erkannt')}</AlertTitle>
-                          <AlertDescription>
-                            {t(
-                              'No app entry point was found. Shelter will publish these files at their original paths without running an application build.',
-                              'Es wurde kein App-Einstiegspunkt gefunden. Shelter veröffentlicht die Dateien unter ihren ursprünglichen Pfaden, ohne einen App-Build auszuführen.',
-                            )}
-                          </AlertDescription>
-                        </Alert>
-                      )}
-                    </div>
-                  ) : (
-                    <div className="grid min-h-52 place-items-center rounded-lg border border-dashed bg-muted/20 px-4 py-8 text-center sm:px-8">
-                      <div className="flex max-w-md flex-col items-center">
-                        <span className="mb-3 grid size-11 place-items-center rounded-md border bg-background text-muted-foreground">
-                          {uploadKind === 'zip' ? <PackageOpen aria-hidden="true" /> : <FolderOpen aria-hidden="true" />}
-                        </span>
-                        <strong className="text-base">
-                          {uploadKind === 'zip' ? t('Select ZIP archive', 'ZIP-Archiv auswählen') : t('Select project folder', 'Projektordner auswählen')}
-                        </strong>
-                        <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">
-                          {uploadKind === 'zip'
-                            ? t('Select a ZIP file containing your source code or build.', 'Wähle eine ZIP-Datei mit deinem Quellcode oder Build aus.')
-                            : t('The folder is archived locally in your browser before upload.', 'Der Ordner wird vor dem Upload lokal im Browser gepackt.')}
-                        </p>
-                        <Button
-                          id={uploadKind === 'zip' ? 'zip-upload-trigger' : 'folder-upload-trigger'}
-                          type="button"
-                          variant="outline"
-                          size="lg"
-                          className="mt-4 min-w-0 max-w-full"
-                          onClick={() => (uploadKind === 'zip' ? zipInput.current : folderInput.current)?.click()}
-                          aria-controls={uploadKind === 'zip' ? zipInputId : folderInputId}
-                        >
-                          {uploadKind === 'zip' ? <FileArchive aria-hidden="true" /> : <FolderOpen aria-hidden="true" />}
-                          <span className="truncate">{uploadKind === 'zip' ? t('Open ZIP file', 'ZIP-Datei öffnen') : t('Open folder', 'Ordner öffnen')}</span>
-                        </Button>
-                        <span className="mt-3 text-xs text-muted-foreground">{t('Large files are transferred in secure 10 MB chunks.', 'Große Dateien werden in sicheren 10-MB-Blöcken übertragen.')}</span>
-                      </div>
-                    </div>
-                  )}
-
-                  {submitAttempted && validationErrors.source && (
-                    <Alert variant="destructive">
-                      <TriangleAlert aria-hidden="true" />
-                      <AlertTitle>{t('Project files are missing', 'Projektdateien fehlen')}</AlertTitle>
-                      <AlertDescription>{validationErrors.source}</AlertDescription>
+                  {upload && fileStorageDetected && selectedApplication?.rendering !== 'files' && (
+                    <Alert className="border-primary/20 bg-primary/[0.035]">
+                      <Files aria-hidden="true" />
+                      <AlertTitle>{t('File storage detected', 'Dateiablage erkannt')}</AlertTitle>
+                      <AlertDescription>
+                        {t(
+                          'No app entry point was found. Shelter will publish these files at their original paths without running an application build.',
+                          'Es wurde kein App-Einstiegspunkt gefunden. Shelter veröffentlicht die Dateien unter ihren ursprünglichen Pfaden, ohne einen App-Build auszuführen.',
+                        )}
+                      </AlertDescription>
                     </Alert>
                   )}
-
                 </TabsContent>
             </Tabs>
 
@@ -1370,11 +1189,8 @@ export function NewProjectPage() {
             />
           </section>
 
-          <section className="py-8" aria-labelledby="project-step-title">
-            <div className="mb-5">
-              <h2 id="project-step-title" className="text-lg font-semibold">{t('Project', 'Projekt')}</h2>
-              <p className="mt-1 text-sm text-muted-foreground">{t('Give the project a clear name for the dashboard and deployments.', 'Gib dem Projekt einen eindeutigen Namen für Dashboard und Deployments.')}</p>
-            </div>
+          <section className="py-5 sm:py-6" aria-labelledby="project-step-title">
+            <h2 id="project-step-title" className="sr-only">{t('Project', 'Projekt')}</h2>
             <div className="max-w-2xl">
               <Field
                 id="project-name"
@@ -1396,7 +1212,7 @@ export function NewProjectPage() {
           </section>
 
           {environmentRequirements.length > 0 && (
-            <section className="py-8" aria-labelledby="detected-environment-step-title">
+            <section className="py-5 sm:py-6" aria-labelledby="detected-environment-step-title">
               <h2 id="detected-environment-step-title" className="sr-only">{t('Configure your environment', 'Umgebung konfigurieren')}</h2>
               <ProjectEnvironmentSetup
                 requirements={environmentRequirements}
@@ -1423,13 +1239,13 @@ export function NewProjectPage() {
             </section>
           )}
 
-          <section className="py-8" aria-labelledby="advanced-step-title">
+          <section className="py-5 sm:py-6" aria-labelledby="advanced-step-title">
             <Accordion type="single" collapsible value={advancedOpen} onValueChange={setAdvancedOpen}>
               <AccordionItem value="advanced" className="border-0">
                 <AccordionTrigger className="py-0 hover:no-underline">
                   <span className="flex min-w-0 flex-1 items-start justify-between gap-2 pr-1 text-left sm:gap-4 sm:pr-3">
                     <span className="min-w-0">
-                      <strong id="advanced-step-title" className="block text-base font-semibold">Build &amp; Routing</strong>
+                      <strong id="advanced-step-title" className="block text-base font-semibold">{t('Build and routing', 'Build und Routing')}</strong>
                       <small className="mt-1 block font-normal leading-relaxed text-muted-foreground">{t('Optional: customize detection, paths, and runtime details.', 'Optional: Erkennung, Pfade und Laufzeitdetails anpassen.')}</small>
                     </span>
                     <Badge variant="secondary" className="mt-0.5 shrink-0">{buildTypeLabel}</Badge>
@@ -1518,7 +1334,7 @@ export function NewProjectPage() {
             </Accordion>
           </section>
 
-          <section className="pt-8" aria-labelledby="environment-step-title">
+          <section className="py-5 sm:py-6" aria-labelledby="environment-step-title">
             <Accordion type="single" collapsible value={environmentOpen} onValueChange={setEnvironmentOpen}>
               <AccordionItem value="environment" className="border-0">
                 <AccordionTrigger className="py-0 hover:no-underline">
@@ -1652,14 +1468,13 @@ export function NewProjectPage() {
               </AccordionItem>
             </Accordion>
           </section>
-        </div>
+        </Card>
 
         <aside className="hidden min-w-0 xl:sticky xl:top-6 xl:block">
           <Card className="gap-0 py-0">
-            <CardHeader className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3 border-b px-4 py-5">
+            <CardHeader className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-5">
               <div className="min-w-0">
                 <CardTitle><h2 className="text-base">{t('Deploy', 'Bereitstellen')}</h2></CardTitle>
-                <CardDescription className="mt-1">{t('Review your choices and start the first build.', 'Prüfe die Auswahl und starte den ersten Build.')}</CardDescription>
               </div>
               <Badge variant="outline" className="shrink-0">{actionStatus}</Badge>
             </CardHeader>
@@ -1678,9 +1493,9 @@ export function NewProjectPage() {
               <div className="flex flex-col gap-3 border-y py-4">
                 <div className="flex items-center justify-between gap-3">
                   <span className="text-xs font-medium text-muted-foreground">{t('Source', 'Quelle')}</span>
-                  <Badge variant="secondary">{sourceMode === 'git' ? gitSourceMode === 'github' ? 'GitHub' : 'Git' : uploadKind === 'zip' ? 'ZIP' : t('Folder', 'Ordner')}</Badge>
+                  <Badge variant="secondary">{sourceMode === 'git' ? gitSourceMode === 'github' ? 'GitHub' : 'Git' : uploadKind === 'zip' ? 'ZIP' : uploadKind === 'folder' ? t('Folder', 'Ordner') : t('Files', 'Dateien')}</Badge>
                 </div>
-                <p className="break-words text-sm font-medium leading-relaxed">{sourceLabel}</p>
+                <p className="text-sm leading-relaxed font-medium [overflow-wrap:anywhere]">{sourceLabel}</p>
               </div>
 
               {reviewOverrides.length > 0 && (
@@ -1688,7 +1503,7 @@ export function NewProjectPage() {
                   {reviewOverrides.map((item) => (
                     <div key={item.label} className="grid grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)] gap-3">
                       <dt className="text-muted-foreground">{item.label}</dt>
-                      <dd className="break-words text-right font-medium">{item.value}</dd>
+                      <dd className="text-right font-medium [overflow-wrap:anywhere]">{item.value}</dd>
                     </div>
                   ))}
                 </dl>
@@ -1719,7 +1534,7 @@ export function NewProjectPage() {
                 type="submit"
                 size="lg"
                 loading={createProject.isPending}
-                disabled={createProject.isPending || analysisInProgress}
+                disabled={createProject.isPending || analysisInProgress || needsHomepage}
                 className="h-11 w-full"
               >
                 {fileStorageDetected ? t('Create file storage', 'Dateiablage anlegen') : t('Create project', 'Projekt anlegen')} {!createProject.isPending && <ArrowRight aria-hidden="true" />}
@@ -1732,7 +1547,7 @@ export function NewProjectPage() {
           </Card>
         </aside>
 
-        <div className="fixed right-0 bottom-0 left-0 z-40 border-t bg-background/95 shadow-lg backdrop-blur supports-[backdrop-filter]:bg-background/85 lg:left-64 xl:hidden">
+        <div className="fixed right-0 bottom-0 left-0 z-40 border-t bg-background/95 shadow-lg backdrop-blur supports-[backdrop-filter]:bg-background/85 lg:left-60 xl:hidden">
           <div className="mx-auto flex min-h-18 w-full max-w-[88rem] items-center justify-between gap-3 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6 lg:px-8">
             <div className="min-w-0" aria-live="polite">
               <strong className="block truncate text-sm font-medium">{actionStatus}</strong>
@@ -1742,7 +1557,7 @@ export function NewProjectPage() {
               type="submit"
               size="lg"
               loading={createProject.isPending}
-              disabled={createProject.isPending || analysisInProgress}
+              disabled={createProject.isPending || analysisInProgress || needsHomepage}
               className="h-11 shrink-0"
             >
               <span className="sm:hidden">{fileStorageDetected ? t('Create storage', 'Ablage anlegen') : t('Create project', 'Projekt anlegen')}</span>
@@ -1774,7 +1589,7 @@ export function NewProjectPage() {
                   </div>
                   <b className="text-sm tabular-nums">{Math.round(progress.percent)}%</b>
                 </div>
-                <Progress value={progress.percent} className="h-1.5" />
+                <Progress aria-label={progress.label} value={progress.percent} className="h-1.5" />
               </CardContent>
             </Card>
           </motion.div>
