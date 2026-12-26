@@ -42,10 +42,10 @@
   },
   "overrides": {
     "@ts-morph/common": {
-      "minimatch": "11.0.5"
+      "minimatch": "11.0.27"
     },
     "monaco-editor": {
-      "dompurify": "3.4.17"
+      "dompurify": "3.5.2"
     }
   }
 }
