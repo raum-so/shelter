@@ -20,7 +20,7 @@ export function Brand({ compact = false, inverse = false, linkTo = '/', showClai
   return (
     <Link
       className={cn(
-        'group inline-flex w-fit items-center gap-2.5 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
+        'group inline-flex min-w-0 w-fit max-w-full items-center gap-2.5 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
         inverse ? 'text-sidebar-foreground' : 'text-foreground',
       )}
       to={linkTo}
@@ -30,7 +30,7 @@ export function Brand({ compact = false, inverse = false, linkTo = '/', showClai
         className={cn(
           'grid size-7 shrink-0 place-items-center rounded-lg',
           compact && 'size-7',
-          wordmark && 'w-32',
+          wordmark && 'w-32 max-w-full',
         )}
         aria-hidden="true"
       >
@@ -40,9 +40,9 @@ export function Brand({ compact = false, inverse = false, linkTo = '/', showClai
         </> : <ShelterFrog className="size-full" />}
       </span>
       {!compact && !wordmark && (
-        <span className="grid gap-0.5 leading-none">
-          <span className="text-xl font-semibold tracking-[-0.035em]">{BRAND_NAME}</span>
-          {showClaim && <span className="text-[0.65rem] font-medium tracking-[0.06em] text-muted-foreground">{BRAND_CLAIM}</span>}
+        <span className="grid min-w-0 gap-0.5 leading-none">
+          <span className="truncate text-xl font-semibold tracking-[-0.035em]">{BRAND_NAME}</span>
+          {showClaim && BRAND_CLAIM && <span className="break-words text-[0.65rem] font-medium tracking-[0.06em] text-muted-foreground">{BRAND_CLAIM}</span>}
         </span>
       )}
     </Link>

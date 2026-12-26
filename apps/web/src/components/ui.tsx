@@ -158,7 +158,7 @@ export function StatusBadge({ status, label, className }: { status?: string; lab
     active: t('Active', 'Aktiv'),
     connected: t('Connected', 'Verbunden'),
     ready: t('Ready', 'Bereit'),
-    deploying: t('Deploying', 'Wird deployed'),
+    deploying: t('Deploying', 'Deploy läuft'),
     preparing: t('Preparing', 'Wird vorbereitet'),
     building: t('Building', 'Build läuft'),
     checking: t('Health check', 'Healthcheck'),
@@ -177,8 +177,12 @@ export function StatusBadge({ status, label, className }: { status?: string; lab
   };
   const normalized = (status ?? 'unknown').toLowerCase();
   const tone = failedStates.has(normalized)
-    ? 'border-destructive/25 bg-background text-foreground'
-    : 'border-border bg-background text-foreground';
+    ? 'border-destructive/15 bg-destructive/8 text-destructive'
+    : successStates.has(normalized)
+      ? 'border-success/15 bg-success/8 text-success'
+      : progressStates.has(normalized)
+        ? 'border-info/15 bg-info/8 text-info'
+        : 'border-border bg-muted/60 text-muted-foreground';
   const dotTone = successStates.has(normalized)
     ? 'bg-success'
     : progressStates.has(normalized)
@@ -188,10 +192,10 @@ export function StatusBadge({ status, label, className }: { status?: string; lab
         : 'bg-current';
 
   return (
-    <Badge variant="outline" className={cn('h-6 gap-1.5 px-2.5 font-medium shadow-none', tone, className)}>
+    <Badge variant="outline" className={cn('h-auto min-h-6 max-w-full gap-1.5 px-2.5 font-medium whitespace-normal [overflow-wrap:anywhere] shadow-none', tone, className)}>
       <span
         className={cn(
-          'size-1.5 rounded-full',
+          'size-1.5 shrink-0 rounded-full',
           dotTone,
           progressStates.has(normalized) && 'status-pulse',
         )}
@@ -214,13 +218,13 @@ export function PageIntro({
   actions?: ReactNode;
 }) {
   return (
-    <header className="flex min-w-0 flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+    <header className="flex min-w-0 flex-col gap-4 sm:flex-row sm:items-start sm:justify-between sm:gap-6">
       <div className="min-w-0 max-w-3xl">
         {eyebrow && <div className="mb-2 flex items-center gap-2 text-xs font-medium text-muted-foreground">{eyebrow}</div>}
-        <h1 className="min-w-0 text-balance text-[1.625rem] font-semibold tracking-[-0.035em] [overflow-wrap:anywhere]">{title}</h1>
+        <h1 className="min-w-0 text-balance text-[1.625rem] leading-tight font-semibold tracking-[-0.04em] sm:text-3xl [overflow-wrap:anywhere]">{title}</h1>
         {description && <p className="mt-2 min-w-0 max-w-2xl text-sm leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">{description}</p>}
       </div>
-      {actions && <div className="flex min-w-0 shrink-0 flex-wrap items-center gap-2 sm:pt-1">{actions}</div>}
+      {actions && <div className="flex min-w-0 max-w-full shrink-0 flex-wrap items-center gap-2 sm:max-w-[52%] sm:justify-end sm:pt-0.5">{actions}</div>}
     </header>
   );
 }
