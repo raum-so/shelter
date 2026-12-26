@@ -2020,7 +2020,9 @@ it("persists a backup schedule without exposing storage credentials and queues o
   const { SupabaseBackupPolicy } =
     await import("../src/services/supabase-backup-policy.js");
   const policy = new SupabaseBackupPolicy(config, db);
+  const original = policy.get(id);
   policy.schedule();
+  expect(policy.get(id)).toMatchObject({missedAt: new Date(0).toISOString(), policyRevision: original.policyRevision});
   expect(store.jobs(id).filter((j) => j.action === "backup")).toHaveLength(0);
   const next=new Date(policy.get(id).nextAt!);
   expect(next.getUTCHours()).toBe(3);
@@ -2029,9 +2031,20 @@ it("persists a backup schedule without exposing storage credentials and queues o
   expect(store.jobs(id).filter((j) => j.action === "backup")).toHaveLength(1);
   expect(db.sqlite.prepare("SELECT ends_at FROM supabase_schedule_windows WHERE job_id=?").pluck().get(store.jobs(id)[0]!.id))
     .toBe(next.getTime()+3600_000);
-  expect(new Date(policy.get(id).nextAt!).getTime()).toBeGreaterThan(
-    Date.now(),
-  );
+  expect(new Date(policy.get(id).nextAt!).getTime()).toBeGreaterThan(Date.now());
+  const first = store.jobs(id)[0]!;
+  db.sqlite.prepare("UPDATE supabase_schedule_windows SET ends_at=? WHERE job_id=?").run(Date.now() - 10, first.id);
+  const worker = new SupabaseWorker(config, db, async () => { throw new Error("No container changes expected"); });
+  await worker.processNext();
+  expect(store.jobs(id)[0]?.error).toBe("BACKUP_WINDOW_MISSED");
+  expect(store.get(id).status).toBe("running");
+  const missed = policy.get(id).missedAt;
+  expect(missed && Date.parse(missed)).toBeGreaterThan(Date.now() - 3700_000);
+  db.sqlite.prepare(`
+    INSERT INTO supabase_backups(id,instance_id,version,generation,status,encrypted_secrets,size_bytes,sha256,created_at)
+    SELECT ?,id,version,generation,'ready',encrypted_secrets,1,'test',? FROM supabase_instances WHERE id=?
+  `).run(newId("sbb"), new Date().toISOString(), id);
+  expect(policy.get(id).missedAt).toBeNull();
 });
 
 it("does not replay a mutating function test after worker recovery", async () => {

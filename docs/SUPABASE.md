@@ -426,7 +426,11 @@ configuration invalidates the previous connectivity result.
 
 Daily schedules use an explicit one-hour UTC start window and remain disabled
 until confirmed. A busy instance can defer the start within that hour. A missed
-window skips to the next day. A backup that already started can finish later.
+window skips to the next day. The worker checks the window before probing the
+database and again before pausing it. If the worker was offline or the queue
+did not reach the backup in time, **Backups** shows the missed start and the next
+scheduled window. A newer completed local backup clears the notice. The
+schedule revision stays valid. A backup already in progress can finish later.
 The interruption estimate uses the longest of the last five measured pauses
 that produced a local archive. Upload time is excluded. Treat it as guidance.
 A restore test can follow a local backup when weekly testing is enabled and no

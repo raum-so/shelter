@@ -238,6 +238,13 @@ export class SupabaseWorker {
           return true;
         }
       }
+      // Reject a queued backup that has already missed its window before
+      // probing Docker, then check the clock again just before pausing service.
+      if (job.action === "backup" && !this.maintenanceAllowed(job, false)) {
+        phase("failed");
+        this.store.finish(job, "BACKUP_WINDOW_MISSED");
+        return true;
+      }
       if (["start", "rotate", "rotate-keys", "backup"].includes(job.action)) {
         // Check before withdrawing routes, removing Auth or rotating credentials.
         // The snapshot repeats the check once the database has stopped.
@@ -277,7 +284,7 @@ export class SupabaseWorker {
         }
       }
       if(!authorized(true))return true;
-      if(job.action==="backup" && !this.beginMaintenance(job)) {
+      if(job.action==="backup" && !this.maintenanceAllowed(job, true)) {
         phase("failed");
         this.store.finish(job,"BACKUP_WINDOW_MISSED");
         return true;
@@ -534,14 +541,18 @@ export class SupabaseWorker {
       }
     }).immediate();
   }
-  private beginMaintenance(job:SupabaseJob){
+  private maintenanceAllowed(job: SupabaseJob, start: boolean) {
     return this.database.sqlite.transaction(()=>{
       const window=this.database.sqlite.prepare("SELECT ends_at,started_at FROM supabase_schedule_windows WHERE job_id=?")
         .get(job.id) as {ends_at:number;started_at:number|null}|undefined;
       if(!window || window.started_at!==null)return true;
       const now=Date.now();
-      if(now>=window.ends_at || now<window.ends_at-3600_000)return false;
-      this.database.sqlite.prepare("UPDATE supabase_schedule_windows SET started_at=? WHERE job_id=?").run(now,job.id);
+      if (now >= window.ends_at || now < window.ends_at - 3600_000) {
+        new SupabaseBackupPolicy(this.config, this.database)
+          .recordMissedWindow(job.instance_id, window.ends_at - 3600_000);
+        return false;
+      }
+      if (start) this.database.sqlite.prepare("UPDATE supabase_schedule_windows SET started_at=? WHERE job_id=?").run(now,job.id);
       return true;
     }).immediate();
   }
