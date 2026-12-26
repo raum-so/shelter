@@ -22,14 +22,14 @@ interface ProjectPreviewCardProps {
 }
 
 function previewDescription(project: Project, t: Translate): string {
-  if (project.preview?.status === 'pending') return t('Shelter is capturing the active deployment.', 'Shelter erstellt gerade einen Screenshot des aktiven Deployments.');
+  if (project.preview?.status === 'pending') return t('Shelter is capturing the active deployment.', 'Shelter erstellt gerade ein Bild der aktuellen Website.');
   if (project.preview?.status === 'unavailable' && project.preview.reason === 'not_html') {
     return t('The homepage does not return HTML. This is probably an API service.', 'Die Startseite liefert keine HTML-Seite – wahrscheinlich ist dies ein API-Dienst.');
   }
   if (project.preview?.status === 'unavailable') {
-    return t('The deployment is online, but its screenshot could not be created.', 'Das Deployment ist online, aber der Screenshot konnte nicht erzeugt werden.');
+    return t('The deployment is online, but its screenshot could not be created.', 'Die Website ist online. Nur das Vorschaubild fehlt.');
   }
-  return t('Automatic screenshot of the active deployment.', 'Automatischer Screenshot des aktiven Deployments.');
+  return t('Automatic screenshot of the active deployment.', 'Vorschaubild der aktuellen Website.');
 }
 
 export function ProjectPreviewCard({ project, publicUrl }: ProjectPreviewCardProps) {
@@ -104,7 +104,7 @@ export function ProjectPreviewCard({ project, publicUrl }: ProjectPreviewCardPro
   const ready = Boolean(image) && !imageFailed;
   const pending = !preview || preview.status === 'pending';
   const unavailable = !pending && !ready;
-  const displayUrl = publicUrl?.replace(/^https?:\/\//, '') ?? t('Internal deployment preview', 'Interne Deployment-Vorschau');
+  const displayUrl = publicUrl?.replace(/^https?:\/\//, '') ?? t('Internal deployment preview', 'Interne Vorschau');
 
   return (
     <Card className="min-w-0 gap-0 overflow-hidden">
@@ -155,7 +155,7 @@ export function ProjectPreviewCard({ project, publicUrl }: ProjectPreviewCardPro
                     </span>
                     <div>
                       <p className="text-sm font-medium">{t('Preparing preview', 'Vorschau wird vorbereitet')}</p>
-                      <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{t('Shelter is capturing the active deployment.', 'Shelter erstellt einen Screenshot des aktiven Deployments.')}</p>
+                      <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{t('Shelter is capturing the active deployment.', 'Shelter erstellt ein Bild der aktuellen Website.')}</p>
                     </div>
                   </div>
                 </div>
@@ -182,7 +182,7 @@ export function ProjectPreviewCard({ project, publicUrl }: ProjectPreviewCardPro
       </CardContent>
 
       <CardFooter className="flex-nowrap justify-between gap-3 border-0 bg-transparent text-xs text-muted-foreground">
-        <span className="min-w-0">{t('Updated after every successful deployment', 'Nach jedem erfolgreichen Deployment aktualisiert')}</span>
+        <span className="min-w-0">{t('Updated after every successful deployment', 'Aktualisiert sich nach jeder Veröffentlichung')}</span>
         {publicUrl && <Button asChild variant="outline" size="sm">
           <a href={publicUrl} target="_blank" rel="noreferrer">{t('Open', 'Öffnen')} <ExternalLink data-icon="inline-end" /></a>
         </Button>}

@@ -24,10 +24,10 @@ function Introduction({ start }: { start: () => void }) {
     <Card className="relative overflow-hidden">
       <CardHeader className="max-w-xl gap-3 md:max-w-[58%]">
         <ChartNoAxesCombined className="mb-2 size-6 text-success" aria-hidden="true" />
-        <CardTitle>{t('Measure traffic and conversions', 'Abrufe und Conversions messen')}</CardTitle>
+        <CardTitle>{t('Measure traffic and conversions', 'Seitenaufrufe und Ziele zählen')}</CardTitle>
         <CardDescription>{t(
           'See which pages people load and where traffic comes from. Count goals like /success without adding code.',
-          'Sieh, welche Seiten aufgerufen werden und woher der Traffic kommt. Zähle Ziele wie /success ohne zusätzlichen Code.',
+          'Zähle zum Beispiel, wie oft Besucher nach einer Bestellung die Bestätigungsseite erreichen. Du musst dafür keinen Code ändern.',
         )}</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col items-start gap-5">

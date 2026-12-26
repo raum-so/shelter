@@ -1,3 +1,6 @@
+import { TechnicalDetails, useExpertMode } from '@/components/ExpertMode';
+import { Help } from '@/components/Help';
+import { projectHelp } from '@/components/project-help';
 import { SectionTabs } from '@/components/SectionTabs';
 import { ProjectPin } from '@/components/ProjectPin';
 import { ProjectMark } from '@/components/ProjectMark';
@@ -329,7 +332,10 @@ function ProjectWorkspace({ id }: { id: string }) {
     },
   });
   const project = projectQuery.data;
-  const [advancedSettings, setAdvancedSettings] = useState(false);
+  const { expert } = useExpertMode();
+  const help = projectHelp(t);
+  const [showAdvanced, setAdvancedSettings] = useState<boolean>();
+  const advancedSettings = showAdvanced ?? expert;
   const resourcesQuery = useQuery({ queryKey: ['project-resources', id], queryFn: () => api.projectResources(id), enabled: Boolean(id) && activeTab === 'settings' && advancedSettings, refetchInterval: 15_000 });
   const capacity = resourcesQuery.data?.capacity;
   const maximumMemory = Math.max(memoryLimitBytes(project?.memoryLimit ?? '1g') ?? 0, capacity?.memory.totalBytes ?? 64 * 1024 ** 3);
@@ -454,7 +460,7 @@ function ProjectWorkspace({ id }: { id: string }) {
       });
       navigate(`/projects/${id}/deployments/${queued.id}`);
     },
-    onError: (error) => toast.error(t('Deployment could not be started', 'Deployment konnte nicht gestartet werden'), {
+    onError: (error) => toast.error(t('Deployment could not be started', 'Die Veröffentlichung konnte nicht gestartet werden'), {
       description: error instanceof Error ? error.message : t('Please try again.', 'Bitte versuche es erneut.'),
     }),
   });
@@ -531,8 +537,8 @@ function ProjectWorkspace({ id }: { id: string }) {
       setEnvironment((current) => current.map((variable) => ({ key: variable.key, value: undefined })));
       toast.success(t('Environment saved', 'Umgebung gespeichert'), {
         description: fileStorage
-          ? t('The values stay stored, but are not injected into the active file storage.', 'Die Werte bleiben gespeichert, werden aber nicht in die aktive Dateiablage injiziert.')
-          : t('A new deployment applies the values.', 'Ein neuer Deploy übernimmt die Werte.'),
+          ? t('Saved for later. Your files stay unchanged.', 'Für später gespeichert. Deine Dateien bleiben unverändert.')
+          : t('Your app will use these values the next time you publish it.', 'Deine App übernimmt die Werte bei der nächsten Veröffentlichung.'),
       });
     },
   });
@@ -555,7 +561,7 @@ function ProjectWorkspace({ id }: { id: string }) {
       settingsInitialized.current = updated.id;
       setSettings(projectSettingsDraft(updated));
       invalidateProject();
-      toast.success(t('Project saved', 'Projekt gespeichert'), { description: t('Build changes apply to the next deployment.', 'Build-Änderungen gelten beim nächsten Deployment.') });
+      toast.success(t('Project saved', 'Projekt gespeichert'), { description: t('Build changes apply to the next deployment.', 'Build-Änderungen gelten ab der nächsten Veröffentlichung.') });
     },
     onError: (error) => toast.error(t('Project could not be saved', 'Projekt konnte nicht gespeichert werden'), {
       description: error instanceof Error ? error.message : t('Please try again.', 'Bitte versuche es erneut.'),
@@ -758,11 +764,37 @@ function ProjectWorkspace({ id }: { id: string }) {
     );
   }
 
+  const guide = {
+    overview: fileStorage
+      ? t('Check which files are online and upload a new version to replace them.', 'Prüfe, welche Dateien online sind. Eine neue Version ersetzt die bisherigen Dateien.')
+      : t('Check which version is live, open the site or connect a database or AI model.', 'Sieh nach, welche Version online ist. Öffne die Website oder verbinde eine Datenbank oder ein KI-Modell.'),
+    analytics: t('See how people find your website and which pages they visit.', 'Hier siehst du, wie Besucher deine Website finden und welche Seiten sie aufrufen.'),
+    observability: fileStorage
+      ? t('Check whether your files are reachable and review messages from the server.', 'Prüfe, ob deine Dateien erreichbar sind. Die Meldungen zeigen dir, was auf dem Server passiert.')
+      : t('Check whether your app is running and look for the cause of an error in its messages.', 'Prüfe, ob deine App läuft. Ihre Meldungen helfen dir, die Ursache eines Fehlers zu finden.'),
+    deployments: t('Compare versions, follow a publication or restore an earlier working version.', 'Vergleiche Versionen, verfolge eine Veröffentlichung oder hole eine frühere Version zurück.'),
+    previews: t('Try changes from GitHub on a separate link before publishing them on your site.', 'Teste Änderungen aus GitHub über einen eigenen Link, bevor sie auf deiner Website erscheinen.'),
+    domains: t('Choose the addresses people use to visit this project and who can open them.', 'Lege fest, unter welchen Webadressen dieses Projekt erreichbar ist und wer es öffnen darf.'),
+    environment: fileStorage
+      ? t('Save values for a future app. The files you publish here do not use them.', 'Speichere Werte für eine spätere App. Deine veröffentlichten Dateien verwenden diese Werte nicht.')
+      : t('Give your app the settings it needs. Saved changes take effect with the next publication.', 'Hinterlege die Werte, die deine App braucht. Gespeicherte Änderungen gelten ab der nächsten Veröffentlichung.'),
+    settings: t('Rename the project or change how Shelter prepares the next version.', 'Ändere den Projektnamen oder lege fest, wie Shelter die nächste Version vorbereitet.'),
+  } satisfies Record<ProjectTab, string>;
+  const tabHelp: Partial<Record<ProjectTab, string>> = {
+    domains: help.domain,
+    environment: help.variable,
+    previews: t('A pull request proposes a code change on GitHub. A preview lets you open that version at a temporary address.', 'Ein Pull Request ist ein Änderungsvorschlag auf GitHub. Die Vorschau zeigt diese Version unter einer vorübergehenden Webadresse.'),
+    analytics: t('A goal counts visits to a page you choose, for example a confirmation page after an order.', 'Ein Ziel zählt die Aufrufe einer bestimmten Seite, etwa der Bestätigung nach einer Bestellung.'),
+    observability: fileStorage
+      ? t('Messages come from the server that delivers your files. Look for an entry at the time the problem occurred.', 'Die Meldungen kommen von dem Server, der deine Dateien ausliefert. Suche nach Einträgen zu dem Zeitpunkt, an dem das Problem aufgetreten ist.')
+      : t('Logs are messages from the running app. Check them around the time the issue started.', 'Protokolle sind Meldungen der laufenden App. Suche nach Einträgen zu dem Zeitpunkt, an dem das Problem aufgetreten ist.'),
+    deployments: t('Each attempt gets its own entry. The production badge marks the active version.', 'Jeder Versuch hat einen eigenen Eintrag. „Öffentliche Version“ kennzeichnet die aktive Version.'),
+  };
   const tabs: Array<{ id: ProjectTab; label: string; count?: number }> = [
     { id: 'overview', label: t('Overview', 'Übersicht') },
     ...(!fileStorage ? [{ id: 'analytics' as const, label: t('Web analytics', 'Webanalyse') }] : []),
-    { id: 'observability', label: t('Health & logs', 'Status & Logs') },
-    { id: 'deployments', label: fileStorage ? t('Versions', 'Versionen') : 'Deployments', count: deployments.length },
+    { id: 'observability', label: t('Health & logs', 'Status & Meldungen') },
+    { id: 'deployments', label: fileStorage ? t('Versions', 'Versionen') : t('Deployments', 'Veröffentlichungen'), count: deployments.length },
     ...(!fileStorage && project.sourceType === 'git' ? [{ id: 'previews' as const, label: t('Previews', 'Vorschauen') }] : []),
     { id: 'domains', label: 'Domains', count: project.domains?.length ?? 0 },
     { id: 'environment', label: t('Variables', 'Variablen'), count: project.environmentKeys?.length ?? 0 },
@@ -788,24 +820,44 @@ function ProjectWorkspace({ id }: { id: string }) {
         mark={<ProjectMark id={project.id} className="size-11 rounded-2xl sm:size-13" />}
         eyebrow={<Link to="/projects" className="inline-flex items-center gap-1.5 hover:text-foreground"><ArrowLeft className="size-3.5" aria-hidden="true" />{t('All projects', 'Alle Projekte')}</Link>}
         title={project.name}
-        besideTitle={<><StatusBadge status={project.status} /><ProjectPin project={project} /></>}
-        description={project.sourceType === 'git' ? (
-          <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-            <span className="truncate" title={project.github?.fullName ?? displayRepository(project.repositoryUrl)}>
-              {project.github?.fullName ?? displayRepository(project.repositoryUrl)}
+        besideTitle={
+          <div className="inline-flex min-w-0 items-center sm:gap-2">
+            <StatusBadge status={project.status} />
+            <ProjectPin project={project} />
+          </div>
+        }
+        help={tabHelp[activeTab]}
+        description={<>
+          {guide[activeTab]}
+          {project.sourceType === 'git' && !expert && (activeTab === 'overview' || activeTab === 'deployments') && (
+            <span className="mt-1 block text-xs">
+              {project.github?.autoDeploy
+                ? t('Changes to {branch} publish automatically.', 'Änderungen an {branch} gehen automatisch online.', { branch: manualDeployBranch })
+                : t('Publishing uses the latest files from {branch}.', 'Beim Veröffentlichen verwendet Shelter den letzten Stand von {branch}.', { branch: manualDeployBranch })}
             </span>
-            <span className="inline-flex min-w-0 max-w-full items-center gap-1">
-              <GitBranch className="size-3.5 shrink-0" aria-hidden="true" />
-              <span className="sr-only">Branch </span>
-              <code className="truncate font-mono text-foreground" title={manualDeployBranch}>{manualDeployBranch}</code>
+          )}
+          {expert && (
+            <span className="mt-1 block text-xs">
+              {project.sourceType === 'git' ? (
+                <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+                  <span className="truncate" title={project.github?.fullName ?? displayRepository(project.repositoryUrl)}>
+                    {project.github?.fullName ?? displayRepository(project.repositoryUrl)}
+                  </span>
+                  <span className="inline-flex min-w-0 max-w-full items-center gap-1">
+                    <GitBranch className="size-3.5 shrink-0" aria-hidden="true" />
+                    <span className="sr-only">Branch </span>
+                    <code className="truncate font-mono text-foreground" title={manualDeployBranch}>{manualDeployBranch}</code>
+                  </span>
+                  <span>{project.github
+                    ? project.github.autoDeploy ? t('Auto-deploy on', 'Auto-Deploy an') : t('Auto-deploy off', 'Auto-Deploy aus')
+                    : t('Manual only', 'Nur manuell')}</span>
+                </span>
+              ) : fileStorage
+                ? t('Uploaded file storage · original paths are preserved', 'Hochgeladene Dateiablage · ursprüngliche Pfade bleiben erhalten')
+                : t('Directly uploaded project', 'Direkt hochgeladenes Projekt')}
             </span>
-            <span>{project.github
-              ? project.github.autoDeploy ? t('Auto-deploy on', 'Auto-Deploy an') : t('Auto-deploy off', 'Auto-Deploy aus')
-              : t('Manual only', 'Nur manuell')}</span>
-          </span>
-        ) : fileStorage
-          ? t('Uploaded file storage · original paths are preserved', 'Hochgeladene Dateiablage · ursprüngliche Pfade bleiben erhalten')
-          : t('Directly uploaded project', 'Direkt hochgeladenes Projekt')}
+          )}
+        </>}
         actions={
           <>
             {primaryUrl && !deletionFailed && (
@@ -883,7 +935,7 @@ function ProjectWorkspace({ id }: { id: string }) {
             {!deletionFailed && latestDeployment?.status === 'failed' ? (
               <Alert variant="destructive">
                 <AlertTriangle />
-                <AlertTitle>{t('The latest deployment failed', 'Das letzte Deployment ist fehlgeschlagen')}</AlertTitle>
+                <AlertTitle>{t('The latest deployment failed', 'Die letzte Veröffentlichung ist fehlgeschlagen')}</AlertTitle>
                 <AlertDescription>{latestDeployment.error ?? t('Open the build output to investigate the cause.', 'Öffne die Build-Ausgabe, um die Ursache zu prüfen.')}</AlertDescription>
                 <Button asChild variant="outline" size="sm" className="col-start-2 mt-2 w-fit">
                   <Link to={`/projects/${project.id}/deployments/${latestDeployment.id}`}>{t('Open errors and logs', 'Fehler und Logs öffnen')}</Link>
@@ -892,10 +944,10 @@ function ProjectWorkspace({ id }: { id: string }) {
             ) : !deletionFailed && latestDeployment && activeDeploymentStates.has(latestDeployment.status) ? (
               <Alert role="status">
                 <LoaderCircle className="animate-spin" />
-                <AlertTitle>{t('Deployment in progress', 'Deployment läuft')}</AlertTitle>
+                <AlertTitle>{t('Deployment in progress', 'Veröffentlichung läuft')}</AlertTitle>
                 <AlertDescription>{project.activeDeploymentId
                   ? t('The current production version stays online until the new build is ready.', 'Die aktuelle Produktionsversion bleibt online, bis der neue Build bereit ist.')
-                  : t('Your first version goes live after it passes the health check.', 'Die erste Version geht nach dem erfolgreichen Healthcheck live.')}</AlertDescription>
+                  : t('Your first version goes live after it passes the health check.', 'Die erste Version geht online, sobald die App auf den Testaufruf antwortet.')}</AlertDescription>
                 <Button asChild variant="outline" size="sm" className="col-start-2 mt-2 w-fit">
                   <Link to={`/projects/${project.id}/deployments/${latestDeployment.id}`}>{t('Follow live output', 'Live-Ausgabe verfolgen')}</Link>
                 </Button>
@@ -903,8 +955,8 @@ function ProjectWorkspace({ id }: { id: string }) {
             ) : !deletionFailed && !latestDeployment ? (
               <Alert>
                 <Rocket />
-                <AlertTitle>{t('Your first deployment is still missing', 'Das erste Deployment fehlt noch')}</AlertTitle>
-                <AlertDescription>{t('Start a build before routing traffic to this project.', 'Starte einen Build, bevor du Traffic auf dieses Projekt leitest.')}</AlertDescription>
+                <AlertTitle>{t('Your first deployment is still missing', 'Dieses Projekt ist noch nicht veröffentlicht')}</AlertTitle>
+                <AlertDescription>{t('Start a build before routing traffic to this project.', 'Veröffentliche zuerst eine Version. Danach kannst du eine Webadresse verbinden.')}</AlertDescription>
                 {project.sourceType === 'upload' ? (
                   <Button asChild size="sm" className="col-start-2 mt-2 w-fit"><Link to={`/projects/${project.id}/upload`}>{t('Upload version', 'Version hochladen')}</Link></Button>
                 ) : (
@@ -924,7 +976,7 @@ function ProjectWorkspace({ id }: { id: string }) {
               <aside className={cn('grid min-w-0 gap-4', (!project.activeDeploymentId || deletionFailed) && 'xl:grid-cols-3')} aria-label={t('Production status and project information', 'Produktionsstatus und Projektinformationen')}>
                 <Card className="gap-3">
                   <CardHeader className="flex items-center justify-between gap-2">
-                    <CardTitle>{t('Production', 'Produktion')}</CardTitle>
+                    <CardTitle>{t('Production', 'Öffentliche Version')}</CardTitle>
                     <Button size="sm" variant="ghost" onClick={() => setActiveTab('domains')}>
                       {t('Domains', 'Domains')} <ChevronRight data-icon="inline-end" />
                     </Button>
@@ -954,12 +1006,12 @@ function ProjectWorkspace({ id }: { id: string }) {
                     )}
                     {project.activeDeploymentId && !deletionFailed ? (
                       <div className="flex items-center justify-between gap-3 border-t pt-3 text-xs">
-                        <span className="text-muted-foreground">{t('Active deployment', 'Aktives Deployment')}</span>
-                        <Link className="inline-flex items-center gap-1 font-mono font-medium hover:underline" to={`/projects/${project.id}/deployments/${project.activeDeploymentId}`}>
-                          {project.activeDeploymentId.slice(0, 8)} <ChevronRight className="size-3.5" aria-hidden="true" />
+                        <span className="text-muted-foreground">{t('Active deployment', 'Aktuelle Version')}</span>
+                        <Link className={cn('inline-flex items-center gap-1 font-medium hover:underline', expert && 'font-mono')} to={`/projects/${project.id}/deployments/${project.activeDeploymentId}`}>
+                          {expert ? project.activeDeploymentId.slice(0, 8) : t('View details', 'Details ansehen')} <ChevronRight className="size-3.5" aria-hidden="true" />
                         </Link>
                       </div>
-                    ) : !deletionFailed && <p className="text-xs text-muted-foreground">{t('No active deployment', 'Kein aktives Deployment')}</p>}
+                    ) : !deletionFailed && <p className="text-xs text-muted-foreground">{t('No active deployment', 'Noch keine Version online')}</p>}
                     {!fileStorage && !deletionFailed && <ProjectDatabase project={project}/>}
                     {!fileStorage && !deletionFailed && <ProjectModel app={project} models={models.data?.models ?? []} query={models}/>}
 
@@ -968,7 +1020,7 @@ function ProjectWorkspace({ id }: { id: string }) {
 
                 <Card className="gap-3">
                   <CardHeader className="flex flex-wrap items-center justify-between gap-2">
-                    <CardTitle>{t('Latest deployment', 'Letztes Deployment')}</CardTitle>
+                    <CardTitle>{t('Latest deployment', 'Letzte Veröffentlichung')}</CardTitle>
                     <Button variant="ghost" size="sm" onClick={() => setActiveTab('deployments')}>{t('View all', 'Alle ansehen')} <ChevronRight data-icon="inline-end" /></Button>
                   </CardHeader>
                   <CardContent>
@@ -986,31 +1038,35 @@ function ProjectWorkspace({ id }: { id: string }) {
                         <span className="line-clamp-2 text-sm font-medium group-hover:underline [overflow-wrap:anywhere]">
                           {latestDeployment.commitMessage || deploymentSourceLabel(latestDeployment, project)}
                         </span>
-                        <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+                        {expert && <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
                           <GitCommitHorizontal className="size-3.5 shrink-0" aria-hidden="true" />
                           <code>{(latestDeployment.commitSha || latestDeployment.id).slice(0, 8)}</code>
                           {latestDeployment.commitMessage && <span className="truncate">· {deploymentSourceLabel(latestDeployment, project)}</span>}
                           {latestDeployment.durationSeconds != null && <span className="ml-auto shrink-0 tabular-nums">{formatDuration(latestDeployment.durationSeconds)}</span>}
-                        </span>
+                        </span>}
                       </Link>
                     ) : (
-                      <p className="text-sm text-muted-foreground">{t('No deployment yet', 'Noch kein Deployment')}</p>
+                      <p className="text-sm text-muted-foreground">{t('No deployment yet', 'Noch keine Veröffentlichung')}</p>
                     )}
                   </CardContent>
                 </Card>
 
                 <Card className="gap-3">
                   <CardHeader className="flex items-center justify-between gap-2">
-                    <CardTitle>{t('Configuration', 'Konfiguration')}</CardTitle>
+                    <CardTitle>{t('Configuration', 'Projektdaten')}</CardTitle>
                     <Button variant="ghost" size="sm" onClick={() => setActiveTab('settings')}>{t('Edit', 'Bearbeiten')} <ChevronRight data-icon="inline-end" /></Button>
                   </CardHeader>
                   <CardContent>
                     <dl className="grid grid-cols-1 gap-3 text-sm">
                       <div className="flex items-start justify-between gap-4"><dt className="text-muted-foreground">{t('Source', 'Quelle')}</dt><dd className="text-right font-medium">{project.sourceType === 'git' ? t('Git repository', 'Git-Repository') : fileStorage ? t('File upload', 'Datei-Upload') : t('Direct upload', 'Direkt-Upload')}</dd></div>
-                      {project.sourceType === 'git' && <div className="flex items-start justify-between gap-4"><dt className="text-muted-foreground">Branch</dt><dd title={manualDeployBranch} className="min-w-0 truncate text-right font-mono">{manualDeployBranch}</dd></div>}
-                      <div className="flex items-start justify-between gap-4"><dt className="text-muted-foreground">Build</dt><dd className="text-right font-medium [overflow-wrap:anywhere]">{displayBuildType(project)}</dd></div>
-                      {supportsStaticBasePath && <div className="flex items-start justify-between gap-4"><dt className="text-muted-foreground">{t('Hosting path', 'Hosting-Pfad')}</dt><dd className="min-w-0 truncate text-right font-mono" title={project.staticBasePath ?? undefined}>{project.staticBasePath ?? t('Automatic', 'Automatisch')}</dd></div>}
                     </dl>
+                    <TechnicalDetails className="mt-2" title={t('Build settings', 'Start und Erreichbarkeit')}>
+                      <dl className="grid gap-3 text-sm">
+                        {project.sourceType === 'git' && <div className="flex items-start justify-between gap-4"><dt className="text-muted-foreground">Branch</dt><dd title={manualDeployBranch} className="min-w-0 truncate text-right font-mono">{manualDeployBranch}</dd></div>}
+                        <div className="flex items-start justify-between gap-4"><dt className="text-muted-foreground">Build</dt><dd className="text-right font-medium [overflow-wrap:anywhere]">{displayBuildType(project)}</dd></div>
+                        {supportsStaticBasePath && <div className="flex items-start justify-between gap-4"><dt className="text-muted-foreground">{t('Hosting path', 'Hosting-Pfad')}</dt><dd className="min-w-0 truncate text-right font-mono" title={project.staticBasePath ?? undefined}>{project.staticBasePath ?? t('Automatic', 'Automatisch')}</dd></div>}
+                      </dl>
+                    </TechnicalDetails>
                   </CardContent>
                 </Card>
               </aside>
@@ -1038,14 +1094,14 @@ function ProjectWorkspace({ id }: { id: string }) {
                 <AlertTriangle />
                 <AlertTitle>{fileStorage
                   ? t('Version could not be published', 'Version konnte nicht veröffentlicht werden')
-                  : t('Deployment could not be started', 'Deployment konnte nicht gestartet werden')}</AlertTitle>
+                  : t('Deployment could not be started', 'Die Veröffentlichung konnte nicht gestartet werden')}</AlertTitle>
                 <AlertDescription>{deploy.error instanceof Error ? deploy.error.message : t('Please try again.', 'Bitte versuche es erneut.')}</AlertDescription>
               </Alert>
             )}
 
             <Card className="min-w-0">
               <CardHeader className="border-b">
-                <CardTitle>{fileStorage ? t('Version history', 'Versionsverlauf') : t('Deployment history', 'Deployment-Verlauf')}</CardTitle>
+                <CardTitle>{fileStorage ? t('Version history', 'Versionsverlauf') : t('Deployment history', 'Bisherige Veröffentlichungen')}</CardTitle>
                 <CardDescription>
                   {fileStorage
                     ? deployments.length === 50
@@ -1080,7 +1136,7 @@ function ProjectWorkspace({ id }: { id: string }) {
                           <span className="min-w-0">
                             <span className="mb-2 flex flex-wrap items-center gap-2">
                               <StatusBadge status={deployment.status} />
-                              {project.activeDeploymentId === deployment.id && <Badge variant="secondary">{t('Production', 'Produktion')}</Badge>}
+                              {project.activeDeploymentId === deployment.id && <Badge variant="secondary">{t('Production', 'Öffentliche Version')}</Badge>}
                               {deployment.trigger === 'github_push' && <Badge variant="outline">GitHub Push</Badge>}
                               {deployment.failureKind === 'timeout' && <Badge variant="outline">Timeout</Badge>}
                               {deployment.rollbackStatus === 'automatic_succeeded' && (
@@ -1108,7 +1164,7 @@ function ProjectWorkspace({ id }: { id: string }) {
                   <Empty className="min-h-64">
                     <EmptyMedia variant="icon"><Rocket /></EmptyMedia>
                     <EmptyHeader>
-                      <EmptyTitle>{fileStorage ? t('No versions yet', 'Noch keine Versionen') : t('No deployments yet', 'Noch keine Deployments')}</EmptyTitle>
+                      <EmptyTitle>{fileStorage ? t('No versions yet', 'Noch keine Versionen') : t('No deployments yet', 'Noch keine Veröffentlichungen')}</EmptyTitle>
                       <EmptyDescription>{fileStorage
                         ? t('Upload the first version of this file storage.', 'Lade die erste Version dieser Dateiablage hoch.')
                         : project.sourceType === 'git'
@@ -1170,7 +1226,7 @@ function ProjectWorkspace({ id }: { id: string }) {
                 </DialogHeader>
                   <form className="grid gap-5" onSubmit={submitDomain}>
                     <div className="grid gap-2">
-                      <Label>{t('Domain type', 'Domain-Typ')}</Label>
+                      <div className="flex items-center gap-1"><Label>{t('Domain type', 'Domain-Typ')}</Label><Help topic={t('Domain type', 'Domain-Typ')} text={help.domain} /></div>
                       <RadioGroup
                         className="grid gap-3 sm:grid-cols-2"
                         value={domainMode}
@@ -1218,7 +1274,7 @@ function ProjectWorkspace({ id }: { id: string }) {
                             autoCorrect="off"
                             spellCheck={false}
                             disabled={addDomain.isPending}
-                            hint={t('Nested names are supported, e.g. preview.shop', 'Auch verschachtelt möglich, z. B. preview.shop')}
+                            hint={t('Nested names are supported, e.g. preview.shop', 'Für shop.beispiel.de reicht hier shop.')}
                             error={subdomain && !subdomainValid ? t('Use letters, numbers, hyphens, and dots.', 'Nutze Buchstaben, Zahlen, Bindestriche und Punkte.') : undefined}
                           />
                           <span className="hidden pt-8 text-lg text-muted-foreground md:block" aria-hidden="true">.</span>
@@ -1257,7 +1313,7 @@ function ProjectWorkspace({ id }: { id: string }) {
                       ) : zonesQuery.isError ? (
                         <Alert variant="destructive"><AlertTriangle /><AlertTitle>{t('Domains could not be loaded', 'Domains konnten nicht geladen werden')}</AlertTitle><AlertDescription>{zonesQuery.error instanceof Error ? zonesQuery.error.message : t('Check the Cloudflare connection.', 'Prüfe die Cloudflare-Verbindung.')}</AlertDescription><Button type="button" variant="outline" size="sm" className="col-start-2 mt-2 w-fit" onClick={() => zonesQuery.refetch()}>{t('Try again', 'Erneut versuchen')}</Button></Alert>
                       ) : zones.length === 0 ? (
-                        <Alert><AlertTriangle /><AlertTitle>{t('No active Cloudflare domain found', 'Keine aktive Cloudflare-Domain gefunden')}</AlertTitle><AlertDescription>{t('Connect an account with at least one active zone.', 'Verbinde einen Account mit mindestens einer aktiven Zone.')}</AlertDescription><Button asChild variant="outline" size="sm" className="col-start-2 mt-2 w-fit"><Link to="/settings">{t('Go to settings', 'Zu Einstellungen')}</Link></Button></Alert>
+                        <Alert><AlertTriangle /><AlertTitle>{t('No active Cloudflare domain found', 'Keine aktive Cloudflare-Domain gefunden')}</AlertTitle><AlertDescription>{t('Connect an account with at least one active zone.', 'Verbinde einen Account mit mindestens einer aktiven Zone.')}</AlertDescription><Button asChild variant="outline" size="sm" className="col-start-2 mt-2 w-fit"><Link to="/settings/cloudflare">{t('Go to settings', 'Zu Einstellungen')}</Link></Button></Alert>
                       ) : domainMode === 'subdomain' && subdomain && !subdomainValid ? (
                         <Alert variant="destructive"><AlertTriangle /><AlertTitle>{t('Subdomain is invalid', 'Subdomain ist ungültig')}</AlertTitle><AlertDescription>{t('Do not begin or end with a hyphen.', 'Nicht mit einem Bindestrich beginnen oder enden.')}</AlertDescription></Alert>
                       ) : availabilityPending ? (
@@ -1294,8 +1350,8 @@ function ProjectWorkspace({ id }: { id: string }) {
                 <KeyRound />
                 <AlertTitle>{t('File storage does not receive environment variables', 'Dateiablagen erhalten keine Umgebungsvariablen')}</AlertTitle>
                 <AlertDescription>{t(
-                  'Saved values stay available if you later switch to Node.js or Dockerfile. Uploading or republishing files does not inject them into the active file storage.',
-                  'Gespeicherte Werte bleiben verfügbar, falls du später zu Node.js oder Dockerfile wechselst. Beim Hochladen oder erneuten Veröffentlichen werden sie nicht in die aktive Dateiablage injiziert.',
+                  'If you later switch to Node.js or a Dockerfile, your app can use the saved values. Uploading the files again keeps the values separate.',
+                  'Wenn du später zu Node.js oder einem Dockerfile wechselst, kann deine App die Werte nutzen. Auch beim erneuten Hochladen bleiben sie von deinen Dateien getrennt.',
                 )}</AlertDescription>
               </Alert>
             )}
@@ -1371,7 +1427,7 @@ function ProjectWorkspace({ id }: { id: string }) {
                 </div>
 
                 {!environmentValid && environment.length > 0 && (
-                  <Alert variant="destructive"><AlertTriangle /><AlertTitle>{t('Check the highlighted variables', 'Bitte prüfe die markierten Variablen')}</AlertTitle><AlertDescription>{environmentGlobalError ?? t('Every name must be unique; new variables require a value.', 'Jeder Name muss eindeutig sein; neue Variablen benötigen einen Wert.')}</AlertDescription></Alert>
+                  <Alert variant="destructive"><AlertTriangle /><AlertTitle>{t('Check the highlighted variables', 'Bitte prüfe die markierten Variablen')}</AlertTitle><AlertDescription>{environmentGlobalError ?? t('Use each name only once. Enter a value for every new variable.', 'Verwende jeden Namen nur einmal. Gib für jede neue Variable einen Wert ein.')}</AlertDescription></Alert>
                 )}
                 {saveEnvironment.isError && (
                   <Alert variant="destructive"><AlertTriangle /><AlertTitle>{t('Environment could not be saved', 'Umgebung konnte nicht gespeichert werden')}</AlertTitle><AlertDescription>{saveEnvironment.error instanceof Error ? saveEnvironment.error.message : t('Please try again.', 'Bitte versuche es erneut.')}</AlertDescription></Alert>
@@ -1379,8 +1435,8 @@ function ProjectWorkspace({ id }: { id: string }) {
               </CardContent>
               <CardFooter className="flex flex-col items-stretch justify-between gap-3 sm:flex-row sm:items-center">
                 <span className="text-xs text-muted-foreground">{fileStorage
-                  ? t('Stored for a future runtime.', 'Für eine spätere App-Laufzeit gespeichert.')
-                  : t('Changes apply to the next deployment.', 'Änderungen gelten beim nächsten Deployment.')}</span>
+                  ? t('Saving leaves your files unchanged.', 'Deine Dateien bleiben beim Speichern unverändert.')
+                  : t('Changes apply to the next deployment.', 'Änderungen gelten ab der nächsten Veröffentlichung.')}</span>
                 <Button onClick={() => saveEnvironment.mutate()} loading={saveEnvironment.isPending} disabled={!environmentValid || !environmentDirty || deletionFailed}>{t('Save changes', 'Änderungen speichern')}</Button>
               </CardFooter>
             </Card>
@@ -1427,6 +1483,7 @@ function ProjectWorkspace({ id }: { id: string }) {
                     <Field
                       id="project-settings-branch"
                       label={t('Git branch', 'Git-Branch')}
+                      help={help.branch}
                       value={settings.repositoryBranch}
                       onChange={(event) => setSettings((current) => ({ ...current, repositoryBranch: event.target.value }))}
                       error={settingsErrors.repositoryBranch}
@@ -1441,6 +1498,7 @@ function ProjectWorkspace({ id }: { id: string }) {
                     <Field
                       id="project-settings-repository"
                       label={t('Repository URL', 'Repository-URL')}
+                      help={help.repository}
                       type="url"
                       value={settings.repositoryUrl}
                       onChange={(event) => setSettings((current) => ({ ...current, repositoryUrl: event.target.value }))}
@@ -1469,11 +1527,11 @@ function ProjectWorkspace({ id }: { id: string }) {
                 <CardContent className="border-t pt-4">
                   <button type="button" className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-sm text-left focus-visible:outline-2 focus-visible:outline-ring"
                     aria-expanded={advancedSettings} aria-controls="advanced-project-settings"
-                    onClick={() => setAdvancedSettings(open => !open)}>
+                    onClick={() => setAdvancedSettings(!advancedSettings)}>
                     <span className="font-medium">{advancedSettings ? t('Hide advanced settings', 'Erweiterte Einstellungen ausblenden') : t('Advanced settings', 'Erweiterte Einstellungen')}</span>
                     <ChevronRight className={cn('size-4 shrink-0 text-muted-foreground', advancedSettings && 'rotate-90')} aria-hidden="true" />
                   </button>
-                  <p className="mt-1 text-sm text-muted-foreground">{t('Build, routing and app limits', 'Build, Routing und App-Limits')}</p>
+                  <p className="mt-1 text-sm text-muted-foreground">{t('Build, routing and app limits', 'Start, Erreichbarkeit und Speicher der App')}</p>
                   {advancedError && !advancedSettings && <p role="alert" className="mt-2 text-sm text-destructive">
                     {t('Check advanced settings before saving.', 'Prüfe vor dem Speichern die erweiterten Einstellungen.')} {advancedError}
                   </p>}
@@ -1489,6 +1547,7 @@ function ProjectWorkspace({ id }: { id: string }) {
                       <SelectField
                         id="project-settings-build-type"
                         label={t('Build type', 'Build-Typ')}
+                        help={help.build}
                         value={settings.buildType}
                         onChange={(event) => {
                           const buildType = event.target.value as ProjectBuildType;
@@ -1508,6 +1567,7 @@ function ProjectWorkspace({ id }: { id: string }) {
                       <Field
                         id="project-settings-root-directory"
                         label={t('Project directory', 'Projektverzeichnis')}
+                        help={help.directory}
                         value={settings.rootDirectory}
                         onChange={(event) => setSettings((current) => ({ ...current, rootDirectory: event.target.value }))}
                         error={settingsErrors.rootDirectory}
@@ -1521,6 +1581,7 @@ function ProjectWorkspace({ id }: { id: string }) {
                         <Field
                           id="project-settings-dockerfile"
                           label={t('Dockerfile path', 'Dockerfile-Pfad')}
+                          help={help.dockerfile}
                           value={settings.dockerfilePath}
                           onChange={(event) => setSettings((current) => ({ ...current, dockerfilePath: event.target.value }))}
                           error={settingsErrors.dockerfilePath}
@@ -1544,6 +1605,7 @@ function ProjectWorkspace({ id }: { id: string }) {
                           <Field
                             id="project-settings-port"
                             label={t('Application port', 'Anwendungs-Port')}
+                            help={help.port}
                             type="number"
                             min={1}
                             max={65_535}
@@ -1557,6 +1619,7 @@ function ProjectWorkspace({ id }: { id: string }) {
                           <Field
                             id="project-settings-healthcheck"
                             label={t('Health check path', 'Healthcheck-Pfad')}
+                            help={help.health}
                             value={settings.healthcheckPath}
                             onChange={(event) => setSettings((current) => ({ ...current, healthcheckPath: event.target.value }))}
                             error={settingsErrors.healthcheckPath}
@@ -1583,7 +1646,7 @@ function ProjectWorkspace({ id }: { id: string }) {
                     <section className="grid gap-5 border-t pt-5">
                     <CardHeader>
                       <CardTitle>{t('App resources', 'App-Ressourcen')}</CardTitle>
-                      <CardDescription>{t('Memory and CPU for the running app. Build memory is managed separately in Settings → Builds.', 'Arbeitsspeicher und CPU für die laufende App. Build-Arbeitsspeicher wird separat unter Einstellungen → Builds verwaltet.')}</CardDescription>
+                      <CardDescription>{t('Memory and CPU for the running app. Build memory is managed separately in Settings → Builds.', 'Arbeitsspeicher und CPU für die laufende App. Das Limit für die Veröffentlichung findest du unter Einstellungen → Speicher für Builds.')}</CardDescription>
                     </CardHeader>
                     <CardContent className="grid gap-5">
                       {capacity ? <>
@@ -1617,7 +1680,7 @@ function ProjectWorkspace({ id }: { id: string }) {
                   <span className="text-sm leading-relaxed text-muted-foreground">
                     {settingsDirty && <Badge variant="secondary" className="mr-2">{t('Unsaved changes', 'Ungespeicherte Änderungen')}</Badge>}
                     {project.status === 'deploying'
-                      ? t('Build settings are locked during a deployment.', 'Build-Einstellungen sind während eines Deployments gesperrt.')
+                      ? t('Build settings are locked during a deployment.', 'Warte mit Änderungen, bis die Veröffentlichung abgeschlossen ist.')
                       : t('Saving keeps your live version online.', 'Beim Speichern bleibt die aktuelle Version online.')}
                   </span>
                   <Button
@@ -1641,7 +1704,7 @@ function ProjectWorkspace({ id }: { id: string }) {
                 <CardTitle>{deletionFailed ? t('Run cleanup again', 'Cleanup erneut ausführen') : t('Permanently delete project', 'Projekt dauerhaft löschen')}</CardTitle>
                 <CardDescription className="max-w-3xl leading-relaxed">{deletionFailed
                   ? t('The project remains disconnected from public routing until all managed resources have been cleaned up safely.', 'Das Projekt bleibt vom öffentlichen Routing getrennt, bis alle verwalteten Ressourcen sicher bereinigt wurden.')
-                  : t('Removes the application, deployments, logs, secrets, source data, and all DNS records managed by Shelter for this project.', 'Entfernt Anwendung, Deployments, Logs, Secrets, Quelldaten und alle von Shelter verwalteten DNS-Einträge dieses Projekts.')}</CardDescription>
+                  : t('Removes the application, deployments, logs, secrets, source data, and all DNS records managed by Shelter for this project.', 'Löscht die App mit allen Versionen, Protokollen, geheimen Werten und Quelldateien sowie alle von Shelter verwalteten DNS-Einträge des Projekts.')}</CardDescription>
                 <CardAction className="hidden sm:block"><ShieldAlert className="size-4 text-destructive" aria-hidden="true" /></CardAction>
                 {boundModel ? <p className="mt-3 text-sm text-muted-foreground">
                   {t('Disconnect the AI model before deleting this app.', 'Trenne das KI-Modell, bevor du diese App löschst.')}{" "}
@@ -1691,7 +1754,7 @@ function ProjectWorkspace({ id }: { id: string }) {
             <AlertDialogMedia className="bg-warning/15 text-warning"><KeyRound /></AlertDialogMedia>
             <AlertDialogTitle>{t('Remove existing secret?', 'Bestehendes Secret entfernen?')}</AlertDialogTitle>
             <AlertDialogDescription>
-              <strong className="text-foreground [overflow-wrap:anywhere]">{environmentRemovalIndex !== undefined ? environment[environmentRemovalIndex]?.key : ''}</strong> {t('will be permanently removed from the project environment the next time you save. The running version changes only with the next deployment.', 'wird beim nächsten Speichern dauerhaft aus der Projektumgebung gelöscht. Die laufende Version ändert sich erst mit dem nächsten Deployment.')}
+              <strong className="text-foreground [overflow-wrap:anywhere]">{environmentRemovalIndex !== undefined ? environment[environmentRemovalIndex]?.key : ''}</strong> {t('will be permanently removed from the project environment the next time you save. The running version changes only with the next deployment.', 'wird beim nächsten Speichern dauerhaft aus der Projektumgebung gelöscht. Die laufende Version ändert sich erst mit der nächsten Veröffentlichung.')}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -1733,7 +1796,7 @@ function ProjectWorkspace({ id }: { id: string }) {
             <AlertDialogDescription>
               {deletionFailed
                 ? project.deletionError ?? t('Steps already cleaned up are skipped safely.', 'Bereits bereinigte Schritte werden sicher übersprungen.')
-                : t('Application, domains, deployments, logs, source data, and secrets will be removed permanently.', 'Anwendung, Domains, Deployments, Logs, Quelldaten und Secrets werden dauerhaft entfernt.')}
+                : t('Application, domains, deployments, logs, source data, and secrets will be removed permanently.', 'Die App, Domains, Versionen, Protokolle, Quelldateien und geheimen Werte werden dauerhaft gelöscht.')}
             </AlertDialogDescription>
           </AlertDialogHeader>
 

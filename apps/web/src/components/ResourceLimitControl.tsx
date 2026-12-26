@@ -1,3 +1,4 @@
+import { WithHelp } from '@/components/Help';
 import { useId, useState } from 'react';
 import { Cpu, MemoryStick } from 'lucide-react';
 import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field';
@@ -50,8 +51,12 @@ function ResourceLimitControl({ kind, id: suppliedId, label, value, onChange, di
   }
 
   return <Field className="min-w-0 rounded-xl border bg-background/50 p-4" data-invalid={Boolean(error)} data-disabled={disabled}>
-    <div className="flex items-center justify-between gap-3">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <WithHelp topic={label} text={memory
+        ? t('The maximum memory this app may use while running. Leave room for other apps and the server.', 'So viel Arbeitsspeicher darf die laufende App höchstens nutzen. Lass Platz für andere Apps und den Server.')
+        : t('This limits the processing power of your running app. One vCPU is the capacity of one virtual processor core.', 'Hier begrenzt du die Rechenleistung der laufenden App. Eine vCPU entspricht der Leistung eines virtuellen Prozessorkerns.')}>
       <FieldLabel id={`${id}-label`}><Icon className="size-4 text-muted-foreground" aria-hidden="true" />{label}</FieldLabel>
+      </WithHelp>
       <output className="font-mono text-lg font-semibold tabular-nums" aria-live="off">{formatted}</output>
     </div>
     <Slider value={[closest]} min={0} max={steps.length - 1} step={1} disabled={disabled || (budget !== undefined && budget < minimum)}
