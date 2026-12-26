@@ -38,8 +38,15 @@ it("waits for the second factor before navigating into the panel", async () => {
     </QueryClientProvider>,
   );
   await user.type(screen.getByLabelText("Email address"), "admin@example.com");
+  const password = screen.getByLabelText("Password");
+  expect(password.getAttribute("type")).toBe("password");
+  await user.click(screen.getByRole("button", { name: "Show password" }));
+  expect(password.getAttribute("type")).toBe("text");
+  await user.click(screen.getByRole("button", { name: "Hide password" }));
+  expect(password.getAttribute("type")).toBe("password");
+  expect(login).not.toHaveBeenCalled();
   await user.type(
-    screen.getByLabelText("Password"),
+    password,
     "correct horse battery staple",
   );
   await user.click(screen.getByRole("button", { name: "Sign in" }));
