@@ -6,6 +6,8 @@ self-hosting integration, not an exposed `supabase start` development stack.
 
 ## Guided setup
 
+[Preview the setup form](images/database-setup.png) with fictional data.
+
 1. Choose **Add database** on a project. Pick a running database or create a separate instance. For a new instance, Shelter suggests a name, website and matching domain. With one available domain it selects that domain automatically.
 2. Review the affected app, any conflicting variable names and sign-in destinations. Expand the details only to customize the mapping or review an explicit replacement. Email is optional.
 3. For an existing database, choose **Connect only** to stage settings, or **Connect and update** to approve publication and a connection check. When creating an instance, review the **Update and test app** option before submitting.
