@@ -6,6 +6,7 @@ import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import test from "node:test";
 import { Script } from "node:vm";
+import { JSDOM } from "jsdom";
 import { createGitProject } from "../apps/server/dist/routes/projects.js";
 import { testPanel } from "./helpers/agent-panel.mjs";
 import { checkCodexServices } from "./helpers/agent-services.mjs";
@@ -95,8 +96,11 @@ async function useCodex(temp, cwd, source, answer, verify) {
       assert.equal(resource.contents[0].mimeType, "text/html;profile=mcp-app");
       const html = resource.contents[0].text;
       assert.match(html, /ui\/notifications\/tool-result/);
-      const script = html.match(/<script>([\s\S]*?)<\/script>/)?.[1];
-      assert.ok(script, card + " script");
+      const scripts = JSDOM.fragment(html).querySelectorAll("script");
+      assert.equal(scripts.length, 1, card + " has one script");
+      assert.equal(scripts[0].hasAttribute("src"), false, card + " script is embedded");
+      const script = scripts[0].textContent;
+      assert.ok(script.trim(), card + " script");
       assert.doesNotThrow(() => new Script(script), card + " script compiles");
     }
     const invoke = async (name, args = {}, code) => {
