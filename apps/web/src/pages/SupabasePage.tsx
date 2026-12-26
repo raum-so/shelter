@@ -1,7 +1,8 @@
+import { WorkspaceIcon } from "@/components/WorkspaceIcon";
 import { useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Database, ExternalLink, ArrowLeft, ChevronRight, AppWindow, Archive, Plus } from "lucide-react";
+import { ChevronDown, ExternalLink, ArrowLeft, ChevronRight, AppWindow, Archive, Plus } from "lucide-react";
 import { api } from "@/api/client";
 import { useI18n } from "@/i18n";
 import { formatRelative } from "@/utils/format";
@@ -11,24 +12,11 @@ import { ModelList } from "@/components/services/ModelList";
 import { ServerCapacity } from "@/components/services/ServerCapacity";
 import { SupabaseStatus } from "./SupabaseInstancePage";
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
 import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Spinner } from "@/components/ui/spinner";
 import { Skeleton } from "@/components/ui/skeleton";
-import {
-  Empty,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-  EmptyDescription,
-  EmptyContent,
-} from "@/components/ui/empty";
+import { ServiceIntro } from "@/components/services/ServiceIntro";
 import { supabaseErrorMessage as errorMessage } from "@/lib/supabase-errors";
 export function SupabasePage() {
   const { t, locale } = useI18n();
@@ -64,9 +52,16 @@ export function SupabasePage() {
       void client.invalidateQueries({ queryKey: ["supabase-connections"] });
     },
   });
+  const addDatabase = (
+    <Button variant={query.data?.instances.length ? "outline" : "default"} size={query.data?.instances.length ? "sm" : "default"}
+      disabled={create.isPending} onClick={() => {setOpen(true); setCreateError(null);}}>
+      <Plus data-icon="inline-start" />{t("Add database", "Datenbank hinzufügen")}
+    </Button>
+  );
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex min-w-0 flex-col gap-7 sm:gap-9">
       <PageIntro
+        mark={<WorkspaceIcon name={open ? "database" : "services"} className="size-11 sm:size-13" />}
         eyebrow={open ? <button type="button" className="inline-flex items-center gap-1.5 rounded-xs hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring" disabled={create.isPending}
           onClick={()=>{if(projectId)setParams({}, {replace:true});setOpen(false);setCreateError(null);}}>
           <ArrowLeft className="size-3.5" aria-hidden="true"/>{t("Back to services","Zurück zu den Diensten")}
@@ -87,15 +82,7 @@ export function SupabasePage() {
                 "Verwalte Supabase-Datenbanken und private KI-Modelle auf diesem Server.",
               )
         }
-        actions={
-          !open && query.data?.instances.length !== 0 && <Button
-            disabled={create.isPending}
-            onClick={()=>{setOpen(true);setCreateError(null);}}>
-            <Plus data-icon="inline-start" />{t("Add database", "Datenbank hinzufügen")}
-          </Button>
-        }
       />
-      {!open && <ServerCapacity />}
       {createError && (
         <Alert variant="destructive">
           <AlertTitle>
@@ -115,8 +102,8 @@ export function SupabasePage() {
           onSubmit={(input) => create.mutate(input)}
         />
       )}
-      {!open &&
-        (query.isLoading ? (
+      {!open && <div className="service-shelf">
+        {query.isLoading ? (
           <Skeleton className="h-48" />
         ) : query.isError ? (
           <Alert variant="destructive">
@@ -133,42 +120,23 @@ export function SupabasePage() {
             </AlertDescription>
           </Alert>
         ) : !query.data?.instances.length ? (
-          <Empty>
-            <EmptyHeader>
-              <EmptyMedia variant="icon">
-                <Database />
-              </EmptyMedia>
-              <EmptyTitle>
-                {t(
-                  "A home for your app’s data",
-                  "Ein Zuhause für deine App-Daten",
-                )}
-              </EmptyTitle>
-              <EmptyDescription>
-                {t(
-                  "Add a database, user sign-in and file storage. Shelter handles the setup on your server.",
-                  "Ergänze Datenbank, Benutzeranmeldung und Dateiablage. Shelter übernimmt die Einrichtung auf deinem Server.",
-                )}
-              </EmptyDescription>
-            </EmptyHeader>
-            <EmptyContent>
-              <Button onClick={() => setOpen(true)}>
-                <Plus data-icon="inline-start" />
-                {t("Add database", "Datenbank hinzufügen")}
-              </Button>
-            </EmptyContent>
-          </Empty>
+          <ServiceIntro service="database" title={t("Supabase database", "Supabase-Datenbank")}
+            description={t(
+              "Give your app a database, user sign-in and file storage. Shelter handles the setup.",
+              "Speichere Daten und Dateien und lass Nutzer sich in deiner App anmelden. Shelter richtet alles für dich ein.",
+            )}>
+            {addDatabase}
+          </ServiceIntro>
         ) : (
-          <Card>
-            <CardHeader>
-              <CardTitle>
-                <h2 className="flex items-center gap-2">
-                  {t("Databases", "Datenbanken")}
-                  <Badge variant="secondary">{query.data.instances.length}</Badge>
-                </h2>
-              </CardTitle>
-            </CardHeader>
-            <CardContent>
+          <section aria-labelledby="database-list-title">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-3">
+              <h2 className="section-name flex items-center gap-2" id="database-list-title">
+                {t("Databases", "Datenbanken")}
+                <Badge variant="secondary">{query.data.instances.length}</Badge>
+              </h2>
+              {addDatabase}
+            </div>
+            <div className="pt-4">
               {connections.isError && (
                 <Alert className="mb-4">
                   <AlertTitle>{t("App connections could not be loaded", "App-Verbindungen konnten nicht geladen werden")}</AlertTitle>
@@ -195,9 +163,7 @@ export function SupabasePage() {
                       className="grid min-w-0 items-center gap-4 py-5 first:pt-0 last:pb-0 sm:grid-cols-[minmax(0,1fr)_auto] xl:grid-cols-[minmax(0,1fr)_minmax(12rem,0.7fr)_auto]"
                     >
                       <div className="flex min-w-0 items-start gap-3">
-                        <span className="grid size-10 shrink-0 place-items-center rounded-lg border bg-muted/40">
-                          <Database className="size-5 text-muted-foreground" aria-hidden="true" />
-                        </span>
+                        <WorkspaceIcon name="database" className="size-10" />
                         <div className="flex min-w-0 flex-col gap-1">
                           <div className="flex flex-wrap items-center gap-2">
                             <h3 className="min-w-0 text-base font-semibold tracking-tight [overflow-wrap:anywhere]">
@@ -250,10 +216,18 @@ export function SupabasePage() {
                   );
                 })}
               </div>
-            </CardContent>
-          </Card>
-        ))}
-      {!open && <ModelList />}
+            </div>
+          </section>
+        )}
+        <ModelList />
+      </div>}
+      {!open && <details className="group min-w-0 border-t">
+        <summary className="flex min-h-14 cursor-pointer list-none items-center gap-2 rounded-lg py-3 text-sm font-medium text-muted-foreground hover:text-foreground [&::-webkit-details-marker]:hidden">
+          <WorkspaceIcon name="server" />{t("Server capacity", "Serverkapazität")}
+          <ChevronDown className="ml-auto size-4 group-open:rotate-180" aria-hidden="true" />
+        </summary>
+        <ServerCapacity />
+      </details>}
     </div>
   );
 }

@@ -1,3 +1,5 @@
+import { SectionTabs } from '@/components/SectionTabs';
+import { WorkspaceIcon } from '@/components/WorkspaceIcon';
 import { useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -16,13 +18,14 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
+import { Tabs, TabsContent } from '@/components/ui/tabs';
 import { Spinner } from '@/components/ui/spinner';
 import { formatBytes } from '@/utils/server-metrics';
 import { formatDate, formatRelative } from '@/utils/format';
 import {
   modelError,
   taskName,
+  licenseName,
   ModelStatus,
   busyJob,
   phaseLabel,
@@ -109,6 +112,7 @@ function Workspace({ model, available }: { model: ManagedModel; available: boole
   return (
     <div className="flex min-w-0 flex-col gap-6">
       <PageIntro
+        mark={<WorkspaceIcon name="model" className="size-11 sm:size-13" />}
         eyebrow={<ServicesBack />}
         title={info.repository.split('/')[1]}
         description={info.repository + ' · ' + taskName(info.task, t)}
@@ -225,13 +229,8 @@ function Workspace({ model, available }: { model: ManagedModel; available: boole
         onValueChange={choose}
         className="gap-6"
       >
-        <TabsList variant="line" aria-label={t('Model sections', 'Modellbereiche')}>
-          {tabs.map(([key, title]) => (
-            <TabsTrigger key={key} value={key}>
-              {title}
-            </TabsTrigger>
-          ))}
-        </TabsList>
+        <SectionTabs label={t('Model sections', 'Modellbereiche')} items={tabs.map(([id, label]) => ({ id, label }))}
+          selected={tabs.some(([key]) => tab === key) ? tab : 'overview'} onSelect={choose} />
         <TabsContent
           value="overview"
           className="grid items-start gap-6 lg:grid-cols-[minmax(0,1.8fr)_minmax(16rem,1fr)]"
@@ -332,9 +331,19 @@ function Workspace({ model, available }: { model: ManagedModel; available: boole
                   {info.repository}
                 </a>
                 <span className="text-muted-foreground">
-                  {info.file} · {info.runtime} · {info.license ?? t('Check license', 'Lizenz prüfen')}
+                  {info.license
+                    ? t('License · {license}', 'Lizenz · {license}', { license: licenseName(info.license) })
+                    : t('Check license', 'Lizenz prüfen')}
                 </span>
-                <code className="text-xs text-muted-foreground">{info.revision}</code>
+                <details className="min-w-0 text-muted-foreground">
+                  <summary className="w-fit cursor-pointer rounded-sm py-2 text-sm font-medium focus-visible:ring-2 focus-visible:ring-ring">
+                    {t('Version details', 'Versionsdetails')}
+                  </summary>
+                  <div className="grid gap-1 text-xs">
+                    <span>{info.file} · {info.runtime}</span>
+                    <code>{info.revision}</code>
+                  </div>
+                </details>
               </div>
               {!busy && (
                 <Button asChild variant="outline" className="w-fit">

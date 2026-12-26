@@ -1,3 +1,5 @@
+import { SectionTabs } from '@/components/SectionTabs';
+import { WorkspaceIcon } from "@/components/WorkspaceIcon";
 import { useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -17,7 +19,7 @@ import {
   CardDescription,
   CardContent,
 } from "@/components/ui/card";
-import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
+import { Tabs, TabsContent } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
 import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -74,15 +76,15 @@ function InstanceWorkspace({ id }: { id: string }) {
     client = useQueryClient();
   const [search, setSearch] = useSearchParams();
   const tabs = [
-    "overview",
-    "apps",
-    "functions",
-    "backups",
-    "settings",
-    "activity",
+    { id: "overview", label: t("Overview", "Übersicht") },
+    { id: "apps", label: t("Apps", "Apps") },
+    { id: "functions", label: "Edge Functions" },
+    { id: "backups", label: t("Backups", "Backups") },
+    { id: "settings", label: t("Settings", "Einstellungen") },
+    { id: "activity", label: t("Activity", "Aktivitäten") },
   ];
   const selected = search.get("tab") ?? "overview",
-    tab = tabs.includes(selected) ? selected : "overview";
+    tab = tabs.some(item => item.id === selected) ? selected : "overview";
   const query = useQuery({
     queryKey: ["supabase", id],
     queryFn: () => api.supabaseInstance(id),
@@ -171,6 +173,7 @@ function InstanceWorkspace({ id }: { id: string }) {
   return (
     <div className="flex min-w-0 flex-col gap-6">
       <PageIntro
+        mark={<WorkspaceIcon name="database" className="size-11 sm:size-13" />}
         eyebrow={<Link to="/services" className="inline-flex items-center gap-1.5 hover:text-foreground"><ArrowLeft className="size-3.5" aria-hidden="true" />{t("Services", "Dienste")}</Link>}
         title={instance.name}
         description={new URL(instance.apiUrl).hostname}
@@ -240,20 +243,8 @@ function InstanceWorkspace({ id }: { id: string }) {
         onValueChange={(value) => setSearch({ tab: value })}
         className="gap-6"
       >
-        <TabsList variant="line" aria-label={t("Database sections", "Datenbankbereiche")} className="max-w-full overflow-x-auto">
-          <TabsTrigger value="overview">
-            {t("Overview", "Übersicht")}
-          </TabsTrigger>
-          <TabsTrigger value="apps">{t("Apps", "Apps")}</TabsTrigger>
-          <TabsTrigger value="functions">Edge Functions</TabsTrigger>
-          <TabsTrigger value="backups">{t("Backups", "Backups")}</TabsTrigger>
-          <TabsTrigger value="settings">
-            {t("Settings", "Einstellungen")}
-          </TabsTrigger>
-          <TabsTrigger value="activity">
-            {t("Activity", "Aktivitäten")}
-          </TabsTrigger>
-        </TabsList>
+        <SectionTabs label={t("Database sections", "Datenbankbereiche")} items={tabs}
+          selected={tab} onSelect={value => setSearch({ tab: value })} />
         <TabsContent value="overview">
           <SupabaseOverview instance={instance} connections={links} connectionsReady={connections.isSuccess} navigate={(tab) => setSearch({ tab })} />
         </TabsContent>

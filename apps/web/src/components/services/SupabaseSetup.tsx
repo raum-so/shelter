@@ -1,3 +1,4 @@
+import { WorkspaceIcon } from "@/components/WorkspaceIcon";
 import { SupabaseReview, useConnectionReview } from "./SupabaseReview";
 import { useEffect, useState, type FormEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -7,7 +8,6 @@ import {
   ChevronDown,
   CircleHelp,
   CheckCircle2,
-  Database,
   Mail,
   Settings2,
 } from "lucide-react";
@@ -147,8 +147,8 @@ export function SupabaseSetup({
     capacity.data?.status !== "blocked";
   const capacityLabels = {
     worker: t(
-      "The deployment worker is offline",
-      "Der Deployment-Worker ist offline",
+      "The build service is offline",
+      "Der Build-Dienst ist offline",
     ),
     memory: capacity.data?.requiredMemory && capacity.data.available?.totalMemoryBytes &&
       capacity.data.available.totalMemoryBytes < capacity.data.requiredMemory
@@ -193,7 +193,7 @@ export function SupabaseSetup({
     <form
       onSubmit={submit}
       aria-busy={pending}
-      className="grid items-start gap-6 pb-32 [&_input]:scroll-mb-32 [&_select]:scroll-mb-32 [&_textarea]:scroll-mb-32 xl:grid-cols-[minmax(0,1fr)_20rem] xl:pb-0"
+      className="grid items-start gap-6 lg:pb-32 [&_input]:scroll-mb-32 [&_select]:scroll-mb-32 [&_textarea]:scroll-mb-32 xl:grid-cols-[minmax(0,1fr)_20rem] xl:pb-0"
     >
       <fieldset disabled={pending} className="flex min-w-0 flex-col gap-6">
         <Card>
@@ -576,7 +576,7 @@ export function SupabaseSetup({
       <aside className="min-w-0 xl:sticky xl:top-6">
         <Card>
           <CardHeader>
-            <Database className="mb-2 size-6 text-primary" aria-hidden="true" />
+            <WorkspaceIcon name="database" className="mb-2 size-9" />
             <CardTitle className="[overflow-wrap:anywhere]">
               {name.trim() || t("Your database", "Deine Datenbank")}
             </CardTitle>
@@ -657,7 +657,7 @@ export function SupabaseSetup({
             {apiAddress?.availability && studioAddress?.availability && addresses.api !== addresses.studio &&
               <p className="flex items-center gap-2 text-sm text-muted-foreground"><CheckCircle2 className="size-4 shrink-0 text-success"/>{t("Both addresses are available.","Beide Adressen sind verfügbar.")}</p>}
           </CardContent>
-          <CardFooter className="fixed inset-x-0 bottom-0 z-30 flex-col items-stretch rounded-none border-t bg-background/95 p-4 pb-[max(1rem,env(safe-area-inset-bottom))] backdrop-blur-sm sm:flex-row sm:items-center sm:justify-between lg:left-60 xl:static xl:rounded-b-lg xl:bg-muted/20 xl:backdrop-blur-none">
+          <CardFooter data-mobile-actions="" className="inset-x-0 bottom-0 z-30 flex-col items-stretch rounded-none border-t bg-background/95 p-4 pb-[max(1rem,env(safe-area-inset-bottom))] backdrop-blur-sm sm:flex-row sm:items-center sm:justify-between lg:left-60 xl:static xl:rounded-b-lg xl:bg-muted/20 xl:backdrop-blur-none">
             <p role="status" className="text-xs text-muted-foreground xl:hidden">
               {capacity.data?.status === "blocked"
                 ? t("Check server requirements below.", "Prüfe unten die Serveranforderungen.")

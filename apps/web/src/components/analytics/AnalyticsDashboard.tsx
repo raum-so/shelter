@@ -204,7 +204,7 @@ export function AnalyticsDashboard({ projectId, report, range, discovery, paused
                 <EmptyTitle>{paused ? t('Measurement paused', 'Messung pausiert') : t('No measurements yet', 'Noch keine Messwerte')}</EmptyTitle>
                 <EmptyDescription>{readOnly ? t('Analytics excludes protected and redirected domains.', 'Geschützte und weitergeleitete Domains sind ausgenommen.') : paused
                   ? t('Resume in settings to collect new data.', 'Setze die Messung in den Einstellungen fort.')
-                  : t('The worker checks the counters every 30 seconds. This view updates automatically.', 'Der Worker prüft die Zähler alle 30 Sekunden. Die Ansicht aktualisiert sich automatisch.')}</EmptyDescription>
+                  : t('Shelter checks the counters every 30 seconds. This view updates automatically.', 'Shelter prüft die Zähler alle 30 Sekunden. Die Ansicht aktualisiert sich automatisch.')}</EmptyDescription>
               </EmptyHeader>
             </Empty>}
         </CardContent>

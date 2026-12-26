@@ -1,6 +1,7 @@
+import { WorkspaceIcon } from "@/components/WorkspaceIcon";
 import { useEffect, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
-import { ArrowLeft, Database, RefreshCw } from "lucide-react";
+import { ArrowLeft, RefreshCw } from "lucide-react";
 import { api } from "@/api/client";
 import { useI18n } from "@/i18n";
 import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert";
@@ -32,7 +33,7 @@ export function StudioLaunchPage() {
     <Card className="mx-auto mt-8 w-full max-w-lg sm:mt-16">
       <CardHeader>
         <CardTitle>
-          <h1 className="flex items-center gap-2"><Database className="size-4" aria-hidden="true" /> Supabase Studio</h1>
+          <h1 className="page-title flex items-center gap-3"><WorkspaceIcon name="database" className="size-10" /> Supabase Studio</h1>
         </CardTitle>
       </CardHeader>
       <CardContent className="flex flex-col gap-5">

@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
-import { Database, RotateCw, TextCursorInput } from 'lucide-react';
+import { WorkspaceIcon } from '@/components/WorkspaceIcon';
+import { RotateCw } from 'lucide-react';
 import { useI18n } from '@/i18n';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -24,13 +25,12 @@ export function ProjectServiceRow({
 }) {
   const { t } = useI18n();
   const database = service === 'database';
-  const Icon = database ? Database : TextCursorInput;
   const label = database ? t('Database', 'Datenbank') : t('AI model', 'KI-Modell');
 
   return (
     <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-t pt-3">
       <span className="flex min-w-0 items-center gap-2 text-sm">
-        <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+        <WorkspaceIcon name={service} className="size-5" />
         <span className="grid min-w-0">
           <span className="truncate">{name ?? label}</span>
           {query?.isError && (

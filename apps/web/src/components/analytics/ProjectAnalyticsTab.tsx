@@ -142,8 +142,8 @@ function DomainPanel({ projectId, domain, selector }: {
           {stale && <Alert>
             <TriangleAlert className="text-warning" />
             <AlertTitle>{t('No recent measurements', 'Aktuelle Messwerte fehlen')}</AlertTitle>
-            <AlertDescription>{t('Check the worker and the installed routing configuration. Missing intervals are left blank.',
-              'Prüfe den Worker und die installierte Routing-Konfiguration. Fehlende Zeiträume bleiben leer.')}</AlertDescription>
+            <AlertDescription>{t('Check the build service and the installed routing configuration. Missing intervals are left blank.',
+              'Prüfe den Build-Dienst und die installierte Routing-Konfiguration. Fehlende Zeiträume bleiben leer.')}</AlertDescription>
           </Alert>}
           {redirected && <Alert><Globe2 /><AlertDescription>{t('Forwarding pauses analytics here. Open the primary domain for new measurements.',
             'Die Weiterleitung pausiert hier die Webanalyse. Neue Abrufe kannst du auf der Hauptdomain messen.')}</AlertDescription></Alert>}

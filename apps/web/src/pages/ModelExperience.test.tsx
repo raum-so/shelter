@@ -3,12 +3,13 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { I18nProvider } from "@/i18n";
 import { api } from "@/api/client";
 import type { ManagedModel, ModelReview } from "@/api/model-types";
 import { ProjectModel, acceptsModel } from "@/components/services/ProjectModel";
 import type { Project } from "@/types";
+import { ModelPage } from "./ModelPage";
 import { ModelSetupPage } from "./ModelSetupPage";
 import { ModelPlayground } from "@/components/services/ModelPlayground";
 import { ModelApps } from "@/components/services/ModelApps";
@@ -35,9 +36,9 @@ const project = {
   buildType: "auto",
   currentDeployment: { runtimeKind: "node" },
 };
-function show(element: React.ReactNode, url = "/") {
+function show(element: React.ReactNode, url = "/", models: ManagedModel[] = []) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
-  client.setQueryData(["models"], { models: [] });
+  client.setQueryData(["models"], { models });
   client.setQueryData(
     ["projects"],
     [project, { ...project, id: "static", name: "Static site", buildType: "static" }],
@@ -76,6 +77,25 @@ const ready: ManagedModel = {
   example: null,
   errorCode: null,
 };
+it("keeps the license and exact source visible and discloses the full version on request", async () => {
+  const user = show(
+    <Routes>
+      <Route path="/services/models/:id" element={<ModelPage />} />
+    </Routes>,
+    "/services/models/mdl_test?tab=settings",
+    [ready],
+  );
+  expect(screen.getByText("License · MIT")).toBeTruthy();
+  expect(screen.getByRole("link", { name: info.repository }).getAttribute("href")).toBe(
+    "https://huggingface.co/" + info.repository + "/tree/" + info.revision,
+  );
+  const summary = screen.getByText("Version details");
+  const version = screen.getByText(info.revision).closest("details");
+  expect(version?.open).toBe(false);
+  await user.click(summary);
+  expect(version?.open).toBe(true);
+});
+
 function review(fits: boolean): ModelReview {
   return {
     model: info,
@@ -110,6 +130,7 @@ it("detects the Laya link, reports insufficient RAM and invalidates a successful
     repository: "https://huggingface.co/Infin8-AI/laya",
   });
   expect(await screen.findByText(/Not enough free memory/)).toBeTruthy();
+  expect(screen.getByText("MIT")).toBeTruthy();
   expect((input as HTMLInputElement).value).toBe("Infin8-AI/laya");
   expect(screen.queryByRole("button", { name: "Install and test" })).toBeNull();
   await user.click(screen.getByRole("button", { name: "Check again" }));

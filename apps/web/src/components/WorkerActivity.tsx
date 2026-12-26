@@ -20,7 +20,7 @@ function progressLabel(state: DeploymentProgress['state'], t: Translate) {
     case 'stalled':
       return t('No recent progress', 'Kein aktueller Fortschritt');
     case 'offline':
-      return t('Worker unavailable', 'Worker nicht erreichbar');
+      return t('Build service unavailable', 'Build-Dienst nicht erreichbar');
     case 'waiting':
       return t('In the queue', 'In der Warteschlange');
     case 'capacity':
@@ -54,8 +54,8 @@ export function QueueNotice({ progress, refresh }: { progress: DeploymentProgres
                 'Shelter prüft die Kapazität automatisch erneut. Die Live-Version bleibt unverändert.',
               )
             : t(
-                'Last progress {time}. Check the worker before submitting a second deployment.',
-                'Letzter Fortschritt {time}. Prüfe den Worker, bevor du ein weiteres Deployment startest.',
+                'Last progress {time}. Check the build service before submitting a second deployment.',
+                'Letzter Fortschritt {time}. Prüfe den Build-Dienst, bevor du ein weiteres Deployment startest.',
                 { time: formatRelative(progress.lastProgressAt, locale) },
               )}
         {!waiting && (
@@ -148,7 +148,7 @@ export function WorkerActivity({ summary }: { summary: Summary }) {
                 active: summary.working,
                 waiting: summary.waiting,
               })
-            : t('The worker is unavailable.', 'Der Worker ist nicht erreichbar.')}
+            : t('The build service is unavailable.', 'Der Build-Dienst ist nicht erreichbar.')}
         </CardDescription>
       </CardHeader>
       <CardContent className="grid gap-4 p-5 sm:p-6">

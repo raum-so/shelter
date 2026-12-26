@@ -1,3 +1,4 @@
+import { WorkspaceIcon } from '@/components/WorkspaceIcon';
 import { useState, useRef, useEffect } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -23,7 +24,7 @@ import { Badge } from '@/components/ui/badge';
 import { formatBytes } from '@/utils/server-metrics';
 import { acceptsModel } from '@/components/services/ProjectModel';
 import { LayaStarter } from '@/components/services/LayaStarter';
-import { modelError, taskName, ServicesBack, useModels } from '@/components/services/ModelList';
+import { licenseName, modelError, taskName, ServicesBack, useModels } from '@/components/services/ModelList';
 
 const defaults = { classify: 'Infin8-AI/laya', generate: 'Qwen/Qwen3-0.6B-GGUF' };
 function repositoryName(input: string) {
@@ -127,6 +128,7 @@ function Setup({ current }: { current?: ManagedModel }) {
   return (
     <div className="flex min-w-0 flex-col gap-6">
       <PageIntro
+        mark={<WorkspaceIcon name="model" className="size-11 sm:size-13" />}
         eyebrow={
           current ? (
             <Link
@@ -502,7 +504,7 @@ function Capacity({ data }: { data: ModelReview }) {
         </a>
         <div className="flex flex-wrap items-center gap-2 text-muted-foreground">
           {formatBytes(model.bytes, locale)} · {t('Download', 'Download')}{' '}
-          <Badge variant="outline">{model.license ?? t('Check license', 'Lizenz prüfen')}</Badge>
+          <Badge variant="outline">{model.license ? licenseName(model.license) : t('Check license', 'Lizenz prüfen')}</Badge>
         </div>
         <details className="min-w-0 text-muted-foreground">
           <summary className="cursor-pointer rounded-sm text-xs font-medium focus-visible:ring-2 focus-visible:ring-ring">

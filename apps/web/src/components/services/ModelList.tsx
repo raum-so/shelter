@@ -1,11 +1,12 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { AppWindow, ArrowLeft, ChevronRight, Plus, Tags, TextCursorInput } from 'lucide-react';
+import { AppWindow, ArrowLeft, ChevronRight, Plus } from 'lucide-react';
 import { api, ApiError } from '@/api/client';
 import type { ManagedModel, ModelJob, ModelTask } from '@/api/model-types';
 import { useI18n, type Translate } from '@/i18n';
 import { Button, Skeleton, StatusBadge } from '@/components/ui';
-import { Card, CardContent, CardHeader, CardTitle, CardAction } from '@/components/ui/card';
+import { WorkspaceIcon } from '@/components/WorkspaceIcon';
+import { ServiceIntro } from './ServiceIntro';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { formatRelative } from '@/utils/format';
@@ -53,8 +54,8 @@ export function modelError(value: unknown, t: Translate) {
     case 'MODEL_METRICS_UNAVAILABLE':
     case 'MODEL_DOCKER_UNAVAILABLE':
       return t(
-        'Server measurements are unavailable. Check the worker and retry.',
-        'Aktuelle Serverwerte fehlen. Prüfe den Worker und versuche es erneut.',
+        'Server measurements are unavailable. Check the build service and retry.',
+        'Aktuelle Serverwerte fehlen. Prüfe den Build-Dienst und versuche es erneut.',
       );
     case 'MODEL_ARCH_UNSUPPORTED':
       return t(
@@ -131,8 +132,8 @@ export function modelError(value: unknown, t: Translate) {
       );
     case 'MODEL_PLAYGROUND_UNAVAILABLE':
       return t(
-        'No response. Check whether the worker and model are available, or try a shorter text.',
-        'Keine Antwort. Prüfe, ob Worker und Modell laufen, oder probiere einen kürzeren Text.',
+        'No response. Check whether the build service and model are available, or try a shorter text.',
+        'Keine Antwort. Prüfe, ob Build-Dienst und Modell laufen, oder probiere einen kürzeren Text.',
       );
     case 'MODEL_BUSY':
     case 'DEPLOYMENT_ACTIVE':
@@ -160,6 +161,14 @@ export function modelError(value: unknown, t: Translate) {
       );
   }
 }
+export function licenseName(identifier: string) {
+  switch (identifier.toLowerCase()) {
+    case 'mit': return 'MIT';
+    case 'apache-2.0': return 'Apache 2.0';
+    default: return identifier;
+  }
+}
+
 export function taskName(task: ModelTask, t: Translate) {
   return task === 'classify' ? t('Classify text', 'Text einordnen') : t('Generate text', 'Text generieren');
 }
@@ -261,7 +270,7 @@ export function ModelList() {
     );
   const rows = models.data.models;
   const add = (
-    <Button asChild size="sm" variant="outline">
+    <Button asChild size={rows.length ? "sm" : "default"} variant="outline">
       <Link to="/services/models/new">
         <Plus data-icon="inline-start" />
         {t('Add AI', 'KI hinzufügen')}
@@ -270,50 +279,33 @@ export function ModelList() {
   );
   if (!rows.length)
     return (
-      <Card>
-        <CardContent className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex min-w-0 items-start gap-3">
-            <span className="grid size-10 shrink-0 place-items-center rounded-lg border bg-muted/40">
-              <TextCursorInput className="size-5 text-muted-foreground" aria-hidden="true" />
-            </span>
-            <div className="grid gap-1">
-              <h2 className="font-semibold">{t('AI models', 'KI-Modelle')}</h2>
-              <p className="text-sm text-muted-foreground">
-                {t(
-                  'Run a model from Hugging Face on this server.',
-                  'Betreibe ein Modell von Hugging Face auf diesem Server.',
-                )}
-              </p>
-            </div>
-          </div>
-          {add}
-        </CardContent>
-      </Card>
+      <ServiceIntro service="model" title={t('AI models', 'KI-Modelle')}
+        description={t(
+          'Choose a model on Hugging Face. Shelter checks if your server can run it before you download it.',
+          'Wähle ein Modell von Hugging Face. Shelter prüft vor dem Download, ob dein Server dafür ausreicht.',
+        )}>
+        {add}
+      </ServiceIntro>
     );
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>
-          <h2 className="flex items-center gap-2">
-            {t('AI models', 'KI-Modelle')} <Badge variant="secondary">{rows.length}</Badge>
-          </h2>
-        </CardTitle>
-        <CardAction>{add}</CardAction>
-      </CardHeader>
-      <CardContent>
+    <section aria-labelledby="model-list-title">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-3">
+        <h2 className="section-name flex items-center gap-2" id="model-list-title">
+          {t('AI models', 'KI-Modelle')} <Badge variant="secondary">{rows.length}</Badge>
+        </h2>
+        {add}
+      </div>
+      <div className="pt-4">
         <div className="divide-y">
           {rows.map((model) => {
             const info = model.active ?? model.desired;
-            const Icon = info.task === 'generate' ? TextCursorInput : Tags;
             return (
               <article
                 key={model.id}
                 className="grid min-w-0 items-center gap-4 py-5 first:pt-0 last:pb-0 sm:grid-cols-[minmax(0,1fr)_auto] xl:grid-cols-[minmax(0,1fr)_minmax(12rem,0.7fr)_auto]"
               >
                 <div className="flex min-w-0 items-start gap-3">
-                  <span className="grid size-10 shrink-0 place-items-center rounded-lg border bg-muted/40">
-                    <Icon className="size-5 text-muted-foreground" aria-hidden="true" />
-                  </span>
+                  <WorkspaceIcon name="model" className="size-10" />
                   <div className="grid min-w-0 gap-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <h3 className="min-w-0 text-base font-semibold tracking-tight [overflow-wrap:anywhere]">
@@ -356,7 +348,7 @@ export function ModelList() {
             );
           })}
         </div>
-      </CardContent>
-    </Card>
+      </div>
+    </section>
   );
 }

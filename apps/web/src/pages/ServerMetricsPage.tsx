@@ -1,3 +1,4 @@
+import { WorkspaceIcon } from '@/components/WorkspaceIcon';
 import { WorkerActivity } from '@/components/WorkerActivity';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
@@ -17,7 +18,6 @@ import {
   MemoryStick,
   Network,
   RefreshCw,
-  Server,
   Timer,
   Workflow,
   type LucideIcon,
@@ -164,7 +164,7 @@ function serviceStateLabel(state: string, t: ReturnType<typeof useI18n>['t']) {
 function healthCopy(id: ServerHealthId, current: ServerMetricsCurrent, sampledAt: string | null, t: ReturnType<typeof useI18n>['t'], locale: 'en' | 'de') {
   const labels: Record<ServerHealthId, string> = {
     collector: t('Metrics collector', 'Metrik-Collector'),
-    worker: t('Deployment worker', 'Deployment-Worker'),
+    worker: t('Build service', 'Build-Dienst'),
     docker: 'Docker Engine',
     cpu: 'CPU',
     memory: t('Memory', 'Arbeitsspeicher'),
@@ -214,7 +214,7 @@ export function ServerMetricsPage() {
   if (metrics.isError && !metrics.data) {
     return (
       <div className="grid gap-8">
-        <PageIntro title={t('Server metrics', 'Servermetriken')} description={t('Live resource usage and Shelter services on this VPS.', 'Live-Ressourcennutzung und Shelter-Dienste auf diesem VPS.')} />
+        <PageIntro mark={<WorkspaceIcon name="server" className="size-11 sm:size-13" />} title={t('Server', 'Server')} description={t('Live resource usage and Shelter services on this VPS.', 'Live-Ressourcennutzung und Shelter-Dienste auf diesem VPS.')} />
         <ErrorState
           title={t('Server metrics are unavailable', 'Servermetriken sind nicht erreichbar')}
           message={metrics.error instanceof Error ? metrics.error.message : t('The metrics endpoint could not be loaded.', 'Der Metrik-Endpunkt konnte nicht geladen werden.')}
@@ -233,9 +233,9 @@ export function ServerMetricsPage() {
   return (
     <div className="flex min-w-0 w-full flex-col gap-6">
       <PageIntro
-        eyebrow={<><Server className="size-4" aria-hidden="true" /> {t('Infrastructure', 'Infrastruktur')}</>}
-        title={t('Server metrics', 'Servermetriken')}
-        description={t('Resource usage, app traffic and service health.', 'Ressourcenauslastung, App-Traffic und Dienststatus.')}
+        mark={<WorkspaceIcon name="server" className="size-11 sm:size-13" />}
+        title={t('Server', 'Server')}
+        description={t('See how much room is left for your projects and whether services are running.', 'Prüfe, wie viel Platz deine Projekte noch haben und ob alle Dienste laufen.')}
         actions={(
           <>
             {statusBadge(data.status, t)}
@@ -260,7 +260,7 @@ export function ServerMetricsPage() {
         data.operations?.connected === false ? null : <Alert>
           <Activity className="animate-pulse" aria-hidden="true" />
           <AlertTitle>{t('Collecting the first measurements', 'Erste Messwerte werden erfasst')}</AlertTitle>
-          <AlertDescription>{t('The worker is preparing the first server snapshot. This usually takes less than a minute.', 'Der Worker bereitet den ersten Server-Messpunkt vor. Das dauert normalerweise weniger als eine Minute.')}</AlertDescription>
+          <AlertDescription>{t('Shelter is preparing the first server snapshot. This usually takes less than a minute.', 'Shelter bereitet den ersten Server-Messpunkt vor. Das dauert normalerweise weniger als eine Minute.')}</AlertDescription>
         </Alert>
       ) : (
         <>

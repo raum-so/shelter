@@ -99,7 +99,7 @@ export function LayaStarter() {
                 {code === 'INFERENCE_CAPACITY_LOW'
                   ? t('There is too little capacity. Check the server before trying again.', 'Die Kapazität reicht nicht aus. Prüfe den Server vor einem neuen Versuch.')
                   : code === 'INFERENCE_METRICS_UNAVAILABLE'
-                    ? t('Check the worker and wait for current measurements.', 'Prüfe den Worker und warte auf aktuelle Messwerte.')
+                    ? t('Check the build service and wait for current measurements.', 'Prüfe den Build-Dienst und warte auf aktuelle Messwerte.')
                     : t('Could not confirm creation. Check Projects before trying again.', 'Erstellung nicht bestätigt. Prüfe vor einem neuen Versuch die Projektliste.')}
               </p>}
               <DialogFooter>
