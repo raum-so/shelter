@@ -310,6 +310,9 @@
 }
 
 @layer components {
+  @media (max-width: 39.99rem) {
+    .page-intro .page-title { font-size: clamp(1.65rem, 7.3vw, 2.05rem); }
+  }
   .page-title {
     @apply font-display;
     min-width: 0;
