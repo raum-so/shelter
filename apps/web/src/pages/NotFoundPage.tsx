@@ -15,7 +15,7 @@ export function NotFoundPage() {
   const { t } = useI18n();
   return (
     <div className="mx-auto grid min-h-[calc(100svh-5rem)] w-full max-w-3xl place-items-center px-4 py-10 sm:px-6">
-      <Empty className="min-h-80 border-0 p-6">
+      <Empty className="workspace-pattern min-h-80 border bg-card p-6 shadow-panel">
         <EmptyHeader className="max-w-md">
           <EmptyMedia variant="icon">
             <Compass aria-hidden="true" />

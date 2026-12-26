@@ -1,16 +1,14 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router-dom';
-import { ArrowRight, Check, Circle, RefreshCw } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Check, ChevronDown, RefreshCw } from 'lucide-react';
 import { api } from '../api/client';
 import { useI18n } from '../i18n';
 import { Button, ErrorState, PageIntro, Skeleton } from '../components/ui';
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '../components/ui/card';
+import { Card, CardHeader, CardTitle } from '../components/ui/card';
+import { Badge } from '../components/ui/badge';
+import { Progress } from '../components/ui/progress';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../components/ui/dropdown-menu';
+import { cn } from '../lib/utils';
 import { Alert, AlertDescription, AlertTitle } from '../components/ui/alert';
 import { setupProgress } from '../utils/setup';
 import { SettingsPage } from './SettingsPage';
@@ -38,14 +36,16 @@ export function SetupPage() {
     void cloudflare.refetch();
     void github.refetch();
   };
-  if (overview.isPending || cloudflare.isPending || github.isPending)
+  const loading = overview.isFetching || cloudflare.isFetching || github.isFetching;
+  const isDetail = step && ['cloudflare', 'protection', 'github', 'project'].includes(step);
+  if (!isDetail && (overview.isPending || cloudflare.isPending))
     return (
       <Skeleton
         className="h-72"
         aria-label={t('Loading setup', 'Einrichtung wird geladen')}
       />
     );
-  if (overview.isError || cloudflare.isError || github.isError)
+  if (!isDetail && (!overview.data || !cloudflare.data))
     return (
       <ErrorState
         title={t(
@@ -63,19 +63,19 @@ export function SetupPage() {
         }
       />
     );
-  const state = setupProgress(
+  const githubConnected = Boolean(github.data?.connected && github.data.installations.some(
+    (installation) => !installation.suspendedAt,
+  ));
+  const state = overview.data && cloudflare.data ? setupProgress(
     overview.data,
     cloudflare.data,
-    github.data.connected &&
-      github.data.installations.some(
-        (installation) => !installation.suspendedAt,
-      ),
-  );
+    githubConnected,
+  ) : null;
   const steps = [
     {
       id: 'server',
-      title: t('Server ready', 'Server bereit'),
-      done: state.server,
+      title: t('Server and worker', 'Server und Worker'),
+      done: state?.server,
       to: '/server',
       description: t(
         'The API is reachable. The worker must be online before deployments can run.',
@@ -88,17 +88,17 @@ export function SetupPage() {
         'Connect Cloudflare & choose a domain',
         'Cloudflare verbinden & Domain wählen',
       ),
-      done: state.connection,
+      done: state?.connection,
       to: '/setup/cloudflare',
       description: t(
-        'Use the token template, select a domain and let Shelter create the tunnel and DNS record.',
-        'Nutze die Token-Vorlage, wähle eine Domain und lasse Shelter Tunnel und DNS-Eintrag erstellen.',
+        'Choose your panel domain. Shelter creates the tunnel and DNS record.',
+        'Wähle die Panel-Domain. Shelter erstellt den Tunnel und den DNS-Eintrag.',
       ),
     },
     {
       id: 'protection',
       title: t('Protect your panel', 'Panel schützen'),
-      done: state.protection,
+      done: state?.protection,
       to: '/setup/protection',
       description: t(
         'Configure Cloudflare Access for the exact panel hostname and confirm your review. Shelter does not inspect the policy automatically.',
@@ -107,18 +107,17 @@ export function SetupPage() {
     },
     {
       id: 'github',
-      title: t('Connect GitHub (optional)', 'GitHub verbinden (optional)'),
-      done: state.github,
+      title: t('Connect GitHub', 'GitHub verbinden'),
+      done: githubConnected,
       to: '/setup/github',
-      description: t(
-        'Confirm your dedicated GitHub App and choose the repositories it may access. You can also use an upload or public Git URL.',
-        'Bestätige deine eigene GitHub App und wähle die erlaubten Repositories. Alternativ kannst du einen Upload oder eine öffentliche Git-URL nutzen.',
-      ),
+      description: github.isError
+        ? t('GitHub status is unavailable. You can still upload files or use a public Git URL.', 'Der GitHub-Status ist nicht verfügbar. Du kannst weiterhin Dateien hochladen oder eine öffentliche Git-URL nutzen.')
+        : t('Grant access to selected repositories. You can also upload files or enter a public Git URL.', 'Gib ausgewählte Repositories frei. Du kannst auch Dateien hochladen oder eine öffentliche Git-URL angeben.'),
     },
     {
       id: 'project',
       title: t('Deploy your first project', 'Erstes Projekt deployen'),
-      done: state.deployed,
+      done: state?.deployed,
       to: '/setup/project',
       description: t(
         'Select your source. Shelter analyzes it and suggests build settings.',
@@ -126,99 +125,109 @@ export function SetupPage() {
       ),
     },
   ];
-  const current = steps.find((item) => item.id === step);
-  return (
-    <div className="flex flex-col gap-6">
+  const currentIndex = steps.findIndex((item) => item.id === step);
+  const required = steps.filter((item) => item.id !== 'github');
+  const next = required.find((item) => !item.done);
+  const completed = required.filter((item) => item.done).length;
+  const progressTitle = t(
+    '{completed} of {total} required steps complete',
+    '{completed} von {total} erforderlichen Schritten erledigt',
+    { completed, total: required.length },
+  );
+
+  if (!isDetail) return (
+    <div className="flex min-w-0 max-w-4xl flex-col gap-6">
       <PageIntro
-        title={t('Make yourself at home', 'Richte dein Shelter ein')}
-        description={t(
-          'From a fresh server to your first deployment. Progress comes from your actual configuration, so you can continue at any time.',
-          'Vom frischen Server zum ersten Deployment. Der Fortschritt wird aus deiner Konfiguration ermittelt; du kannst jederzeit fortfahren.',
-        )}
+        title={t('Setup guide', 'Einrichtung')}
+        description={t('Set up your server and publish your first project. Your progress follows your current settings.', 'Richte deinen Server ein und veröffentliche das erste Projekt. Dein Fortschritt ergibt sich aus den aktuellen Einstellungen.')}
         actions={
-          <Button variant="outline" onClick={refresh}>
-            <RefreshCw aria-hidden="true" />
+          <Button variant="outline" loading={loading} onClick={refresh}>
+            {!loading && <RefreshCw data-icon="inline-start" />}
             {t('Refresh status', 'Status aktualisieren')}
           </Button>
         }
       />
-      <nav aria-label={t('Setup progress', 'Einrichtungsfortschritt')}>
-        <ol className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+      {state?.complete && (
+        <Alert role="status">
+          <Check aria-hidden="true" />
+          <AlertTitle>{t('Your Shelter is ready', 'Dein Shelter ist bereit')}</AlertTitle>
+          <AlertDescription>
+            {t('A project is running and you have confirmed the panel protection.', 'Ein Projekt läuft und du hast den Panel-Schutz bestätigt.')}{' '}
+            <Link className="font-medium underline underline-offset-4" to="/dashboard">{t('Open dashboard', 'Dashboard öffnen')}</Link>
+          </AlertDescription>
+        </Alert>
+      )}
+      <Card className="gap-0 pb-0">
+        <CardHeader className="gap-3 border-b">
+          <CardTitle><h2>{progressTitle}</h2></CardTitle>
+          <Progress value={100 * completed / required.length} aria-label={progressTitle} />
+        </CardHeader>
+        <ol className="divide-y">
           {steps.map((item, index) => (
-            <li key={item.id}>
-              <Button
-                asChild
-                variant={current?.id === item.id ? 'default' : 'outline'}
-                className="h-full min-h-11 w-full justify-start whitespace-normal text-left"
-              >
-                <Link
-                  to={item.to}
-                  aria-current={current?.id === item.id ? 'step' : undefined}
-                >
-                  {item.done ? (
-                    <Check aria-hidden="true" />
-                  ) : (
-                    <Circle aria-hidden="true" />
-                  )}
-                  <span>
-                    {index + 1}. {item.title}
-                    <span className="sr-only">
-                      {' '}
-                      ·{' '}
-                      {item.done
-                        ? t('Complete', 'Abgeschlossen')
-                        : t('Pending', 'Ausstehend')}
-                    </span>
-                  </span>
+            <li
+              key={item.id}
+              className={cn(
+                'grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-3 px-(--card-spacing) py-5 sm:grid-cols-[auto_minmax(0,1fr)_auto] sm:gap-x-4',
+                next === item && 'bg-muted/25',
+              )}
+            >
+              <span className={cn(
+                'grid size-7 place-items-center rounded-full border text-xs font-medium tabular-nums',
+                item.done ? 'border-success/20 bg-success/10 text-success' : next === item ? 'border-primary bg-primary text-primary-foreground' : 'text-muted-foreground',
+              )}>
+                {item.done ? <><Check className="size-4" aria-hidden="true" /><span className="sr-only">{t('Complete', 'Abgeschlossen')}</span></> : index + 1}
+              </span>
+              <div className="min-w-0">
+                <div className="flex min-h-7 flex-wrap items-center gap-2">
+                  <h3 id={`setup-step-${item.id}`} className="font-semibold tracking-tight">{item.title}</h3>
+                  {item.id === 'github' && <Badge variant="outline">{t('Optional', 'Optional')}</Badge>}
+                  {next === item && <Badge variant="secondary">{t('Next step', 'Nächster Schritt')}</Badge>}
+                </div>
+                <p className="mt-1 max-w-prose text-sm leading-relaxed text-muted-foreground">{item.description}</p>
+              </div>
+              <Button asChild size="sm" variant={next === item ? 'default' : item.done ? 'ghost' : 'outline'} className="col-start-2 justify-self-start sm:col-start-3 sm:self-center">
+                <Link to={item.to} aria-describedby={`setup-step-${item.id}`}>
+                  <span>{item.done ? t('Review', 'Prüfen') : next === item ? t('Continue', 'Fortfahren') : t('Open', 'Öffnen')}</span>
+                  <ArrowRight data-icon="inline-end" />
                 </Link>
               </Button>
             </li>
           ))}
         </ol>
+      </Card>
+    </div>
+  );
+
+  return (
+    <div className="flex min-w-0 flex-col gap-6">
+      <nav className="flex flex-wrap items-center justify-between gap-2" aria-label={t('Setup progress', 'Einrichtungsfortschritt')}>
+        <Button asChild variant="ghost" size="sm">
+          <Link to="/setup"><ArrowLeft data-icon="inline-start" />{t('Setup guide', 'Einrichtung')}</Link>
+        </Button>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="outline" size="sm">
+              {t('Step {step} of {total}', 'Schritt {step} von {total}', { step: currentIndex + 1, total: steps.length })}
+              <ChevronDown data-icon="inline-end" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-72 max-w-[calc(100vw-2rem)]">
+            {steps.map((item, index) => (
+              <DropdownMenuItem key={item.id} asChild>
+                <Link to={item.to} aria-current={index === currentIndex ? 'step' : undefined} className="aria-[current=step]:bg-muted">
+                  <span className="tabular-nums text-muted-foreground">{index + 1}</span>
+                  {item.title}
+                  {item.done && <Check className="ml-auto" aria-label={t('Complete', 'Abgeschlossen')} />}
+                </Link>
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
       </nav>
-      {state.complete && (
-        <Alert>
-          <Check aria-hidden="true" />
-          <AlertTitle>
-            {t('Your Shelter is ready', 'Dein Shelter ist bereit')}
-          </AlertTitle>
-          <AlertDescription>
-            {t(
-              'A project is running and you have confirmed the panel protection.',
-              'Ein Projekt läuft und du hast den Panel-Schutz bestätigt.',
-            )}{' '}
-            <Link to="/dashboard">
-              {t('Open dashboard', 'Dashboard öffnen')}
-            </Link>
-          </AlertDescription>
-        </Alert>
-      )}
-      {!step && (
-        <div className="grid gap-4 md:grid-cols-2">
-          {steps.map((item) => (
-            <Card key={item.id}>
-              <CardHeader>
-                <CardTitle>{item.title}</CardTitle>
-                <CardDescription>{item.description}</CardDescription>
-              </CardHeader>
-              <CardContent>
-                <Button asChild variant={item.done ? 'outline' : 'default'}>
-                  <Link to={item.to}>
-                    {item.done
-                      ? t('Review', 'Prüfen')
-                      : t('Continue', 'Fortfahren')}
-                    <ArrowRight aria-hidden="true" />
-                  </Link>
-                </Button>
-              </CardContent>
-            </Card>
-          ))}
-        </div>
-      )}
       {(step === 'cloudflare' || step === 'protection') && (
         <>
-          <SettingsPage key="cloudflare" section="cloudflare" />
-          <Button asChild className="self-start">
+          <SettingsPage key={step} section="cloudflare" protectionOnly={step === 'protection'} />
+          <Button asChild className="self-end">
             <Link
               to={step === 'cloudflare' ? '/setup/protection' : '/setup/github'}
             >
@@ -231,9 +240,9 @@ export function SetupPage() {
       {step === 'github' && (
         <>
           <SettingsPage key="github" section="github" />
-          <Button asChild className="self-start">
+          <Button asChild className="self-end">
             <Link to="/setup/project">
-              {state.github
+              {githubConnected
                 ? t('Choose first project', 'Erstes Projekt wählen')
                 : t('Continue without GitHub', 'Ohne GitHub fortfahren')}
               <ArrowRight aria-hidden="true" />
