@@ -157,6 +157,20 @@ describe('PullRequestPreviewList', () => {
 describe('Project preview setup', () => {
   afterEach(() => vi.unstubAllGlobals());
 
+  it('does not announce a load failure before the previews tab has ever been opened', () => {
+    setLocale('en');
+    const client = new QueryClient();
+    const html = renderToStaticMarkup(
+      <QueryClientProvider client={client}>
+        <I18nProvider>
+          <ProjectPullRequestPreviews project={{ id: 'prj_123', name: 'Summer', status: 'live' }} active={false} />
+        </I18nProvider>
+      </QueryClientProvider>,
+    );
+    expect(html).toBe('');
+    client.clear();
+  });
+
   it('only offers active managed zones for preview DNS', () => {
     setLocale('en');
     const client = new QueryClient();

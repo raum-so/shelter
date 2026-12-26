@@ -440,6 +440,8 @@ export function ProjectPullRequestPreviews({
     }),
   });
 
+  // The inactive tab stays mounted to preserve edits, but has not requested data yet.
+  if (!active && !data) return null;
   if (previewsQuery.isLoading) {
     return (
       <div className="grid gap-5" role="status" aria-label={t('Loading pull request previews', 'Pull-Request-Previews werden geladen')}>

@@ -14,7 +14,7 @@ import {
 } from './ui/card';
 import { Skeleton } from './ui/skeleton';
 import { useI18n, type Translate } from '@/i18n';
-import { isFileStorageProject } from '../utils/project-runtime';
+import { activePreviewUrl, isFileStorageProject } from '../utils/project-runtime';
 
 interface ProjectPreviewCardProps {
   project: Project;
@@ -100,7 +100,8 @@ export function ProjectPreviewCard({ project, publicUrl }: ProjectPreviewCardPro
     );
   }
 
-  const ready = preview?.status === 'ready' && Boolean(preview.imageUrl) && !imageFailed;
+  const image = activePreviewUrl(project);
+  const ready = Boolean(image) && !imageFailed;
   const pending = !preview || preview.status === 'pending';
   const unavailable = !pending && !ready;
   const displayUrl = publicUrl?.replace(/^https?:\/\//, '') ?? t('Internal deployment preview', 'Interne Deployment-Vorschau');
@@ -136,8 +137,8 @@ export function ProjectPreviewCard({ project, publicUrl }: ProjectPreviewCardPro
                 <div className="aspect-video max-h-[34rem]">
                   {!imageLoaded && <Skeleton className="absolute inset-0 rounded-none" />}
                   <img
-                    key={preview.imageUrl}
-                    src={preview.imageUrl}
+                    key={image}
+                    src={image}
                     alt={t('Screenshot of website {name}', 'Screenshot der Website {name}', { name: project.name })}
                     className={`size-full object-cover object-top transition-opacity duration-500 ${imageLoaded ? 'opacity-100' : 'opacity-0'}`}
                     onLoad={() => setImageLoaded(true)}

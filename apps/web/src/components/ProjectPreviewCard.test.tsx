@@ -7,7 +7,7 @@ import { ProjectPreviewCard } from './ProjectPreviewCard';
 function project(preview: Project['preview']): Project {
   return {
     id: 'prj_preview',
-    name: 'Frog Website',
+    name: 'Meadow Website',
     status: 'live',
     sourceType: 'git',
     activeDeploymentId: 'dep_preview',
@@ -41,14 +41,28 @@ describe('ProjectPreviewCard', () => {
           imageUrl: '/api/projects/prj_preview/preview?deployment=dep_preview',
           capturedAt: '2026-07-14T08:00:00.000Z',
         })}
-        publicUrl="https://frog.example.com"
+        publicUrl="https://meadow.example.com"
       />,
     );
 
     expect(html).toContain('Website preview');
-    expect(html).toContain('frog.example.com');
+    expect(html).toContain('meadow.example.com');
     expect(html).toContain('/api/projects/prj_preview/preview?deployment=dep_preview');
-    expect(html).toContain('Screenshot of website Frog Website');
+    expect(html).toContain('Screenshot of website Meadow Website');
+  });
+
+  it.each([
+    'https://other.example/preview',
+    '//other.example/preview',
+    '/api/projects/other/preview?deployment=dep_preview',
+    '/api/projects/prj_preview/preview?deployment=previous',
+    '/api/projects/prj_preview/preview?deployment=dep_preview&extra=1',
+  ])('does not request untrusted preview metadata from %s', imageUrl => {
+    const html = renderPreview(<ProjectPreviewCard project={project({
+      status: 'ready', deploymentId: 'dep_preview', imageUrl,
+    })} />);
+    expect(html).not.toContain('<img');
+    expect(html).toContain('No visual preview available');
   });
 
   it('does not present a stale screenshot after an activation', () => {
