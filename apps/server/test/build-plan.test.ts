@@ -1,9 +1,11 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { strToU8, zipSync } from "fflate";
 import { afterEach, describe, expect, it } from "vitest";
 import { createBuildPlan } from "../src/services/build-plan.js";
 import { analyzeProjectDirectory } from "../src/services/project-analysis.js";
+import { extractZipArchive } from "../src/services/uploads.js";
 import type { ProjectRow } from "../src/types/models.js";
 
 const temporaryDirectories: string[] = [];
@@ -477,6 +479,21 @@ describe("build plan detection", () => {
     expect(() => createBuildPlan(project(), directory, generated(directory))).toThrow(/package\.json ist kein gültiges JSON/);
   });
 
+  it.each(["dist", "build", "node_modules", "vendor", "coverage", "out"])(
+    "checks every public file under %s even when source analysis skips that directory",
+    (folder) => {
+      const directory = temporaryProject();
+      fs.writeFileSync(path.join(directory, "guide.pdf"), "%PDF");
+      fs.mkdirSync(path.join(directory, folder));
+      fs.writeFileSync(path.join(directory, folder, "image.png"), "image");
+      expect(createBuildPlan(project(), directory, generated(directory)).kind).toBe("files");
+      fs.writeFileSync(path.join(directory, folder, "credentials.json"), "{}");
+      expect(() => createBuildPlan(project(), directory, generated(directory))).toThrow(/Kein unterstützter Build/);
+      expect(() => createBuildPlan(project({ build_type: "static" }), directory, generated(directory)))
+        .toThrow(/Kein unterstützter Build/);
+    }
+  );
+
   it("never publishes an unsupported package project as explicit file storage", () => {
     const directory = temporaryProject();
     fs.writeFileSync(path.join(directory, "package.json"), JSON.stringify({ name: "library-only" }));
@@ -500,6 +517,28 @@ describe("build plan detection", () => {
     }));
     fs.writeFileSync(path.join(directory, `${"a".repeat(241)}.txt`), "ignored");
     expect(createBuildPlan(project(), directory, generated(directory)).kind).toBe("static");
+  });
+
+  it("makes owner-only public ZIP assets readable by nginx without opening private files", async () => {
+    const directory = temporaryProject();
+    const archive = path.join(temporaryProject(), "site.zip");
+    const mode = { os: 3, attrs: 0o100600 << 16 };
+    fs.writeFileSync(archive, zipSync({
+      "index.html": [strToU8('<link rel="stylesheet" href="/assets/site.css">'), mode],
+      "assets/site.css": [strToU8("body {}"), mode],
+      "credentials.json": [strToU8("{}"), mode]
+    }));
+    await extractZipArchive(archive, directory, 4096);
+    const plan = createBuildPlan(project(), directory, generated(directory));
+    const dockerfile = fs.readFileSync(plan.dockerfilePath, "utf8");
+    const permissionStep = dockerfile.split("\n").find((line) => line.startsWith("RUN find "));
+    expect(plan.kind).toBe("static");
+    expect(permissionStep).toContain("-iname '*.html'");
+    expect(permissionStep).toContain("-iname '*.css'");
+    expect(permissionStep).not.toContain("json");
+    expect(permissionStep).toContain("-exec chgrp 101 {} + -exec chmod g+r {} +");
+    expect(dockerfile).toContain("USER 101:101");
+    expect(fs.statSync(path.join(directory, "index.html")).mode & 0o777).toBe(0o600);
   });
 
   it("mounts a prebuilt SPA at its uniform file-backed base path", () => {
