@@ -47,10 +47,15 @@ the latest attempt, and recent deployment history. Open Build logs to inspect
 a bounded excerpt. When the latest commit differs from the active commit,
 expand Compare commits to see both hashes and open GitHub when linked.
 
-The project overview, Domains, Pull Request Previews, Logs and Databases
-also render inline. Domain and preview requests accept a project hostname or
-ID. Logs can be filtered by stream. The database list opens job and backup
-details with a read-only tool call.
+The project overview, domains, pull request previews, logs, databases, model
+checks, production diagnostics and traffic summaries also render inline in
+compatible hosts. The cards use the host's language and light or dark theme.
+The plugin embeds its logo and fonts. Rendering a card requires no asset
+requests to an outside service.
+
+Domain and preview requests accept a project hostname or ID. Logs can be
+filtered by stream. The database list opens job and backup details with a
+read-only tool call.
 
 The local plugin lists its tools before pairing so the same Codex chat can
 use them after approval. Each call checks the current authorization and the

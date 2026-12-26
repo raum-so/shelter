@@ -1,33 +1,44 @@
+/// <reference path="./assets.d.ts" />
+import logo from "../../web/public/brand/shelter-icon-64.png";
+import dmSans from "@fontsource-variable/dm-sans/files/dm-sans-latin-wght-normal.woff2";
+import newsreader from "@fontsource-variable/newsreader/files/newsreader-latin-wght-normal.woff2";
+
+export const cardBrand = `<p class="brand"><img class="mark" src="${logo}" width="26" height="26" alt=""> Shelter</p>`;
+
 export const cardStyles = String.raw`
+    @font-face { font-family: "DM Sans"; font-weight: 100 900; font-display: swap; src: url("${dmSans}") format("woff2") }
+    @font-face { font-family: Newsreader; font-weight: 200 800; font-display: swap; src: url("${newsreader}") format("woff2") }
     :root {
       color-scheme: light dark;
-      --surface: light-dark(#fff, #161618);
-      --text: light-dark(#1d1d1f, #fafafa);
-      --muted: light-dark(#566273, #a8adb6);
-      --line: light-dark(#dce1e8, #323338);
-      --fill: light-dark(#f5f6f8, #212226);
-      --accent: light-dark(#202124, #f5f5f5);
-      --accent-surface: light-dark(#eceff3, #2b2c31);
-      --positive: light-dark(#00684b, #5cdbb0);
-      --positive-surface: light-dark(#eaf5ee, #27382f);
-      --negative: light-dark(#a02e37, #f4b7bc);
-      --negative-surface: light-dark(#faeced, #403033);
-      font: 14px/1.45 "Geist Variable", Geist, system-ui, sans-serif;
+      --surface: light-dark(#fcfbf8, #172120);
+      --text: light-dark(#212c27, #edf2eb);
+      --muted: light-dark(#58665f, #abbdb4);
+      --line: light-dark(#dce2da, #344340);
+      --fill: light-dark(#f1f3ed, #23322f);
+      --accent: light-dark(#20563f, #acdcbc);
+      --accent-ink: light-dark(#fff, #132d22);
+      --accent-surface: light-dark(#e7efe6, #2a4036);
+      --positive: light-dark(#176345, #8cd8af);
+      --positive-surface: light-dark(#e9f4ec, #253b33);
+      --negative: light-dark(#a82e39, #ffabb0);
+      --negative-surface: light-dark(#faeced, #402d2f);
+      --shade: light-dark(rgb(39 52 38 / .10), rgb(0 0 0 / .24));
+      font: 14px/1.45 "DM Sans", system-ui, sans-serif;
       color: var(--text);
     }
     * { box-sizing: border-box }
     body { margin: 0; padding: 3px }
     [hidden] { display: none !important }
-    .card { max-width: 720px; margin-inline: auto; padding: clamp(14px, 4vw, 22px); border: 1px solid var(--line); border-radius: 12px; background: var(--surface) }
+    .card { max-width: 720px; margin-inline: auto; padding: clamp(14px, 4vw, 22px); border: 1px solid var(--line); border-radius: 17px; background: var(--surface); box-shadow: 0 2px 6px -4px var(--shade) }
     .brand, .meta, .status, .heading, .actions, .row { display: flex; gap: 8px; align-items: center }
-    .brand { margin: 0 0 12px; font-size: .83rem; font-weight: 650 }
-    .mark { color: var(--surface); background: var(--accent); padding: 2px 6px; border-radius: 5px }
+    .brand { margin: 0 0 18px; font-size: 1.15rem; font-weight: 720; letter-spacing: -.042em }
+    .mark { border-radius: 23%; object-fit: contain; box-shadow: 0 1px 3px var(--shade) }
     .heading { justify-content: space-between; flex-wrap: wrap; margin-bottom: 16px }
-    h1 { margin: 0; font-size: clamp(1.25rem, 5vw, 1.65rem); letter-spacing: -.035em; overflow-wrap: anywhere }
+    h1 { margin: 0; font: 495 clamp(1.8rem, 5.2vw, 2.45rem)/1.14 Newsreader, Georgia, serif; letter-spacing: -.042em; overflow-wrap: anywhere }
     p { margin: 0 }
     .subtle, .label, time { color: var(--muted); font-size: .82rem; overflow-wrap: anywhere }
     .tag, code { padding: 2px 6px; border-radius: 5px; background: var(--fill); font-size: .82rem }
-    .tag { border: 1px solid var(--line); border-radius: 999px }
+    .tag { border: 1px solid var(--line); border-radius: 8px; font-weight: 550 }
     .summary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px }
     .tile { display: grid; align-content: start; gap: 4px; background: var(--fill); border-radius: 10px; padding: 12px; min-width: 0 }
     .status { font-size: .96rem; font-weight: 680 }
@@ -40,13 +51,17 @@ export const cardStyles = String.raw`
     .note, .panel { margin-top: 12px; background: var(--fill); border-radius: 9px; padding: 10px 12px; overflow-wrap: anywhere }
     .actions { margin-top: 12px; flex-wrap: wrap }
     button, summary { font: inherit; color: inherit; cursor: pointer }
-    button { min-height: 36px; border-radius: 8px; border: 1px solid var(--line); background: transparent; padding: 6px 10px; font-weight: 600 }
-    button.primary { background: var(--accent); color: var(--surface); border-color: transparent }
-    button:hover, summary:hover { background: var(--fill) }
+    button { min-height: 40px; border-radius: 11px; box-shadow: 0 2px 3px -1px var(--shade); border: 1px solid var(--line); background: transparent; padding: 6px 10px; font-weight: 600 }
+    button.primary { background: linear-gradient(180deg, #ffffff24, transparent), var(--accent); color: var(--accent-ink); border-color: var(--shade) }
+    button:not(.primary):hover, summary:hover { background: var(--fill) }
+    button.primary:hover { filter: brightness(1.08) }
+    button:disabled { opacity: .66; cursor: default }
+    button, .heading > *, .row > * { min-width: 0; max-width: 100%; overflow-wrap: anywhere }
     :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px }
     pre { max-height: 15rem; overflow: auto; font-size: .8rem; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0 }
     summary { padding: 10px 0 4px; font-weight: 650 }
     .row { flex-wrap: wrap; padding: 8px 0; border-top: 1px solid var(--line) }
+    @media (pointer:coarse) { button, select { min-height: 44px } }
     @media (max-width: 380px) { .summary { grid-template-columns: 1fr } }
 `;
 

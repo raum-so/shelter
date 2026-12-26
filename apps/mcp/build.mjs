@@ -7,6 +7,8 @@ const { metafile } = await build({
   metafile: true,
   entryPoints: ["src/index.ts"],
   bundle: true,
+  // MCP Apps must render offline, including inside the standalone Codex plugin.
+  loader: { ".png": "dataurl", ".woff2": "dataurl" },
   format: "esm",
   platform: "node",
   target: "node24",

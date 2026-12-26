@@ -1,4 +1,4 @@
-import { cardBridge, cardStyles } from "./card-template.js";
+import { cardBrand, cardBridge, cardStyles } from "./card-template.js";
 
 // Bundled with the stdio server and shared with the hosted MCP gateway.
 export const projectCardHtml = String.raw`<!doctype html>
@@ -18,7 +18,7 @@ ${cardStyles}
 </head>
 <body>
   <main class="card">
-    <p class="brand"><span class="mark" aria-hidden="true">S</span> Shelter</p>
+    ${cardBrand}
     <p id="message" role="status"></p>
     <article id="project" aria-labelledby="name" hidden>
       <header class="heading">

@@ -1,4 +1,4 @@
-import { cardBridge, cardStyles } from "./card-template.js";
+import { cardBrand, cardBridge, cardStyles } from "./card-template.js";
 
 type CardKind = "projects" | "domains" | "previews" | "logs" | "databases" | "models" | "diagnosis" | "traffic";
 
@@ -34,7 +34,7 @@ ${cardStyles}
     .section-heading { font-size: .94rem; margin: 16px 0 6px }
     .section-heading + .list { margin-top: 0 }
     .filter { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0 8px }
-    select { font: inherit; background: var(--fill); color: var(--text); border: 1px solid var(--line); border-radius: 7px; padding: 5px 8px }
+    select { font: inherit; background: var(--fill); color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 7px 10px; max-width: 100% }
     pre { max-height: 19rem; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--fill) }
     details.records { flex-basis: 100%; font-size: .84rem }
     dl { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; margin: 4px 0 }
@@ -48,7 +48,7 @@ ${cardStyles}
 </head>
 <body>
   <main class="card">
-    <p class="brand"><span class="mark" aria-hidden="true">S</span> Shelter</p>
+    ${cardBrand}
     <header class="heading">
       <div><h1 id="title" tabindex="-1"></h1><p id="scope" class="subtle" hidden></p></div>
       <span id="badge" class="tag" hidden></span>
@@ -64,10 +64,10 @@ ${cardBridge}
         models:"AI models", diagnosis:"Production check",traffic:"Traffic",coverage:"Coverage",pages:"Page requests",prior:"Previous",compared:"Comparable",
         insufficient:"Comparison unavailable.",onlyTotals:"Successful page requests. One person may make multiple requests.",
         noModels:"No models in this grant.",tested:"Last test",serverBusy:"There is enough space, but the server is busy. Check again before installing.",fits:"Capacity appears sufficient. Confirm by running a test after installation.",
-        capacityAdvice:{MODEL_ARCH_UNSUPPORTED:"This server needs an ARM64 or x86-64 CPU.",MODEL_CPU_LOW:"At least two CPU cores are needed.",MODEL_MEMORY_LOW:"Choose a smaller model or free up memory.",MODEL_DISK_LOW:"Free up storage or choose a smaller file.",MODEL_METRICS_UNAVAILABLE:"Check the worker and retry when measurements are current."},
+        capacityAdvice:{MODEL_ARCH_UNSUPPORTED:"This server needs an ARM64 or x86-64 CPU.",MODEL_CPU_LOW:"At least two CPU cores are needed.",MODEL_MEMORY_LOW:"Choose a smaller model or free up memory.",MODEL_DISK_LOW:"Free up storage or choose a smaller file.",MODEL_METRICS_UNAVAILABLE:"Check the build service and retry when measurements are current."},
         sampled:"Last measured",history:"Previous version still serving requests",backedUp:"Database, sign-in and files tested",
         blocked:"Check the server before installing.",download:"Download",required:"Storage" ,classify:"Classify text",generate:"Generate text",stale:"Last check out of date",
-        advice:{CHECK_SERVER_CAPACITY:"Check server capacity before retrying",CAPACITY_WAIT:"Waiting for server capacity",DEPLOYMENT_STALLED:"Check deployment progress",WORKER_OFFLINE:"Check the worker",NO_READY_DEPLOYMENT:"Review the deployment",NO_DOMAIN:"Connect a domain",DOMAIN_INACTIVE:"Check the domain",DNS_PENDING:"Check DNS and ownership",TLS_PENDING:"Check the certificate",RUNTIME_STALE:"Refresh server measurements",MEMORY_LIMIT:"Review the memory limit",RUNTIME_UNHEALTHY:"Check runtime logs",LATEST_BUILD_FAILED:"Check the latest build",VERIFY_PUBLIC_URL:"Verify the live address",REQUEST_RUNTIME_ACCESS:"Runtime data is outside this grant"},
+        advice:{CHECK_SERVER_CAPACITY:"Check server capacity before retrying",CAPACITY_WAIT:"Waiting for server capacity",DEPLOYMENT_STALLED:"Check deployment progress",WORKER_OFFLINE:"Check the build service",NO_READY_DEPLOYMENT:"Review the deployment",NO_DOMAIN:"Connect a domain",DOMAIN_INACTIVE:"Check the domain",DNS_PENDING:"Check DNS and ownership",TLS_PENDING:"Check the certificate",RUNTIME_STALE:"Refresh server measurements",MEMORY_LIMIT:"Review the memory limit",RUNTIME_UNHEALTHY:"Check runtime logs",LATEST_BUILD_FAILED:"Check the latest build",VERIFY_PUBLIC_URL:"Verify the live address",REQUEST_RUNTIME_ACCESS:"Runtime data is outside this grant"},
         projects: "Project overview", domains: "Domains", previews: "Pull request previews", logs: "Logs",
         databases: "Databases", buildLogs: "Build logs", runtimeLogs: "Runtime logs", database: "Database",
         loading: "Loading…", error: "Could not load Shelter data.", login: "Connect Shelter to view this card.",
@@ -81,7 +81,7 @@ ${cardBridge}
         records: "DNS records", yes: "Yes", no: "Pending", configured: "Preview builds", enabled: "Enabled",
         disabled: "Disabled", lifetime: "Preview lifetime", hours: "h", expires: "Expires", unknown: "Unknown",
         stream: "Stream", allStreams: "All streams", logLines: n => n + (n === 1 ? " line" : " lines"),
-        cpu: "CPU usage", memory: "Memory usage", restarts: "Restarts", health: "Health", worker: "Worker",
+        cpu: "CPU usage", memory: "Memory usage", restarts: "Restarts", health: "Health", worker: "Build service",
         apps: "Granted apps", moreApps: "Showing the first 50 granted apps.",
         steps: { test: "Test connection", verified: "Connection checked", review_test: "Review failed test", redeploy: "Update app", wait: "Setting up", review_service: "Check database", repair: "Update connection" },
         details: "Details", back: "All databases", jobs: "Recent jobs", backups: "Backups",
@@ -96,10 +96,10 @@ ${cardBridge}
         models:"KI-Modelle", diagnosis:"Produktionsprüfung",traffic:"Zugriffe",coverage:"Abdeckung",pages:"Seitenaufrufe",prior:"Vorher",compared:"Vergleichbar",
         insufficient:"Kein Vergleich verfügbar.",onlyTotals:"Erfolgreiche Seitenaufrufe. Eine Person kann mehrfach zählen.",
         noModels:"Keine Modelle in dieser Freigabe.",tested:"Letzter Test",serverBusy:"Genug Speicher, aber der Server ist stark ausgelastet. Prüfe ihn vor der Installation erneut.",fits:"Kapazität voraussichtlich ausreichend. Nach der Installation mit einem Test bestätigen.",
-        capacityAdvice:{MODEL_ARCH_UNSUPPORTED:"Der Server braucht eine ARM64- oder x86-64-CPU.",MODEL_CPU_LOW:"Mindestens zwei CPU-Kerne erforderlich.",MODEL_MEMORY_LOW:"Wähle ein kleineres Modell oder gib Arbeitsspeicher frei.",MODEL_DISK_LOW:"Gib Speicherplatz frei oder wähle eine kleinere Datei.",MODEL_METRICS_UNAVAILABLE:"Prüfe den Worker und warte auf aktuelle Messwerte."},
+        capacityAdvice:{MODEL_ARCH_UNSUPPORTED:"Der Server braucht eine ARM64- oder x86-64-CPU.",MODEL_CPU_LOW:"Mindestens zwei CPU-Kerne erforderlich.",MODEL_MEMORY_LOW:"Wähle ein kleineres Modell oder gib Arbeitsspeicher frei.",MODEL_DISK_LOW:"Gib Speicherplatz frei oder wähle eine kleinere Datei.",MODEL_METRICS_UNAVAILABLE:"Prüfe den Build-Dienst und warte auf aktuelle Messwerte."},
         sampled:"Letzte Messung",history:"Vorige Version ist weiter aktiv",backedUp:"Datenbank, Anmeldung und Dateien getestet",
         blocked:"Prüfe den Server vor der Installation.",download:"Download",required:"Speicherplatz" ,classify:"Text einordnen",generate:"Text generieren",stale:"Prüfung veraltet",
-        advice:{CHECK_SERVER_CAPACITY:"Vor dem nächsten Versuch Serverkapazität prüfen",CAPACITY_WAIT:"Wartet auf Serverkapazität",DEPLOYMENT_STALLED:"Fortschritt prüfen",WORKER_OFFLINE:"Worker prüfen",NO_READY_DEPLOYMENT:"Deployment prüfen",NO_DOMAIN:"Domain verbinden",DOMAIN_INACTIVE:"Domain prüfen",DNS_PENDING:"DNS und Eigentum prüfen",TLS_PENDING:"Zertifikat prüfen",RUNTIME_STALE:"Servermesswerte aktualisieren",MEMORY_LIMIT:"Speicherlimit prüfen",RUNTIME_UNHEALTHY:"Laufzeit-Logs prüfen",LATEST_BUILD_FAILED:"Letzten Build prüfen",VERIFY_PUBLIC_URL:"Live-Adresse prüfen",REQUEST_RUNTIME_ACCESS:"Laufzeitdaten sind nicht freigegeben"},
+        advice:{CHECK_SERVER_CAPACITY:"Vor dem nächsten Versuch Serverkapazität prüfen",CAPACITY_WAIT:"Wartet auf Serverkapazität",DEPLOYMENT_STALLED:"Fortschritt prüfen",WORKER_OFFLINE:"Build-Dienst prüfen",NO_READY_DEPLOYMENT:"Deployment prüfen",NO_DOMAIN:"Domain verbinden",DOMAIN_INACTIVE:"Domain prüfen",DNS_PENDING:"DNS und Eigentum prüfen",TLS_PENDING:"Zertifikat prüfen",RUNTIME_STALE:"Servermesswerte aktualisieren",MEMORY_LIMIT:"Speicherlimit prüfen",RUNTIME_UNHEALTHY:"Laufzeit-Logs prüfen",LATEST_BUILD_FAILED:"Letzten Build prüfen",VERIFY_PUBLIC_URL:"Live-Adresse prüfen",REQUEST_RUNTIME_ACCESS:"Laufzeitdaten sind nicht freigegeben"},
         projects: "Projektübersicht", domains: "Domains", previews: "Pull-Request-Previews", logs: "Logs",
         databases: "Datenbanken", buildLogs: "Build-Logs", runtimeLogs: "Laufzeit-Logs", database: "Datenbank",
         loading: "Wird geladen…", error: "Shelter-Daten konnten nicht geladen werden.", login: "Verbinde Shelter, um diese Karte zu sehen.",
@@ -113,7 +113,7 @@ ${cardBridge}
         records: "DNS-Einträge", yes: "Ja", no: "Ausstehend", configured: "Preview-Builds", enabled: "Aktiv",
         disabled: "Deaktiviert", lifetime: "Preview-Laufzeit", hours: "Std.", expires: "Läuft ab", unknown: "Unbekannt",
         stream: "Logquelle", allStreams: "Alle Quellen", logLines: n => n + (n === 1 ? " Zeile" : " Zeilen"),
-        cpu: "CPU-Auslastung", memory: "Speicherauslastung", restarts: "Neustarts", health: "Gesundheitsstatus", worker: "Worker",
+        cpu: "CPU-Auslastung", memory: "Speicherauslastung", restarts: "Neustarts", health: "Gesundheitsstatus", worker: "Build-Dienst",
         apps: "Freigegebene Apps", moreApps: "Die ersten 50 freigegebenen Apps werden angezeigt.",
         steps: { test: "Verbindung testen", verified: "Verbindung geprüft", review_test: "Fehlgeschlagenen Test prüfen", redeploy: "App aktualisieren", wait: "Wird eingerichtet", review_service: "Datenbank prüfen", repair: "Verbindung aktualisieren" },
         limited:"Nur freigegebene Ressourcen", restoreTest:"Wiederherstellungstest",externalCopy:"Externe Kopie", otherStorage:"Speicherziel prüfen", untested:"Noch kein Nachweis", primary:"Hauptdomain", redirect:"Weiterleitung", checkFailed:"Prüfung fehlgeschlagen",
