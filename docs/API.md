@@ -34,7 +34,7 @@ The API currently follows the Shelter `1.0.0` contract. It is part of the MVP, s
 ## Create an access token
 
 1. Sign in to the Shelter panel.
-2. Open **Settings → API & CLI**.
+2. Open **Settings → AI & access**.
 3. Choose **Create token**.
 4. Give the token a purpose-specific name, choose its access level and expiration, then confirm with the current administrator password.
 5. Copy the secret immediately. Shelter stores only its hash and cannot show it again.

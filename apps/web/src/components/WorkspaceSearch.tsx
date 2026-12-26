@@ -47,7 +47,7 @@ export function searchDestinations(
   const shortcuts = pages
     .filter(item => term ? match(item.label) || match(item.keywords) || match(item.detail) : !item.searchOnly)
     .map(item => ({ ...item, section: labels.workspace }));
-  const sections = settings.filter(({ label }) => match(label))
+  const sections = settings.filter(({ label, keywords }) => match(label) || match(keywords))
     .map(({ to, label, key }) => ({ to, label, symbol: key, icon: Settings2, section: labels.settings }));
   return term ? [...results, ...shortcuts, ...sections] : [...shortcuts, ...results.slice(0, 5), ...sections];
 }

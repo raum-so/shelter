@@ -108,7 +108,7 @@ manually edit the SQLite record or container environment to rotate them.
 Supply the application's HTTPS URL and explicit additional redirect URLs when
 creating the instance. Wildcard redirects are not accepted. SMTP is optional,
 but without it public email signup is disabled. Email and phone autoconfirmation
-and anonymous sign-in are disabled. Configure a real SMTP account under **Settings → Email & SMTP** if the
+and anonymous sign-in are disabled. Configure a real SMTP account under **Settings → Email** if the
 application needs email authentication. New instances inherit the verified global
 configuration when selected. Existing custom SMTP settings are retained. Opt into global SMTP
 explicitly to update them. Use the test email action before applying a proposed

@@ -131,7 +131,7 @@ See the [release guide](docs/RELEASES.md) for production updates and verificatio
 
 ## Codex plugin and MCP
 
-Open **Settings → API & CLI → AI agents** to download the self-contained Codex marketplace. The [setup and permissions guide](docs/CODEX.md) covers installation, pairing, existing tokens, other MCP clients and a private HTTP bridge.
+Open **Settings → AI & access → AI agents** to download the self-contained Codex marketplace. The [setup and permissions guide](docs/CODEX.md) covers installation, pairing, existing tokens, other MCP clients and a private HTTP bridge.
 
 Start with read access to a single project. Ask Codex to identify the repository or diagnose the last failed deployment. With separate grants it can publish a reviewed local folder, manage deployments, previews and primary domains, connect an app to Supabase, verify backups, read aggregate traffic and operate private models. The plugin requests approval before changes and follows the accepted operation. Git deployments fetch the configured remote branch at build time. Keep credentials and variable values out of chat.
 
@@ -152,7 +152,7 @@ Once the first CLI npm release is published, install with
 The package requires Node.js 24+. Stable npm versions track Shelter releases;
 see [npm release setup](docs/RELEASES.md#cli-distribution-on-npm).
 
-Create a scoped token under **Settings → API & CLI**, then build the monorepo [Shelter CLI](apps/cli/README.md) without placing the secret in shell history:
+Create a scoped token under **Settings → AI & access**, then build the monorepo [Shelter CLI](apps/cli/README.md) without placing the secret in shell history:
 
 ```sh
 git clone https://github.com/raum-so/shelter.git
@@ -432,7 +432,7 @@ Cloudflare OAuth client before reconnecting. Keep its client ID, secret, callbac
 URL, and existing permissions. A client that does not allow the new scope can
 reject authorization with `invalid_scope`.
 
-After updating Shelter, open **Settings → Cloudflare** and choose **Reconnect
+After updating Shelter, open **Settings → Web addresses** and choose **Reconnect
 Cloudflare** in the permission warning. Approve the requested rights, return to
 Shelter, and confirm the existing account, tunnel, and panel hostname. Do not
 use **Disconnect** first. Shelter stages the replacement and only activates it
@@ -447,7 +447,7 @@ also includes **SSL and Certificates Edit** in its permission template.
 ### Finish setup in Shelter
 
 1. Keep the SSH tunnel open and sign in from the exact origin registered above.
-2. Go to **Settings → Cloudflare Tunnel** and choose **Connect Cloudflare**.
+2. Go to **Settings → Web addresses** and choose **Connect Cloudflare**.
 3. Review the requested permissions and select the intended account if Cloudflare returns more than one.
 4. Enter a dedicated tunnel name such as `shelter-vps` and an unused panel hostname such as `panel.example.com`.
 5. Save, run the connection test, and open the new HTTPS panel URL.
@@ -465,7 +465,7 @@ For the guided token path, create a narrowly scoped Cloudflare API token with th
 
 ### Cloudflare Access
 
-Shelter does not configure or inspect Cloudflare Access policies automatically. For a public production panel, create an Access application and restrictive policy for the panel domain in Cloudflare Zero Trust, review the exact hostname, and then save the administrator confirmation under **Settings → Cloudflare**. The confirmation is bound to that hostname and is invalidated when the panel hostname changes. Until it exists, the dashboard and overview show a red **Production unsafe** status; deployments remain available. This is an operator acknowledgement, not automatic proof that the Cloudflare policy is correct. Shelter authentication remains the second layer.
+Shelter does not configure or inspect Cloudflare Access policies automatically. For a public production panel, create an Access application and restrictive policy for the panel domain in Cloudflare Zero Trust, review the exact hostname, and then save the administrator confirmation under **Settings → Web addresses**. The confirmation is bound to that hostname and is invalidated when the panel hostname changes. Until it exists, the dashboard and overview show a red **Production unsafe** status; deployments remain available. This is an operator acknowledgement, not automatic proof that the Cloudflare policy is correct. Shelter authentication remains the second layer.
 
 ## Deploy projects
 

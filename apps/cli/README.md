@@ -8,7 +8,7 @@ The Shelter CLI is the script-friendly command-line client for a self-hosted She
 - A running Shelter installation
 - A Shelter personal API token or paired agent grant with the scopes required by the command
 
-Create a token in **Settings → API & CLI** in the Shelter dashboard. The token is shown once.
+Create a token in **Settings → AI & access** in the Shelter dashboard. The token is shown once.
 
 ## Install
 
@@ -62,7 +62,7 @@ An interactive terminal can also pair an agent through the [device flow](../../d
 shelter login --server https://hosting.example.com --device
 ```
 
-Enter the displayed code in **Settings → API & CLI → AI agents**. The resulting login is usable by the MCP plugin as a fallback. Agent grants permit the scoped read endpoints and the agent plan API. Ordinary CLI mutation commands still need their documented personal token scopes. Use the plugin for interactive agent changes.
+Enter the displayed code in **Settings → AI & access → AI agents**. The resulting login is usable by the MCP plugin as a fallback. Agent grants permit the scoped read endpoints and the agent plan API. Ordinary CLI mutation commands still need their documented personal token scopes. Use the plugin for interactive agent changes.
 
 For CI or another non-interactive environment, pass the token over standard input:
 
