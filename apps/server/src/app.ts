@@ -135,7 +135,7 @@ export async function createApp(config: AppConfig, database = new Database(confi
   registerUploadRoutes(app, uploads);
   const projectDeletion = new ProjectDeletionService(config, database, cloudflare, externalDomains);
   registerProjectRoutes(app, config, database, uploads, cloudflare, github, externalDomains, projectDeletion);
-  registerAgentActions(app, { config, database, cloudflare, github, externalDomains, projectDeletion });
+  registerAgentActions(app, { config, uploads, database, cloudflare, github, externalDomains, projectDeletion });
   registerExternalDomainRoutes(app, database, cloudflare, externalDomains);
   externalDomains.start();
   registerPullRequestPreviewRoutes(app, config, database, cloudflare, github);

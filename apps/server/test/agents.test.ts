@@ -11,6 +11,8 @@ import { loadConfig } from "../src/config.js";
 import { Database } from "../src/lib/database.js";
 import { newId } from "../src/lib/security.js";
 import { createGitProject } from "../src/routes/projects.js";
+import { authorizeDeletion } from "../src/services/agent-worker.js";
+import { ProjectDeletionWorker } from "../src/services/project-deletion.js";
 import { CloudflareService } from "../src/services/cloudflare.js";
 import { SupabaseStore } from "../src/services/supabase-store.js";
 import type { AgentScope } from "../src/types/models.js";
@@ -59,7 +61,7 @@ async function context() {
 
 describe("least-privilege agent grants", () => {
   it("connects MCP without an elicitation form and covers databases added later", async () => {
-    const { app, config, db, session, project } = await context();
+    const { app, config, db, session, project, other } = await context();
     const origin = await app.listen({ host: "127.0.0.1", port: 0 });
     vi.stubEnv("XDG_CONFIG_HOME", config.DATA_DIR);
     vi.stubEnv("PLUGIN_ROOT", config.DATA_DIR);
@@ -73,6 +75,9 @@ describe("least-privilege agent grants", () => {
     try {
       const call = (name: string, args: Record<string, unknown> = {}) =>
         mcp.callTool({ name: "shelter_" + name, arguments: args });
+      const { tools } = await mcp.listTools();
+      expect(tools.map(tool => tool.name)).toContain("shelter_project_card");
+      expect((await call("project_card", { target: project.id })).structuredContent).toMatchObject({ code: "LOGIN_REQUIRED" });
       expect((await call("connect", { origin })).structuredContent).toMatchObject({ serverUrl: origin, pending: true });
       expect(typeof authorizationUrl).toBe("string");
       const authorize = await fetch(authorizationUrl!, { redirect: "manual" });
@@ -80,7 +85,7 @@ describe("least-privilege agent grants", () => {
       const settings = new URL(authorize.headers.get("location")!, origin);
       const approval = await app.inject({ method: "POST", url: "/api/settings/api-tokens", headers: session,
         payload: { name: "Codex", access: "agent", currentPassword: config.ADMIN_PASSWORD,
-          allInstances: true, oauthRequest: settings.searchParams.get("request") }
+          projectIds: [project.id], allInstances: true, oauthRequest: settings.searchParams.get("request") }
       });
       expect(approval.statusCode).toBe(201);
       const callback = new URL(approval.json().oauthCallback);
@@ -94,8 +99,10 @@ describe("least-privilege agent grants", () => {
       const identity = await call("whoami");
       expect(identity.structuredContent).toMatchObject({ serverUrl: origin, allInstances: true, allProjects: false });
       expect(JSON.stringify(identity).includes("shelter_pat_v1_")).toBe(false);
-      expect((await call("get_project", { projectId: project.id })).structuredContent).toMatchObject({ code: "INSUFFICIENT_SCOPE" });
-      expect((await call("list_supabase")).structuredContent).toEqual({ instances: [] });
+      expect((await call("project_card", { target: project.id })).structuredContent)
+        .toMatchObject({ projectCard: { deployments: [{ status: "queued" }] } });
+      expect((await call("project_card", { target: other.project.id })).structuredContent).toMatchObject({ code: "INSUFFICIENT_SCOPE" });
+      expect((await call("list_supabase")).structuredContent).toEqual({ instances: [],limited:false,truncated:false });
       const store = new SupabaseStore(db);
       const id = newId("sb");
       const now = new Date().toISOString();
@@ -103,7 +110,29 @@ describe("least-privilege agent grants", () => {
         studio_hostname: "studio.example.org", settings_json: "{}", encrypted_secrets: "", generation: newId("gen"),
         status: "stopped", database_port: null, error: null, created_at: now, updated_at: now });
       expect((await call("list_supabase")).structuredContent).toMatchObject({ instances: [{ id, name: "Future DB" }] });
-      expect((await call("get_supabase", { instanceId: id })).structuredContent).toMatchObject({ id });
+      const detail = async () => (await call("get_supabase", { instanceId: id })).structuredContent;
+      expect(await detail()).toMatchObject({ id, storage: null });
+      store.update(id, { status: "error", error: "SUPABASE_DATA_MISSING" });
+      const backup = { id: newId("sbb"), instance_id: id, version: "older", generation: newId("gen"),
+        status: "ready", encrypted_secrets: "", size_bytes: 50, sha256: null, created_at: now };
+      store.addBackup(backup);
+      expect(await detail()).toMatchObject({
+        storage: { issue: "missing", nextStep: "check_storage", compatibleBackups: 0 },
+        backups: [{ compatible: false }],
+      });
+      store.addBackup({ ...backup, id: newId("sbb"), version: "test" });
+      store.update(id, { status: "error", error: "SUPABASE_DATA_UNVERIFIED" });
+      expect(await detail()).toMatchObject({
+        storage: { issue: "unverified", nextStep: "review_backups", compatibleBackups: 1 },
+        backups: expect.arrayContaining([expect.objectContaining({ compatible: true })]),
+      });
+      store.update(id, { error: "UNTRUSTED_OUTPUT" });
+      const safe = await detail();
+      expect(safe).toMatchObject({ storage: null });
+      expect(JSON.stringify(safe)).not.toContain("UNTRUSTED_OUTPUT");
+      store.update(id, { status: "running", error: null });
+      store.finish(store.claim()!, "SUPABASE_DATA_MISSING");
+      expect(await detail()).toMatchObject({ status: "running", storage: { issue: "missing" } });
     } finally { await mcp.close(); await plugin.close(); }
   });
   it("authorizes Codex once using PKCE and covers future resources only when explicitly granted", async () => {
@@ -294,8 +323,51 @@ describe("least-privilege agent grants", () => {
     expect(db.getMutableProject(project.id)).toBeDefined();
   });
 
+  it("tracks cleanup until the project is gone and preserves each deletion attempt",async()=>{
+    const {db,client,agent,project}=await context();
+    const owner=client(await agent(["agent:delete"]));
+    const peer=client(await agent(["agent:delete"]));
+    const remove=async()=>{
+      const res=await owner.run({kind:"delete",projectId:project.id},{confirmation:project.name});
+      expect(res.statusCode).toBe(200);
+      return res.json().statusPath;
+    };
+    const first=await remove();
+    expect((await peer.get(first)).statusCode).toBe(404);
+    expect((await owner.get(first)).json()).toMatchObject({progress:{phase:"queued",attempt:0}});
+    db.claimNextProjectDeletion();
+    expect((await owner.get(first)).json()).toMatchObject({progress:{phase:"running",attempt:1}});
+    db.failProjectDeletion(project.id,"private Docker failure");
+    const failed=await owner.get(first);
+    expect(failed.json()).toMatchObject({progress:{phase:"failed",state:"finished",errorCode:"PROJECT_DELETION_FAILED"}});
+    expect(failed.body).not.toContain("private Docker");
+    const second=await remove();
+    expect(second).not.toEqual(first);
+    db.claimNextProjectDeletion();
+    authorizeDeletion(db,project.id);
+    db.requeueRunningProjectDeletions();
+    db.claimNextProjectDeletion();
+    db.deleteProject(project.id);
+    expect((await owner.get(second)).json()).toMatchObject({progress:{phase:"deleted",state:"finished",attempt:2}});
+    expect((await owner.get(first)).json().progress.phase).toBe("failed");
+    expect((await peer.get(second)).statusCode).toBe(404);
+  });
+
+  it("blocks cleanup after delegation is revoked while a project deletion is queued",async()=>{
+    const {db,client,agent,project,config}=await context();
+    const owner=client(await agent(["agent:delete"]));
+    const res=await owner.run({kind:"delete",projectId:project.id},{confirmation:project.name});
+    expect(res.statusCode).toBe(200);
+    db.sqlite.prepare("DELETE FROM api_tokens WHERE id=(SELECT token_id FROM agent_deletions WHERE project_id=?)").run(project.id);
+    const command=vi.fn().mockRejectedValue(new Error("no Docker calls allowed"));
+    expect(await new ProjectDeletionWorker(config,db,command).processNext()).toBe(true);
+    expect(command).not.toHaveBeenCalled();
+    expect(db.getProjectForDeletion(project.id)).toBeDefined();
+    expect(db.getProjectDeletion(project.id)?.status).toBe("failed");
+  });
+
   it("limits managed services to explicit instances, even for deployment and database operators", async () => {
-    const { db, agent, client } = await context();
+    const { db, agent, client, project, other } = await context();
     const store = new SupabaseStore(db);
     const instanceId = newId("sb");
     const now = new Date().toISOString();
@@ -307,7 +379,16 @@ describe("least-privilege agent grants", () => {
     const backup = { kind: "supabase-backup", instanceId };
     expect((await client(await agent(["agent:supabase"])).plan(backup)).statusCode).toBe(403);
     expect((await operator.get("/api/agents/supabase")).json().instances).toHaveLength(1);
-    expect((await operator.get("/api/agents/supabase/" + instanceId)).body).not.toContain("encrypted_secrets");
+    const insert = db.sqlite.prepare(`INSERT INTO supabase_connections
+      (project_id,instance_id,url_variable,key_variable,status,expected_hash,created_at,updated_at)
+      VALUES (?,?,'TEST_URL','TEST_KEY','pending','unused',?,?)`);
+    for (const id of [project.id, other.project.id]) insert.run(id, instanceId, now, now);
+    const detail = await operator.get("/api/agents/supabase/" + instanceId);
+    expect(detail.json().connections).toEqual([{ projectId: project.id, projectName: project.name,
+      status: "pending", nextStep: "wait", checkedAt: null }]);
+    expect(detail.body).not.toContain(other.project.id);
+    expect(detail.body).not.toMatch(/encrypted_secrets|TEST_KEY|TEST_URL/);
+    db.sqlite.prepare("DELETE FROM supabase_connections WHERE instance_id=?").run(instanceId);
     expect((await operator.plan({ kind: "supabase-restore", instanceId, backupId: newId("sbb") })).statusCode).toBe(403);
     expect((await operator.run(backup)).json().result.status).toBe("queued");
     expect(store.jobs(instanceId)[0]?.action).toBe("backup");
@@ -323,6 +404,106 @@ describe("least-privilege agent grants", () => {
     expect(store.jobs(instanceId)[0]?.backup_id).toBe(backupId);
   });
 
+  it("binds a manually copied backup to a separate grant, one destination and one archive", async () => {
+    const {db,client,agent,grant,config}=await context();
+    const {SupabaseBackupPolicy}=await import("../src/services/supabase-backup-policy.js");
+    const {SupabaseWorker}=await import("../src/services/supabase-worker.js");
+    const store=new SupabaseStore(db), instanceId=newId("sb"), backupId=newId("sbb"), generation=newId("gen");
+    const now=new Date().toISOString();
+    store.create({id:instanceId,name:"Example",version:"test",api_hostname:"api.example.org",
+      studio_hostname:"studio.example.org",settings_json:"{}",encrypted_secrets:"",generation,
+      status:"running",database_port:null,error:null,created_at:now,updated_at:now});
+    store.finish(store.claim()!);
+    store.addBackup({id:backupId,instance_id:instanceId,version:"test",generation,status:"ready",
+      encrypted_secrets:"",size_bytes:123,sha256:"a".repeat(64),created_at:now});
+    const action={kind:"supabase-copy", instanceId,backupId};
+    const options={instanceIds:[instanceId]};
+    expect((await grant(["agent:backup-copy"],options)).statusCode).toBe(400);
+    const limited=client(await agent(["agent:supabase","agent:restore"],options));
+    expect((await limited.plan(action)).statusCode).toBe(403);
+    const outside=client(await agent(["agent:supabase","agent:backup-copy"]));
+    expect((await outside.plan(action)).statusCode).toBe(403);
+    const operator=client(await agent(["agent:supabase","agent:backup-copy"],options));
+    expect((await operator.plan(action)).json().code).toBe("BACKUP_DESTINATION_REQUIRED");
+    const policy=new SupabaseBackupPolicy(config,db);
+    const save=(bucket:string)=>policy.set(instanceId,{
+      enabled:false,hourUtc:2,verifyWeekly:false,destination:"s3",
+      s3:{endpoint:"https://storage.example.invalid",region:"eu-central-1",bucket,accessKeyId:randomBytes(12).toString("hex"),secretAccessKey:randomBytes(24).toString("hex")},
+    });
+    const cold = {kind:"supabase-backup",instanceId};
+    const local = await limited.plan(cold);
+    expect(local.statusCode).toBe(200);
+    save("first-storage");
+    expect([403,409]).toContain((await limited.execute(local.json().id)).statusCode);
+    expect((await limited.plan(cold)).statusCode).toBe(403);
+    const auto=await operator.plan(cold);
+    expect(auto.json().target.storageTarget).toBe("storage.example.invalid/first-storage");
+    const plan=await operator.plan(action);
+    expect(plan.json().target).toMatchObject({storageTarget:"storage.example.invalid/first-storage",backupCreatedAt:now});
+    expect(plan.body).not.toMatch(/accesskey|secretkey|encrypted_destination/i);
+    save("other-storage");
+    expect((await operator.execute(auto.json().id)).statusCode).toBe(409);
+    expect((await operator.execute(plan.json().id)).statusCode).toBe(409);
+    const before=await operator.plan(action);
+    db.sqlite.prepare("UPDATE supabase_backups SET sha256=? WHERE id=?").run("b".repeat(64),backupId);
+    expect((await operator.execute(before.json().id)).statusCode).toBe(409);
+    const copy=vi.spyOn(SupabaseBackupPolicy.prototype,"upload").mockResolvedValue();
+    const worker=new SupabaseWorker(config,db,async()=>({stdout:"",stderr:"",exitCode:0}));
+    const accepted=await operator.run(action);
+    const queued=accepted.json().result.jobId;
+    expect(queued).toMatch(/^sbj_/);
+    db.sqlite.prepare("DELETE FROM api_tokens WHERE id=(SELECT token_id FROM agent_worker_grants WHERE operation_id=?)").run(queued);
+    await worker.processNext();
+    expect(copy).not.toHaveBeenCalled();
+    expect(store.get(instanceId).status).toBe("running");
+    expect(store.jobs(instanceId).find(job=>job.id===queued)?.status).toBe("failed");
+    const recovered=client(await agent(["agent:supabase","agent:backup-copy"],options));
+    const retry=await recovered.run(action);
+    await worker.processNext();
+    expect(copy).toHaveBeenCalledWith(instanceId,backupId,"b".repeat(64),policy.reviewDestination(instanceId).storageRevision);
+    expect((await recovered.get("/api/agents/plans/"+retry.json().id)).json().progress.phase).toBe("ready");
+  });
+  it("rechecks a database grant after approval and before stopping production",async()=>{
+    const {db,client,agent,config}=await context();
+    const {SupabaseWorker}=await import("../src/services/supabase-worker.js");
+    const {SupabaseRuntime}=await import("../src/services/supabase-runtime.js");
+    const store=new SupabaseStore(db), instanceId=newId("sb");
+    const now=new Date().toISOString();
+    store.create({id:instanceId,name:"Example",version:"test",api_hostname:"api.example.org",
+      studio_hostname:"studio.example.org",settings_json:"{}",encrypted_secrets:"",generation:newId("gen"),
+      status:"running",database_port:null,error:null,created_at:now,updated_at:now});
+    store.finish(store.claim()!);
+    const operator=client(await agent(["agent:supabase"],{instanceIds:[instanceId]}));
+    const accepted=await operator.run({kind:"supabase-backup",instanceId});
+    expect(accepted.json().state).toBe("accepted");
+    const job=accepted.json().result.jobId;
+    expect((await operator.get(accepted.json().statusPath)).json()).toMatchObject({
+      progress:{jobId:job,phase:"queued",step:"queued",attempt:0,waitMs:expect.any(Number),lastProgressAt:expect.any(String)}
+    });
+    const stop=vi.spyOn(SupabaseRuntime.prototype,"stop").mockResolvedValue(undefined);
+    db.sqlite.prepare("DELETE FROM agent_instances WHERE instance_id=?").run(instanceId);
+    const worker=new SupabaseWorker(config,db,async()=>({stdout:"",stderr:"",exitCode:0}));
+    await worker.processNext();
+    expect(stop).not.toHaveBeenCalled();
+    expect(store.get(instanceId).status).toBe("running");
+    expect(store.jobs(instanceId).find(j=>j.id===job)).toMatchObject({status:"failed",error:"INSUFFICIENT_SCOPE"});
+    expect(store.backups(instanceId)).toHaveLength(0);
+    expect((await operator.get(accepted.json().statusPath)).statusCode).toBe(403);
+  });
+  it("rejects a deployment if settings or token access change after the queue receipt",async()=>{
+    const {db,client,agent,project,deployment}=await context();
+    const {authorizeDeployment}=await import("../src/services/agent-worker.js");
+    db.updateDeployment(deployment.id,{status:"ready"});
+    db.updateProject(project.id,{active_deployment_id:deployment.id});
+    const operator=client(await agent(["agent:deploy"]));
+    const accepted=await operator.run({kind:"deploy",projectId:project.id});
+    const job=accepted.json().result.deploymentId;
+    expect(()=>authorizeDeployment(db,job)).not.toThrow();
+    db.updateProject(project.id,{memory_limit:"6g"});
+    expect(()=>authorizeDeployment(db,job)).toThrow("settings changed");
+    db.sqlite.prepare("DELETE FROM api_tokens WHERE id=(SELECT token_id FROM agent_worker_grants WHERE operation_id=?)").run(job);
+    expect(()=>authorizeDeployment(db,job)).toThrow("Access changed");
+  });
   it("checks project ownership and binds removal to a single exact hostname", async () => {
     const { db, agent, client, project, other } = await context();
     const id = newId("dom");
@@ -367,11 +548,19 @@ describe("least-privilege agent grants", () => {
     expect((await production.plan(cancel)).statusCode).toBe(403);
     expect((await production.plan({ ...cancel, kind: "rollback" })).json().code).toBe("INVALID_ROLLBACK");
     expect((await production.plan({ kind: "environment", projectId: project.id, target: "preview", key: "TEST" })).statusCode).toBe(403);
-    const { plan, run } = client(await agent(["agent:preview"], { projectIds: [project.id, other.project.id] }));
+    const { plan, run, get } = client(await agent(["agent:preview"], { projectIds: [project.id, other.project.id] }));
     expect((await plan({ kind: "deploy", projectId: project.id })).statusCode).toBe(403);
     const close = { kind: "preview-close", projectId: project.id, previewId: preview.id };
     expect((await plan({ ...close, projectId: other.project.id })).statusCode).toBe(404);
-    expect((await run(close)).json().result.status).toBe("closing");
+    const receipt=(await run(close)).json();
+    expect(receipt.result.status).toBe("closing");
+    expect((await get(receipt.statusPath)).json().progress.phase).toBe("closing");
+    db.postponePullRequestPreviewCleanup(preview.id,"private provider reply");
+    const postponed=await get(receipt.statusPath);
+    expect(postponed.body).not.toContain("private provider reply");
+    expect(postponed.json().progress).toMatchObject({state:"waiting",step:"retrying"});
+    db.closePullRequestPreview(preview.id);
+    expect((await get(receipt.statusPath)).json().progress.phase).toBe("closed");
     const settings = { kind: "preview-settings", projectId: project.id, enabled: false };
     expect((await plan({ ...settings, enabled: true })).statusCode).toBe(400);
     expect((await run(settings)).json().result.enabled).toBe(false);
@@ -404,11 +593,296 @@ describe("least-privilege agent grants", () => {
     const spec = (await app.inject({ method: "GET", url: "/api/openapi.json" })).json();
     expect(spec.paths["/api/agents/devices"].post.security).toEqual([]);
     expect(spec.paths["/api/agents/plans/{id}/execute"].post.security).toEqual([{ bearerAuth: [] }]);
+    expect(spec.paths["/api/agents/models"].get.security).toEqual([{bearerAuth:[]}]);
+    for(const action of ["inspect","connection-preview","predict","actions","cancel"]){
+      const route=spec.paths["/api/models/"+action].post;
+      expect(route.security).toEqual([{sessionCookie:[]}]);
+      expect(route.requestBody.content["application/json"].schema.additionalProperties).toBe(false);
+    }
+    expect(spec.paths["/api/supabase/{id}/connections/{projectId}/cancel"].post.security).toEqual([{sessionCookie:[]}]);
+    for (const route of [spec.paths["/api/agents/plans/{id}"].get,spec.paths["/api/agents/plans/{id}/execute"].post])
+      expect(route.responses[200].content["application/json"].schema.$ref).toBe("#/components/schemas/AgentOutcome");
+    expect(spec.components.schemas.AgentOutcome.properties.progress).toBeDefined();
     const options = spec.components.schemas.AgentAction.oneOf;
-    expect(options).toHaveLength(17);
+    expect(options).toHaveLength(35);
+    expect(JSON.stringify(options)).toContain('"supabase-copy"');
     for (const { properties, additionalProperties } of options) {
       expect(additionalProperties).toBe(false);
       for (const key of ["method","path","value","approved","confirmation"]) expect(properties[key]).toBeUndefined();
     }
   });
 });
+
+describe("complete agent workflows",()=>{
+  it("binds reviewed local files to an approved upload and verifies the archive on the worker",async()=>{
+    const {agent,client,db,project}=await context();
+    const {localManifest}=await import("../src/lib/local-publish.js");
+    const {verifyLocalArchive}=await import("../src/services/agent-upload.js");
+    const {appendFileSync}=await import("node:fs");
+    const files=[{path:"index.html",data:Buffer.from("<p>App</p>").toString("base64")}];
+    const action={kind:"upload-create",name:"Site",...localManifest(files)};
+    const weak=client(await agent(["agent:create","agent:deploy"]));
+    expect((await weak.plan(action)).statusCode).toBe(403);
+    const api=client(await agent(["agent:create","agent:deploy","agent:upload"]));
+    expect((await api.plan({kind:"upload-publish",projectId:project.id,...localManifest(files)})).statusCode).toBe(400);
+    const mismatch=await api.run(action,{files:[{...files[0],data:Buffer.from("other").toString("base64")}]});
+    expect(mismatch.statusCode).toBe(409);
+    const response=await api.run(action,{files});
+    expect(response.statusCode).toBe(200);
+    const {projectId,deploymentId}=response.json().result;
+    const archive=db.getProject(projectId)!.source_archive!;
+    const deployment=db.getDeployment(deploymentId)!;
+    await verifyLocalArchive(db,deployment,archive);
+    expect((await api.get("/api/projects/"+projectId)).statusCode).toBe(200);
+    appendFileSync(archive,"modified");
+    await expect(verifyLocalArchive(db,deployment,archive)).rejects.toThrow("changed");
+    expect(JSON.stringify(db.sqlite.prepare("SELECT action_json,result_json FROM agent_requests").all())).not.toContain(files[0]!.data);
+  });
+  it("makes a primary switch only against the reviewed mapping and excludes non-aggregate analytics",async()=>{
+    const {db,client,agent,project,other,deployment}=await context();
+    const [a,b]=[newId("dom"),newId("dom")] as const;
+    for(const [id,hostname] of [[a,"app.example.org"],[b,"www.example.org"]] as const){
+      db.createDomain({id,hostname,project_id:project.id,status:"active",error:null,zone_id:"zone",dns_record_id:"record",created_at:new Date().toISOString()});
+    }
+    const api=client(await agent(["agent:domains","agent:analytics"]));
+    const input={kind:"domain-primary",projectId:project.id,domainId:b,redirectPrevious:true};
+    const plan=(await api.plan(input)).json();
+    db.sqlite.prepare("INSERT INTO project_primary_domains VALUES(?,?)").run(project.id,a);
+    expect((await api.execute(plan.id)).json().code).toBe("PLAN_CHANGED");
+    const next=await api.plan(input);
+    expect(next.json().target).toMatchObject({previousHostname:"app.example.org",forwardedHostnames:"app.example.org",hostname:"www.example.org"});
+    expect((await api.execute(next.json().id)).statusCode).toBe(200);
+    expect(db.getDomain(a)?.redirect_to_domain_id).toBe(b);
+    const url=`/api/agents/projects/${project.id}/traffic?domainId=${b}`;
+    expect((await client(await agent()).get(url)).statusCode).toBe(403);
+    expect((await api.get(url.replace(b,newId("dom")))).statusCode).toBe(404);
+    expect((await api.get(url)).json().enabled).toBe(false);
+    db.updateDeployment(deployment.id,{status:"ready",internal_port:3000,runtime_kind:"node"});
+    db.updateProject(project.id,{active_deployment_id:deployment.id});
+    const {AnalyticsStore}=await import("../src/services/analytics-store.js");
+    const store=new AnalyticsStore(db);
+    store.configure(b,{enabled:true,pages:["/private"],goals:[]});
+    const traffic=await api.get(url);
+    expect(traffic.json()).toMatchObject({enabled:true,domainId:b,previous:null,comparable:null});
+    expect(traffic.body).not.toMatch(/private|series|visitor|referrer|paths/);
+    const incident=await api.get(`/api/agents/projects/${project.id}/diagnosis`);
+    expect(incident.json()).toMatchObject({primary:"www.example.org",currentDeploymentId:deployment.id,runtimeAllowed:false});
+    expect((await api.get(`/api/agents/projects/${other.project.id}/diagnosis`)).statusCode).toBe(403);
+  });
+});
+
+it("follows a real approved MCP database delivery through the project deployment and connection probe",async()=>{
+  const {db,client,agent,app,config,project,deployment}=await context();
+  const {SupabaseConnections}=await import("../src/services/supabase-connections.js");
+  const {createSupabaseSecrets}=await import("../src/services/supabase-template.js");
+  const {encryptString}=await import("../src/lib/security.js");
+  const store=new SupabaseStore(db);
+  const instanceId=newId("sb");
+  const now=new Date().toISOString();
+  const siteUrl="https://app.example.org";
+  store.create({id:instanceId,name:"User database",status:"queued",version:"test",api_hostname:"api.example.org",
+    studio_hostname:"studio.example.org",settings_json:JSON.stringify({siteUrl,redirectUrls:[]}),
+    encrypted_secrets:encryptString(JSON.stringify(createSupabaseSecrets()),config.APP_SECRET),generation:newId("gen"),
+    database_port:null,error:null,created_at:now,updated_at:now});
+  store.finish(store.claim()!);
+  store.update(instanceId,{status:"running"});
+  db.updateDeployment(deployment.id,{status:"cancelled"});
+  const args={projectId:project.id,instanceId,siteUrl};
+  const action={kind:"supabase-publish",...args};
+  const weak=client(await agent(["agent:environment","agent:supabase"],{instanceIds:[instanceId]}));
+  expect((await weak.plan(action)).statusCode).toBe(403);
+  const headers=await agent(["agent:environment","agent:supabase","agent:deploy"],{instanceIds:[instanceId]});
+  const origin=await app.listen({host:"127.0.0.1",port:0});
+  const plugin=createShelterServer({credentials:async()=>({serverUrl:origin,token:headers.authorization.slice(7)})});
+  const mcp=new Client({name:"test",version:"1"},{capabilities:{elicitation:{form:{}}}});
+  const {ElicitRequestSchema}=await import("@modelcontextprotocol/sdk/types.js");
+  const requests:string[]=[];
+  mcp.setRequestHandler(ElicitRequestSchema,async({params})=>{
+    requests.push(params.message);return {action:"accept",content:{approve:true}};
+  });
+  const [a,b]=InMemoryTransport.createLinkedPair();
+  await Promise.all([plugin.connect(a),mcp.connect(b)]);
+  try{
+    const call=async(name:string,args:Record<string,unknown>)=>(await mcp.callTool({name:"shelter_"+name,arguments:args})).structuredContent as Record<string,unknown>;
+    const submitted=await call("publish_with_supabase",args);
+    expect(submitted).toMatchObject({state:"accepted",result:{projectId:project.id,instanceId}});
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toContain("SUPABASE_ANON_KEY");
+    expect(requests[0]).not.toMatch(/connectionState|appState|serviceState/);
+    const planId=submitted.id;
+    expect(await call("get_action",{planId})).toMatchObject({progress:{phase:"deploying",step:"queued",attempt:0}});
+    const links=new SupabaseConnections(config,db);
+    const dep=links.get(project.id)!.delivery!.deploymentId!;
+    db.updateDeployment(dep,{status:"ready",runtime_container:"fixture"});
+    db.updateProject(project.id,{active_deployment_id:dep});
+    links.reconcile();
+    expect(await call("get_action",{planId})).toMatchObject({progress:{phase:"checking",step:expect.any(String)}});
+    const job=store.claim()!;
+    links.recordCheck(project.id,dep,true,links.checkRevision(instanceId,project.id));
+    store.finish(job);
+    links.reconcile();
+    expect(await call("wait_for_action",{planId})).toMatchObject({finished:true,progress:{phase:"verified"}});
+    expect(requests).toHaveLength(1);
+    db.sqlite.prepare("DELETE FROM agent_instances WHERE instance_id=?").run(instanceId);
+    expect((await client(headers).get("/api/agents/plans/"+planId)).statusCode).toBe(403);
+  }finally{await mcp.close();await plugin.close()}
+});
+
+describe("managed model grants and receipts",()=>{
+  it("uses a real MCP client for a scoped inspection, approval, activation receipt and separate invocation",async()=>{
+    const {app,agent,db,config,client,session}=await context();
+    const {capacity,fakeRuntime,fixtureMetadata,repository}=await import("./fixtures/inference.js");
+    const {ModelWorker}=await import("../src/services/inference-worker.js");
+    const {startPlayground}=await import("../src/services/inference-playground.js");
+    const runtime=fakeRuntime();
+    const worker=new ModelWorker(config,db,runtime);
+    expect((await client(session).get("/api/models")).json().playgroundAvailable).toBe(false);
+    const socket=await startPlayground(config,db,runtime);
+    capacity(db);
+    const origin=await app.listen({host:"127.0.0.1",port:0});
+    const base=fetch;
+    const spy=vi.spyOn(globalThis,"fetch").mockImplementation((input,init)=>
+      String(input).startsWith("https://huggingface.co/api/models/")?Promise.resolve(Response.json(fixtureMetadata())):base(input,init));
+    const headers=await agent(["agent:model-read","agent:model-provision","agent:model-invoke"],{projectIds:[]});
+    const plugin=createShelterServer({credentials:async()=>({serverUrl:origin,token:headers.authorization.slice(7)})});
+    const mcp=new Client({name:"test",version:"1"},{capabilities:{elicitation:{form:{}}}});
+    const {ElicitRequestSchema}=await import("@modelcontextprotocol/sdk/types.js");
+    const prompts:string[]=[];
+    mcp.setRequestHandler(ElicitRequestSchema,async({params})=>{
+      prompts.push(params.message);return {action:"accept",content:{approve:true}};
+    });
+    const [a,b]=InMemoryTransport.createLinkedPair();
+    await Promise.all([plugin.connect(a),mcp.connect(b)]);
+    try{
+      const names=(await mcp.listTools()).tools.map(t=>t.name);
+      expect(names).toContain("shelter_inspect_model");
+      expect(names).not.toContain("shelter_connect_model");
+      expect(names).not.toContain("shelter_delete_model");
+      const call=async(name:string,args:Record<string,unknown>={})=>(await mcp.callTool({name:"shelter_"+name,arguments:args})).structuredContent as Record<string,unknown>;
+      const check=await call("inspect_model",{repository});
+      expect(check).toMatchObject({capacity:{fits:true,availableMemory:null,serverBusy:null},model:{repository}});
+      const submitted=await call("create_model",{reviewId:check.reviewId});
+      expect(submitted).toMatchObject({state:"accepted",result:{status:"requested"}});
+      expect(prompts).toHaveLength(1);
+      expect(prompts[0]).toContain("model.Q4_K_M.gguf");
+      const {modelId} = submitted.result as {modelId:string};
+      const planId=String(submitted.id);
+      expect((await client(headers).execute(planId)).statusCode).toBe(409);
+      expect(await call("get_action",{planId})).toMatchObject({progress:{phase:"requested",step:"requested",attempt:0}});
+      await worker.processNext();
+      expect(await call("wait_for_action",{planId})).toMatchObject({finished:true,progress:{phase:"completed",attempt:1,state:"finished"}});
+      expect(await call("list_models")).toMatchObject({models:[{id:modelId,state:"ready"}]});
+      const weak=client(await agent(["agent:model-read"],{modelIds:[modelId]}));
+      expect((await weak.plan({kind:"model-test",modelId})).statusCode).toBe(403);
+      const projectOnly=client(await agent(["agent:deploy"]));
+      expect((await projectOnly.get("/api/agents/models")).statusCode).toBe(403);
+      expect((await projectOnly.get("/api/models")).statusCode).toBe(403);
+      const invoke=await call("test_model",{modelId});
+      expect(invoke).toMatchObject({state:"accepted"});
+      expect(prompts).toHaveLength(2);
+      await worker.processNext();
+      expect(runtime.probe).toHaveBeenCalledTimes(2);
+      db.sqlite.prepare("UPDATE inference_models SET checked_at=NULL WHERE id=?").run(modelId);
+      const panel=(await client(session).get("/api/models")).json();
+      expect(panel.playgroundAvailable).toBe(true);
+      expect(panel.models[0].checkedAt).toBeNull();
+      const revision=panel.models[0].revision;
+      const prediction={modelId,revision,input:{text:"test prompt for the private socket"}};
+      expect((await client(headers).post("/api/models/predict",prediction)).statusCode).toBe(403);
+      expect((await client({cookie:session.cookie}).post("/api/models/predict",prediction)).statusCode).toBe(403);
+      expect((await client(session).post("/api/models/predict",prediction)).json()).toMatchObject({output:{text:"short reply"}});
+      const refreshed=(await client(session).get("/api/models")).json().models[0];
+      expect(refreshed.checkedAt).toBeTruthy();
+      expect(refreshed.testedAt).toBe(panel.models[0].testedAt);
+      expect((await client(session).post("/api/models/predict",{...prediction,revision:1})).statusCode).toBe(409);
+      expect((await client(session).post("/api/models/predict",{...prediction,input:{text:"x",callback:"https://example.org"}})).statusCode).toBe(400);
+      for(const table of ["inference_models","inference_jobs","security_events","agent_requests"]){
+        const raw=JSON.stringify(db.sqlite.prepare("SELECT * FROM "+table).all());
+        expect(raw.includes(prediction.input.text)||raw.includes("short reply")).toBe(false);
+      }
+    }finally{spy.mockRestore();socket.close();await mcp.close();await plugin.close();}
+  },20_000);
+
+  it("rejects review theft, missing model grants, stale revisions and revoked queued operations",async()=>{
+    const {agent,client,db,config,session}=await context();
+    const {capacity,fakeRuntime,query,repository}=await import("./fixtures/inference.js");
+    const {ModelStore}=await import("../src/services/inference-store.js");
+    const {ModelWorker}=await import("../src/services/inference-worker.js");
+    capacity(db);
+    const api=new ModelStore(config,db),runtime=fakeRuntime(),worker=new ModelWorker(config,db,runtime);
+    const scopes:AgentScope[]=["agent:model-read","agent:model-provision","agent:model-delete"];
+    const first=client(await agent(scopes)),second=client(await agent(scopes));
+    const tokenId=(await first.get("/api/api-tokens/current")).json().authentication.token.id;
+    const review=await api.inspect(tokenId,{repository},query());
+    const create={kind:"model-create",reviewId:review.reviewId};
+    expect((await second.plan(create)).statusCode).toBe(409);
+    const result=(await first.run(create)).json();
+    const {modelId}=result.result;
+    expect((await second.get("/api/agents/models")).json().models).toHaveLength(0);
+    expect((await second.plan({kind:"model-stop",modelId})).statusCode).toBe(403);
+    db.sqlite.prepare("UPDATE api_tokens SET revoked_at=? WHERE id=?").run(new Date().toISOString(),tokenId);
+    await worker.processNext();
+    expect(api.job(result.result.jobId).error_code).toBe("ACCESS_EXPIRED");
+    expect(runtime.start).not.toHaveBeenCalled();
+    const approved=client(await agent(scopes,{modelIds:[modelId]}));
+    const deletePlan=(await approved.plan({kind:"model-delete",modelId})).json();
+    expect((await approved.execute(deletePlan.id)).statusCode).toBe(400);
+    expect((await client(session).post("/api/models/actions",{action:{kind:"model-start",modelId},revision:99})).statusCode).toBe(409);
+    await approved.run({kind:"model-start",modelId});await worker.processNext();
+    expect((await approved.execute(deletePlan.id,{confirmation:repository})).statusCode).toBe(409);
+    const deleted=(await approved.run({kind:"model-delete",modelId},{confirmation:repository})).json();
+    await worker.processNext();
+    expect((await approved.get(deleted.statusPath)).json()).toMatchObject({progress:{phase:"completed"}});
+  });
+});
+
+it.each(["approved","revoked","cancelled","changed"] as const)(
+  "applies only the approved primary sign-in URL at worker time (%s)",async outcome=>{
+    const {db,client,agent,config,project,deployment}=await context();
+    const {SupabaseConnections}=await import("../src/services/supabase-connections.js");
+    const {authorizeDatabaseJob}=await import("../src/services/agent-worker.js");
+    const {createSupabaseSecrets}=await import("../src/services/supabase-template.js");
+    const {encryptString}=await import("../src/lib/security.js");
+    const store=new SupabaseStore(db), instanceId=newId("sb");
+    const now=new Date().toISOString();
+    const hostname="app.example.org",siteUrl="https://"+hostname;
+    db.createDomain({id:newId("dom"),hostname,project_id:project.id,status:"active",error:null,zone_id:"zone",dns_record_id:"record",created_at:now});
+    db.updateDeployment(deployment.id,{status:"cancelled"});
+    const settings={siteUrl:"https://first.example.org",redirectUrls:["https://second.example.org"]};
+    store.create({id:instanceId,name:"User database",status:"queued",version:"test",api_hostname:"api.example.org",
+      studio_hostname:"studio.example.org",settings_json:JSON.stringify(settings),
+      encrypted_secrets:encryptString(JSON.stringify(createSupabaseSecrets()),config.APP_SECRET),generation:newId("gen"),
+      database_port:null,error:null,created_at:now,updated_at:now});
+    store.finish(store.claim()!);
+    store.update(instanceId,{status:"running"});
+    const action={kind:"supabase-publish",instanceId,projectId:project.id,siteUrl};
+    const options={instanceIds:[instanceId]};
+    const weak=client(await agent(["agent:environment","agent:supabase","agent:deploy"],options));
+    expect((await weak.plan(action)).statusCode).toBe(403);
+    const api=client(await agent(["agent:environment","agent:supabase","agent:deploy","agent:domains"],options));
+    expect((await api.plan({...action,siteUrl:"https://other.example.org"})).statusCode).toBe(409);
+    const accepted=await api.run(action);
+    expect(accepted.json().state).toBe("accepted");
+    const job=store.claim()!;
+    const links=new SupabaseConnections(config,db);
+    const start=()=>authorizeDatabaseJob(db,job,links,true);
+    authorizeDatabaseJob(db,job,links);
+    expect(JSON.parse(store.get(instanceId).settings_json)).toEqual(settings);
+    if(outcome==="revoked")db.sqlite.prepare("DELETE FROM agent_instances WHERE instance_id=?").run(instanceId);
+    if(outcome==="cancelled")links.deliveries.cancel(project.id,instanceId,accepted.json().result.operationId);
+    if(outcome==="changed")db.sqlite.prepare("UPDATE domains SET hostname=? WHERE project_id=?").run("replaced.example.org",project.id);
+    if(outcome!=="approved"){
+      expect(start).toThrow();
+      expect(JSON.parse(store.get(instanceId).settings_json)).toEqual(settings);
+      expect(db.listEnvironment(project.id)).toHaveLength(0);
+      return;
+    }
+    start();start();
+    expect(JSON.parse(store.get(instanceId).settings_json)).toMatchObject({
+      redirectUrls:[...settings.redirectUrls,siteUrl],authSettingsJobId:job.id,authSettingsPending:true,
+    });
+    store.finish(job);
+    links.reconcile();
+    expect(links.get(project.id)?.delivery?.phase).toBe("deploying");
+  },
+);

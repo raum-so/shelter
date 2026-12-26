@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import {verifyLocalArchive} from "./agent-upload.js";
 import { startPlayground } from "./inference-playground.js";
 import {authorizeDeployment} from "./agent-worker.js";
 import {runtimeFingerprint} from "./rollback-review.js";
@@ -1062,6 +1063,7 @@ export class DeploymentWorker {
 
     const archivePath = resolveUploadArchiveForDeployment(this.config, this.database, project, deployment);
     if (!fs.existsSync(archivePath)) throw new Error("Quellarchiv fehlt");
+    await verifyLocalArchive(this.database,deployment,archivePath);
     this.log(deployment.id, "system", "Entpacke geprüftes Quellarchiv.");
     await fs.promises.mkdir(sourceRoot, { recursive: true, mode: 0o700 });
     await extractZipArchive(archivePath, sourceRoot, Math.min(this.config.MAX_UPLOAD_MB * 5 * 1024 * 1024, 2 * 1024 * 1024 * 1024));

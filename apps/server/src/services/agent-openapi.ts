@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { outcome } from "../lib/agent-outcome.js";
 import { agentAuthorizationExchange, agentAuthorizationQuery } from "../routes/agent-oauth.js";
 import { agentAction, decisionSchema } from "./agent-plans.js";
 
@@ -22,11 +23,16 @@ const input = (schema: z.ZodType) => z.toJSONSchema(schema, { io: "input", targe
 export const agentApiSchemas = {
   AgentAction: input(agentAction),
   AgentDecision: input(decisionSchema),
+  AgentOutcome: input(outcome),
 };
 export const agentLogLimit = {
   name: "limit", in: "query", description: "Agent tokens only. Without after, return the newest entries in chronological order.",
   schema: { type: "integer", minimum: 1, maximum: 100, default: 40 }
 };
+
+const receipt = (description:string) => ({
+  description,content:{"application/json":{schema:{$ref:"#/components/schemas/AgentOutcome"}}}
+});
 
 export const agentApiPaths = {
   "/api/agents/oauth/authorize": {
@@ -61,6 +67,10 @@ export const agentApiPaths = {
       responses: { "200": { description: "Pending, or a token returned once after administrator approval" }, ...errors }
     }
   },
+  "/api/agents/models": {get:read("List granted model status, connections and aggregate runtime statistics")},
+  "/api/agents/models/inspect": {post:{...read("Check an unrestricted Hugging Face model and server capacity before approval"),
+    requestBody:body({type:"object",additionalProperties:false,required:["repository"],properties:{
+      repository:{type:"string",maxLength:200},file:{type:"string",maxLength:200},task:{type:"string",enum:["generate","classify"]}}})}},
   "/api/agents/plans": {
     post: {
       tags: ["Agents"], summary: "Validate a scoped action and produce a five-minute, single-use plan", security,
@@ -69,22 +79,28 @@ export const agentApiPaths = {
     }
   },
   "/api/agents/plans/{id}": {
-    parameters: [id("plan")], get: read("Read the issuing token's plan state and sanitized result")
+    parameters: [id("plan")], get: {
+      ...read("Read the issuing token's plan state and sanitized result"),
+      responses:{"200":receipt("Scoped receipt, current step and optional job timing"), ...errors}
+    }
   },
   "/api/agents/plans/{id}/execute": {
     parameters: [id("plan")], post: {
       tags: ["Agents"], summary: "Decline or execute a plan after reviewing its exact target", security,
       description: "Validate permissions and target again. Send value only for environment. The client must collect approval. Never replay a timeout.",
       requestBody: body({ $ref: "#/components/schemas/AgentDecision" }),
-      responses: { "200": { description: "Accepted or rejected. Inspect the returned deployment or job for completion." }, ...errors }
+      responses: { "200": receipt("Accepted or rejected. Follow the same receipt to completion."), ...errors }
     }
   },
   "/api/agents/host": { get: read("Read a reduced server sample with agent:host") },
+  "/api/agents/projects/{id}/diagnosis": { parameters:[id("prj")],get:read("Correlate the live route, current deployment, worker and any granted runtime evidence") },
+  "/api/agents/projects/{id}/traffic": { parameters:[id("prj"),{name:"domainId",in:"query",required:true,schema:{type:"string"}},
+    {name:"range",in:"query",schema:{type:"string",enum:["24h","7d","30d"]}}],get:read("Aggregate traffic counts only with agent:analytics") },
   "/api/agents/projects/{id}/domains": { parameters: [id("prj")], get: read("Inspect granted project domains and DNS instructions") },
   "/api/agents/projects/{id}/runtime": {
     parameters: [id("prj"), agentLogLimit, { name: "after", in: "query", schema: { type: "integer", minimum: 0 } }],
     get: read("Read active deployment logs and metrics with agent:runtime")
   },
   "/api/agents/supabase": { get: read("List explicitly granted Supabase instances") },
-  "/api/agents/supabase/{id}": { parameters: [id("sb")], get: read("Read instance, job and backup metadata") }
+  "/api/agents/supabase/{id}": { parameters: [id("sb")], get: read("Read instance, granted app connection, job and backup metadata") }
 };

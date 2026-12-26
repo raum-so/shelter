@@ -64,16 +64,16 @@ curl --fail-with-body \
 
 Use HTTPS for every remote Shelter installation. Never put a token in a URL, command argument, repository, image, build log, or issue. Store CI tokens in the CI provider's encrypted secret store and prefer one token per automation.
 
-API-token requests do not use the browser's CSRF header. Browser sessions still require CSRF protection for mutations. Cloudflare and GitHub connection setup, access-token management, password changes, sign-out and the full observability endpoints require a browser session. Agents have separate reduced diagnostics with explicit grants.
+API-token requests do not use the browser's CSRF header. Browser sessions still require CSRF protection for mutations. Cloudflare and GitHub connection setup, access-token management, password changes, sign-out, web analytics settings, the private model playground and the full observability endpoints require a browser session. Agents have separate reduced diagnostics with explicit grants.
 
 ## Agent access
 
-See [Shelter for Codex](CODEX.md) for the permission matrix and operator instructions. A token with `agent:read` has access to a filtered catalog, project details, deployment metadata and logs, PR preview metadata and project analysis. It cannot combine `agent:*` permissions with personal access scopes. The existing `GET /api/api-tokens/current` response includes `projectIds` and `instanceIds` for agents. Access requires a resource binding or an explicit grant covering all resources of that type.
+See [Shelter for Codex](CODEX.md) for the permission matrix and operator instructions. A token with `agent:read` has access to a filtered catalog, project details, deployment metadata and logs, PR preview metadata and project analysis. It cannot combine `agent:*` permissions with personal access scopes. The existing `GET /api/api-tokens/current` response includes `projectIds`, `instanceIds`, optional `modelIds` and a `features` list for agents. Projects and instances require a resource binding or an explicit all-resources grant. Models always require a binding. Tools that depend on a feature should be hidden if the feature is missing.
 
 ### Pair a client
 
 1. Send `POST /api/agents/devices` with an empty JSON object. The client keeps `device` private and displays `code` to the operator. Both expire after ten minutes. Do not put either in a URL.
-2. The operator opens `/settings/api?agent=pair`. The panel submits `POST /api/settings/api-tokens` with the authenticated session, CSRF header, password confirmation, `access: "agent"`, device name, expiry, chosen `projectIds`, `instanceIds`, `permissions` and `deviceCode`. This response has metadata only. A manual grant returns its secret once.
+2. The operator opens `/settings/api?agent=pair`. The panel submits `POST /api/settings/api-tokens` with the authenticated session, CSRF header, password confirmation, `access: "agent"`, device name, expiry, chosen `projectIds`, `instanceIds`, `modelIds`, `permissions` and `deviceCode`. This response has metadata only. A manual grant returns its secret once.
 3. Poll `POST /api/agents/devices/exchange` with the private `device` in a JSON body at the advertised interval. A pending response contains `pending: true`. Approval returns `pending: false` and the bearer once. A revoked or expired request cannot be exchanged.
 
 The device endpoints are unauthenticated and rate-limited. They never authorize a grant themselves. The panel download at `GET /api/settings/agents/plugin` and grant management require an administrator session.
@@ -91,15 +91,23 @@ Set `allProjects` and `allInstances` independently on an agent grant to include 
 | `GET /api/deployments/{id}/logs` | Agent tail of 40 lines by default. Use `limit` from 1 to 100 and `after` to follow the cursor. Legacy cursors retain their original semantics. |
 | `GET /api/agents/projects/{id}/domains` | Project bindings, ownership and TLS state, public DNS instructions |
 | `GET /api/agents/projects/{id}/runtime` | Current active deployment, latest matching sample and bounded log tail with `agent:runtime` |
+| `GET /api/agents/projects/{id}/diagnosis` | Active version, latest attempt, route, worker, issues and suggested next step. Current runtime data requires `agent:runtime`. |
+| `GET /api/agents/projects/{id}/traffic?domainId=…` | Opted-in aggregate totals and coverage with `agent:analytics`. No paths, referrers or visitor identifiers. |
+| `GET /api/agents/models` | Granted models and visible app bindings with `agent:model-read`. |
+| `POST /api/agents/models/inspect` | Inspect an eligible Hugging Face repository with model read and provision rights. Same input as the administrator inspection endpoint. |
 | `GET /api/agents/host` | Reduced capacity sample with `agent:host` |
 | `GET /api/agents/supabase` and `GET /api/agents/supabase/{id}` | Selected instances, jobs and backups without credentials |
 | `POST /api/agents/plans` | Validate a typed action and return `id`, `action`, `target` and `expiresAt` |
-| `POST /api/agents/plans/{id}/execute` | Consume the plan once. Send `approved`, the exact `confirmation` when required and `value` only for an approved environment write. |
+| `POST /api/agents/plans/{id}/execute` | Consume the plan once. Send `approved`, the exact `confirmation` when required and `value` only for an approved environment write. Only approved local upload plans may send `files` matching the manifest. |
 | `GET /api/agents/plans/{id}` | Recover the state and a reduced result using the issuing token |
 
 The OpenAPI document contains all action variants in `AgentAction` and the decision in `AgentDecision`. A deployment request has `kind` set to `deploy` and a `projectId`. A cancellation or rollback also requires a `deploymentId`. The server verifies scope, resource ownership, expiration and the reviewed target before claiming a plan. The client is responsible for collecting a real human decision. An agent token itself conveys the listed permissions.
 
-A plan can be `pending`, `expired`, `executing`, `accepted`, `rejected` or `failed`. An accepted deployment or database job can still fail later. Use the returned identifier to monitor it. Never repeat an uncertain execute request. `PLAN_CHANGED` requires a new review. `PLAN_UNAVAILABLE` means the plan expired or was consumed. Each token may hold ten unexpired pending plans. Plan preparation and execution are each rate-limited to 15 requests per minute.
+A plan can be `pending`, `expired`, `executing`, `accepted`, `rejected` or `failed`. An accepted deployment, database job or model operation can still fail later. Read the returned `statusPath` and check `progress` for the execution phase and any reported error. A rejected request creates no new work. Never repeat an uncertain execute request. `PLAN_CHANGED` requires a new review. `PLAN_UNAVAILABLE` means the plan expired or was consumed. Each token may hold ten unexpired pending plans. Plan preparation and execution are each rate-limited to 15 requests per minute.
+
+For asynchronous changes, `progress.phase` follows the approved action. During a database or model rollout, `progress.step` can show the current worker step or the phase of a nested app deployment. When present, `state` distinguishes waiting, unavailable worker, insufficient capacity, stalled, working and finished. `lastProgressAt`, `attempt`, `waitMs` and an optional `reason` describe the current job. Model downloads also report `downloadedBytes`. A `cancelling` flag confirms a request to stop, with the final outcome available on the same receipt. Treat these fields as optional on older installations. A stopped worker or stalled operation requires investigation before retrying.
+
+The [Codex guide](CODEX.md) describes the individual action permissions, destructive confirmations and workspace upload limits. The features `diagnostics`, `analytics`, `primary-domain`, `supabase-workflows`, `supabase-copy`, `local-publish` and `models` describe server capabilities. The grant's scopes still apply. The authenticated plan preview describes the impact on the exact resource. Never infer approval from plan creation.
 
 ## Core workflows
 
@@ -347,7 +355,7 @@ domains and domain access, previews, and API discovery. `shelter api METHOD
 for a dedicated command. Use `--input -` for sensitive JSON over stdin.
 
 All requests retain the API's token scopes and session-only restrictions.
-Provider setup, API-token management, passwords and full observability still
+Provider setup, API-token management, passwords, web analytics and full observability still
 require the administrator panel. Agent grants use separate diagnostic routes. See the
 [CLI guide](../apps/cli/README.md) for commands, exit behavior and agent examples.
 
@@ -501,6 +509,26 @@ bounds when fresh host measurements justify them. Increases cannot exceed host
 capacity; existing limits may be retained or reduced after downsizing. Without fresh
 measurements, increases remain bounded by the previous 64 GiB/64 vCPU limits.
 Build memory remains independent in Settings → Builds.
+
+### Agent database diagnostics
+
+`GET /api/agents/supabase/{id}` includes up to 50 granted app connections in
+creation order. The server checks the instance grant and filters by project
+grant before evaluating connection settings. `connectionsTruncated` indicates
+more visible rows. Each row contains `projectId`, `projectName`, `status`,
+`checkedAt` (nullable) and `nextStep` (`wait`, `review_service`, `repair`,
+`redeploy`, `test`, `review_test` or `verified`). No checks or deployments are
+triggered by this request. Missing rows do not imply absence of other consumers.
+
+The response lists the most recent 50 backups with a `compatible` flag. This flag covers readiness and template version. Check `verification.coverage` for evidence tied to the archive. Restore and external upload errors are separate. Use `verification.offsiteAt` with `currentDestination === true` and no `uploadError` to identify a copy verified against the current archive and saved target. Historical times can refer to an older target. A capacity refusal leaves earlier test evidence in place. Check the latest job before reporting the result of a new test. A missing or unverified data volume can leave a running service online while a backup fails. In this case `storage` includes the `issue` (`missing` or `unverified`), `compatibleBackups` count and `nextStep` (`check_storage` or `review_backups`). A null or absent field does not prove that the volumes are available.
+
+When the server advertises `supabase-copy`, agents can request a plan with
+`kind: "supabase-copy"`, `instanceId` and `backupId`. A copy needs both
+`agent:supabase` and `agent:backup-copy`. The latter is also required for
+`supabase-backup` when the saved policy sends copies off the server. Review
+the destination and, for an existing archive, its creation time. The plan
+binds the archive and destination without returning access credentials.
+A new user decision is required after changes. Follow the receipt to completion.
 
 ### Additional administrator operations
 
