@@ -1,6 +1,6 @@
 # Outgoing email: global defaults and instance overrides
 
-Configure **Settings → Email & SMTP** once to share one outgoing mail server
+Configure **Settings → Email** once to share one outgoing mail server
 with managed Supabase instances. SMTP is used for authentication messages such as
 email confirmation, invitations, magic links, and password recovery.
 

@@ -23,7 +23,7 @@ function Tabs({
 }
 
 const tabsListVariants = cva(
-  "group/tabs-list inline-flex w-fit max-w-full items-center justify-start rounded-lg p-[3px] text-muted-foreground group-data-horizontal/tabs:h-9 group-data-vertical/tabs:h-fit group-data-vertical/tabs:flex-col data-[variant=line]:rounded-none overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
+  "group/tabs-list inline-flex w-fit max-w-full items-center justify-start rounded-lg p-[3px] text-muted-foreground group-data-horizontal/tabs:h-10 group-data-horizontal/tabs:data-[variant=line]:h-11 group-data-vertical/tabs:h-fit group-data-vertical/tabs:flex-col data-[variant=line]:rounded-none overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
   {
     variants: {
       variant: {
@@ -49,19 +49,30 @@ function TabsList({
   React.useEffect(() => {
     const element = list.current
     if (!element) return
+    const updateEdges = () => {
+      element.toggleAttribute('data-scroll-left', element.scrollLeft > 1)
+      element.toggleAttribute('data-scroll-right', element.scrollLeft + element.clientWidth < element.scrollWidth - 1)
+    }
     const reveal = () => {
-      const active = element.querySelector<HTMLElement>('[data-state="active"]')
+      updateEdges()
+      const active = element.querySelector<HTMLElement>('[role="tab"][data-state="active"]')
       if (!active || element.scrollWidth <= element.clientWidth) return
       const item = active.getBoundingClientRect(), viewport = element.getBoundingClientRect()
-      if (item.right > viewport.right) element.scrollLeft += item.right - viewport.right + 12
-      else if (item.left < viewport.left) element.scrollLeft += item.left - viewport.left - 12
+      if (item.right > viewport.right - 16) element.scrollLeft += item.right - viewport.right + 16
+      else if (item.left < viewport.left + 16) element.scrollLeft += item.left - viewport.left - 16
+      updateEdges()
     }
     const changes = new MutationObserver(reveal)
-    changes.observe(element, { subtree: true, attributes: true, attributeFilter: ['data-state'] })
+    changes.observe(element, { subtree: true, attributes: true, attributeFilter: ['data-state'], childList: true, characterData: true })
+    element.addEventListener('scroll', updateEdges, { passive: true })
     const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(reveal)
     resize?.observe(element)
     reveal()
-    return () => { changes.disconnect(); resize?.disconnect() }
+    return () => {
+      changes.disconnect()
+      resize?.disconnect()
+      element.removeEventListener('scroll', updateEdges)
+    }
   }, [])
   return (
     <TabsPrimitive.List
@@ -82,9 +93,9 @@ function TabsTrigger({
     <TabsPrimitive.Trigger
       data-slot="tabs-trigger"
       className={cn(
-        "relative inline-flex h-full shrink-0 items-center justify-center gap-2 rounded-md border border-transparent px-3 py-1 text-sm font-medium whitespace-nowrap text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/40 disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0",
+        "relative inline-flex h-full shrink-0 items-center justify-center gap-2 rounded-md border border-transparent px-3 py-1 text-sm font-medium whitespace-nowrap text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70 disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0",
         "group-data-vertical/tabs:w-full group-data-vertical/tabs:justify-start group-data-[variant=default]/tabs-list:flex-1 group-data-[variant=default]/tabs-list:data-active:bg-background group-data-[variant=default]/tabs-list:data-active:text-foreground group-data-[variant=default]/tabs-list:data-active:shadow-xs",
-        "group-data-[variant=line]/tabs-list:rounded-none group-data-[variant=line]/tabs-list:data-active:text-foreground group-data-[variant=line]/tabs-list:data-active:after:bg-foreground after:absolute after:inset-x-3 after:bottom-0 after:h-0.5 after:rounded-full",
+        "group-data-[variant=line]/tabs-list:rounded-none group-data-[variant=line]/tabs-list:data-active:text-accent-foreground group-data-[variant=line]/tabs-list:data-active:font-semibold group-data-[variant=line]/tabs-list:data-active:after:bg-primary after:absolute after:inset-x-3 after:bottom-0 after:h-0.5 after:rounded-full",
         className
       )}
       {...props}

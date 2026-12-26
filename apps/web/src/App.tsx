@@ -15,6 +15,8 @@ import type { Session } from './types';
 
 const SmtpPage = lazy(() => import("./pages/SmtpPage").then(module => ({default:module.SmtpPage})));
 const SupabaseInstancePage = lazy(() => import("./pages/SupabaseInstancePage").then(module => ({default:module.SupabaseInstancePage})));
+const ModelSetupPage=lazy(()=>import('./pages/ModelSetupPage').then(module=>({default:module.ModelSetupPage})));
+const ModelPage=lazy(()=>import('./pages/ModelPage').then(module=>({default:module.ModelPage})));
 const SupabasePage = lazy(() => import('./pages/SupabasePage').then(module => ({default:module.SupabasePage})));
 const SetupPage = lazy(() => import('./pages/SetupPage').then((module) => ({ default: module.SetupPage })));
 const OverviewPage = lazy(() => import('./pages/OverviewPage').then((module) => ({ default: module.OverviewPage })));
@@ -26,7 +28,9 @@ const NotFoundPage = lazy(() => import('./pages/NotFoundPage').then((module) => 
 const ProjectPage = lazy(() => import('./pages/ProjectPage').then((module) => ({ default: module.ProjectPage })));
 const ServerMetricsPage = lazy(() => import('./pages/ServerMetricsPage').then((module) => ({ default: module.ServerMetricsPage })));
 const ApiSettingsPage = lazy(() => import('./pages/ApiSettingsPage').then((module) => ({ default: module.ApiSettingsPage })));
+const BuildSettingsPage = lazy(() => import('./pages/BuildSettingsPage').then((module) => ({ default: module.BuildSettingsPage })));
 const BrandingPage = lazy(() => import('./pages/BrandingPage').then((module) => ({ default: module.BrandingPage })));
+const SettingsOverviewPage = lazy(() => import('./pages/SettingsOverviewPage').then(module => ({ default: module.SettingsOverviewPage })));
 const SettingsPage = lazy(() => import('./pages/SettingsPage').then((module) => ({ default: module.SettingsPage })));
 const UpdatesPage = lazy(() => import('./pages/UpdatesPage').then((module) => ({ default: module.UpdatesPage })));
 const UploadProjectSourcePage = lazy(() => import('./pages/UploadProjectSourcePage').then((module) => ({ default: module.UploadProjectSourcePage })));
@@ -145,18 +149,24 @@ export function App() {
             <Route path="projects/:id/deployments/:deploymentId" element={<DeploymentPage />} />
             <Route path="projects/:id/upload" element={<UploadProjectSourcePage />} />
             <Route path="services" element={<SupabasePage />} />
+            <Route path="services/models/new" element={<ModelSetupPage />} />
+            <Route path="services/models/:id/update" element={<ModelSetupPage />} />
+            <Route path="services/models/:id" element={<ModelPage />} />
             <Route path="services/:id" element={<SupabaseInstancePage />} />
             <Route path="studio/:id/launch" element={<StudioLaunchPage />} />
             <Route path="server" element={<ServerMetricsPage />} />
             <Route
               path="settings"
-              element={<Navigate to={`/settings/cloudflare${location.search}${location.hash}`} replace />}
+              element={location.search || location.hash
+                ? <Navigate to={`/settings/cloudflare${location.search}${location.hash}`} replace />
+                : <SettingsOverviewPage />}
             />
             <Route path="settings/cloudflare" element={<SettingsPage key="cloudflare" section="cloudflare" />} />
             <Route path="settings/github" element={<SettingsPage key="github" section="github" />} />
             <Route path="settings/branding" element={<BrandingPage />} />
             <Route path="settings/smtp" element={<SmtpPage />} />
             <Route path="settings/api" element={<ApiSettingsPage />} />
+            <Route path="settings/builds" element={<BuildSettingsPage />} />
             <Route path="settings/security" element={<SettingsPage key="security" section="security" />} />
             <Route path="settings/updates" element={<UpdatesPage />} />
             <Route path="*" element={<NotFoundPage />} />

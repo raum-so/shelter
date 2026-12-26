@@ -30,7 +30,45 @@ const workspacePath = (summary: string, method = "post") => ({
     },
   },
 });
+const backupId = { name:"backupId", in:"path", required:true, schema:{ type:"string", pattern:"^sbb_[a-f0-9]{32}$" }};
+const savedStorage = (summary:string) => ({
+  ...workspacePath(summary).post,
+  requestBody: {
+    required:false, content: {"application/json": {schema:{
+      type:"object",additionalProperties:false,properties:{storageRevision:{type:"string",pattern:"^[a-f0-9]{64}$"}}
+    }}}
+  },
+});
 export const supabaseOpenApiPaths = {
+  "/api/supabase/{id}/backups/{backupId}/verify": {
+    parameters:[id, backupId], post:workspacePath("Restore a compatible backup to an isolated test instance").post,
+  },
+  "/api/supabase/{id}/backups/{backupId}/upload": {
+    parameters:[id, backupId], post:savedStorage("Verify the encrypted archive and copy it to the saved storage"),
+  },
+  "/api/supabase/{id}/backup-policy/check": {
+    parameters:[id], post:savedStorage("Check the saved external storage with a temporary object"),
+  },
+  "/api/supabase/connection-preview":{post:{tags:["Supabase"],security:read,summary:"Review production variables, conflicts and sign-in destinations",
+    description:"Requires projects:write and environment:write. Omit instanceId for a new instance. Include the same siteUrl and projectId on create.",
+    requestBody:body({type:"object",required:["projectId"],properties:{instanceId:{type:"string"},projectId:{type:"string"},siteUrl:{type:"string"},urlVariable:{type:"string"},keyVariable:{type:"string"}}}),
+    responses:{"200":{description:"A configuration revision, changes and names only"},...errors}}},
+  "/api/supabase/import-inventory":{get:{tags:["Supabase"],security:session,summary:"Read the fixed source inventory query",responses:{"200":{description:"Read-only SQL"},...errors}}},
+  "/api/supabase/{id}/import-review":workspacePath("Compare inventory metadata without uploading a database dump"),
+  "/api/supabase/{id}/smtp/test-email":{parameters:[id],post:{
+    tags:["Supabase"],security:session,summary:"Test a proposed sender to the signed-in administrator",
+    responses:{"200":{description:"SMTP accepted the message. Inbox delivery is not guaranteed."},...errors}}},
+  "/api/supabase/{id}/connections/{projectId}/cancel":{
+    parameters:[id,{name:"projectId",in:"path",required:true,schema:{type:"string"}}],
+    post:{tags:["Supabase"],security:session,summary:"Cancel the exact operation during preparation",
+      requestBody:body({type:"object",additionalProperties:false,required:["operationId"],properties:{operationId:{type:"string",pattern:"^sbd_[a-f0-9]{32}$"}}}),
+      responses:{"200":{description:"Preparation cancelled. Existing data and saved settings are retained."},...errors}}},
+  "/api/supabase/{id}/connections/{projectId}/redirect":{
+    parameters:[id,{name:"projectId",in:"path",required:true,schema:{type:"string"}}],
+    post:{tags:["Supabase"],security:session,summary:"Approve the primary app address as an additional sign-in destination",
+      requestBody:body({type:"object",additionalProperties:false,required:["siteUrl"],properties:{siteUrl:{type:"string",format:"uri"}}}),
+      responses:{"202":{description:"Sign-in update queued"},...errors}}},
+  "/api/supabase/{id}/connections/{projectId}/check":{...workspacePath("Probe the exact current app connection"),parameters:[id,{name:"projectId",in:"path",required:true,schema:{type:"string"}}]},
   "/api/supabase/{id}/functions": {
     ...workspacePath("List function metadata", "get"),
     post: {
@@ -80,7 +118,24 @@ export const supabaseOpenApiPaths = {
     put: {
       tags: ["Supabase"],
       summary: "Configure daily UTC backups and optional weekly restore tests",
+      description: "Pass the policyRevision returned by GET. A changed schedule, destination or credential returns 409 BACKUP_POLICY_CHANGED and leaves the saved settings intact.",
       security: session,
+      requestBody: body({
+        type: "object", additionalProperties: false, required: ["enabled","hourUtc","destination"],
+        properties: {
+          policyRevision: { type: "string", pattern: "^[a-f0-9]{64}$" },
+          enabled: { type: "boolean" }, verifyWeekly: { type: "boolean", default: false },
+          hourUtc: { type: "integer", minimum: 0, maximum: 23 }, destination: { enum: ["local","s3"] },
+          s3: {
+            type: "object", additionalProperties: false, required: ["endpoint","region","bucket","accessKeyId"],
+            properties: {
+              endpoint: { type: "string", format: "uri" }, region: { type: "string" },
+              bucket: { type: "string" }, accessKeyId: { type: "string" },
+              secretAccessKey: { type: "string", writeOnly: true },
+            },
+          },
+        },
+      }),
       responses: {
         "200": { description: "Saved policy; secret never returned" },
         ...errors,
@@ -125,7 +180,7 @@ export const supabaseOpenApiPaths = {
               projectId: { type: "string" },
               urlVariable: { type: "string" },
               keyVariable: { type: "string" },
-              replace: { type: "boolean", default: false },
+              replace: { type: "boolean", default: false }, publish:{type:"boolean",default:false},revision:{type:"string",pattern:"^[a-f0-9]{64}$"},
             },
           },
           redirectUrls: {
@@ -240,7 +295,7 @@ export const supabaseOpenApiPaths = {
       responses: {
         "200": {
           description:
-            "Connection states, suggested variable names and app websites; no credentials",
+            "Connection states, nextStep for each app, suggested variable names and app websites. Credentials are excluded.",
         },
         ...errors,
       },
@@ -274,7 +329,7 @@ export const supabaseOpenApiPaths = {
       tags: ["Supabase"],
       summary: "Link public connection variables to an application",
       description:
-        "Requires environment:write, projects:write and deployments:write. Persists an app connection and prepares only the public API URL and anon key. Exact app sign-in destinations may queue an Auth restart. Existing values require explicit replacement; deployment is a separate action.",
+        "Requires environment:write, projects:write and deployments:write. Persists an app connection and prepares only the public API URL and anon key. Exact app sign-in destinations may queue an Auth restart. Existing values require explicit replacement. Send publish and the matching preview revision to deploy and test in one reviewed operation.",
       security: read,
       requestBody: body({
         type: "object",
@@ -291,7 +346,7 @@ export const supabaseOpenApiPaths = {
             description: "Defaults to the app framework convention",
           },
           siteUrl: { type: "string", format: "uri" },
-          replace: { type: "boolean", default: false },
+          replace: { type: "boolean", default: false }, publish:{type:"boolean",default:false},revision:{type:"string",pattern:"^[a-f0-9]{64}$"},
         },
       }),
       responses: {

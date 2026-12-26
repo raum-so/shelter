@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, expect, it } from "vitest";
+import { sample } from "./fixtures/server-sample.js";
 import { loadConfig } from "../src/config.js";
 import { Database } from "../src/lib/database.js";
 import {
@@ -49,6 +50,17 @@ it("counts only non-overlapping /24s and never mutates Docker during preflight",
     });
     expect(supabaseReadiness(db).available.networks).toBe(127);
     expect(supabaseReadiness(db).checks.memory).toBeNull();
+    db.insertServerMetricSample(sample(Date.now(), {
+      cpu_logical_cores: 4, memory_total_bytes: 12 * 1024 ** 3, memory_available_bytes: 9 * 1024 ** 3,
+    }));
+    expect(supabaseReadiness(db).checks.worker).toBe(false);
+    db.setSetting("worker.heartbeat", new Date().toISOString());
+    expect(supabaseReadiness(db).status).toBe("ready");
+    db.setSetting("worker.heartbeat", new Date(Date.now() - 60_000).toISOString());
+    expect(supabaseReadiness(db).status).toBe("blocked");
+    db.setSetting("worker.heartbeat", new Date().toISOString());
+    db.setSetting("supabase.network-capacity", JSON.stringify({ sampledAt: Date.now() + 180_000, free: 8 }));
+    expect(supabaseReadiness(db).checks.network).toBeNull();
     db.setSetting(
       "supabase.network-capacity",
       JSON.stringify({ sampledAt: Date.now(), free: 1 }),

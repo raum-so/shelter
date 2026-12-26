@@ -15,10 +15,10 @@ try {
   const response = await fetch(target, { redirect: "manual", signal: AbortSignal.timeout(2500) });
   await response.body?.cancel();
   process.stdout.write(JSON.stringify({ status: response.status }));
-  process.exit(response.status >= 200 && response.status < 400 ? 0 : 22);
+  process.exitCode = response.status >= 200 && response.status < 400 ? 0 : 22;
 } catch {
   process.stderr.write(JSON.stringify({ error: "unreachable" }));
-  process.exit(23);
+  process.exitCode = 23;
 }
 `;
 
@@ -181,7 +181,7 @@ async function removeOwnedHelper(
 }
 
 export async function probeProjectContainer(
-  input: HelperTarget,
+  input: HelperTarget & { remainingMs?: number },
   command: ProjectRuntimeHelperCommandRunner = runCommand
 ): Promise<HealthProbeResult> {
   const url = targetUrl(input);
@@ -198,7 +198,9 @@ export async function probeProjectContainer(
       "node", "--input-type=module", "-e", HEALTH_PROBE_SCRIPT, url
     ], {
       allowFailure: true,
-      timeoutMs: 4_000,
+      // Docker startup and teardown can take longer than the HTTP probe on
+      // busy hosts. The actual request still has its own 2.5 second limit.
+      timeoutMs: Math.max(1, Math.min(12_000, input.remainingMs ?? 12_000)),
       ...(input.signal ? { signal: input.signal } : {})
     });
     let status: number | undefined;

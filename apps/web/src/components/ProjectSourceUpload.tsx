@@ -1,21 +1,24 @@
 import { motion } from 'motion/react';
 import {
-  Archive,
   CheckCircle2,
-  FileArchive,
-  FolderOpen,
   GitCompareArrows,
   KeyRound,
-  PackageOpen,
   ShieldCheck,
   UploadCloud,
   X,
 } from 'lucide-react';
-import { type ChangeEvent, type FormEvent, useEffect, useId, useRef, useState } from 'react';
+import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { api } from '../api/client';
 import type { Deployment, ProjectAnalysisApplication, ProjectSourceAnalysis } from '../types';
-import { archiveFolder, type ArchiveProgress } from '../utils/archive';
-import { collectFolderAnalysisFiles, collectZipAnalysisFiles } from '../utils/project-analysis-input';
+import {
+  collectUploadAnalysisFiles,
+  formatBytes,
+  packProjectUpload,
+  uploadNeedsHomepage,
+  uploadRootError,
+  type ProjectUpload,
+  type UploadKind,
+} from '../utils/project-upload';
 import {
   AnalysisRequestCoordinator,
   analysisApplication,
@@ -24,18 +27,15 @@ import {
 } from '../utils/project-analysis';
 import { staticBasePathError } from '../utils/static-base-path';
 import { cn } from '@/lib/utils';
+import { ProjectUploadPicker } from './ProjectUploadPicker';
 import { ProjectAnalysisCard, type ProjectAnalysisStatus } from './ProjectAnalysisCard';
 import { StaticBasePathControl } from './StaticBasePathControl';
 import { Button } from './ui';
 import { Alert, AlertDescription, AlertTitle } from './ui/alert';
 import { Badge } from './ui/badge';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/card';
-import { Label } from './ui/label';
 import { Progress } from './ui/progress';
-import { RadioGroup, RadioGroupItem } from './ui/radio-group';
 import { useI18n } from '@/i18n';
-
-type UploadKind = 'zip' | 'folder';
 
 interface ProgressState {
   percent: number;
@@ -105,12 +105,6 @@ function isAbortError(error: unknown) {
   return Boolean(error && typeof error === 'object' && 'name' in error && error.name === 'AbortError');
 }
 
-function formatBytes(bytes: number) {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(bytes > 10 * 1024 * 1024 ? 0 : 1)} MB`;
-}
-
 export function ProjectSourceUpload({
   projectId,
   projectName,
@@ -145,17 +139,10 @@ export function ProjectSourceUpload({
   currentEnvironmentKeys?: string[];
 }) {
   const { t } = useI18n();
-  const zipInputId = useId();
-  const folderInputId = useId();
-  const zipInput = useRef<HTMLInputElement>(null);
-  const folderInput = useRef<HTMLInputElement>(null);
-  const regionRef = useRef<HTMLElement>(null);
-  const preparedFolder = useRef<File | null>(null);
-  const preparedUpload = useRef<{ file: File; uploadId: string; chunks: number } | null>(null);
+  const preparedArchive = useRef<File | null>(null);
   const analysisCoordinator = useRef(new AnalysisRequestCoordinator());
-  const [uploadKind, setUploadKind] = useState<UploadKind>('zip');
-  const [zipFile, setZipFile] = useState<File | null>(null);
-  const [folderFiles, setFolderFiles] = useState<File[]>([]);
+  const [uploadKind, setUploadKind] = useState<UploadKind>('files');
+  const [selection, setSelection] = useState<ProjectUpload | null>(null);
   const [progress, setProgress] = useState<ProgressState | null>(null);
   const [error, setError] = useState<string>();
   const [completed, setCompleted] = useState(false);
@@ -164,13 +151,13 @@ export function ProjectSourceUpload({
   const [analysisStatus, setAnalysisStatus] = useState<ProjectAnalysisStatus>('idle');
   const [analysis, setAnalysis] = useState<ProjectSourceAnalysis | null>(null);
   const [selectedApplicationId, setSelectedApplicationId] = useState('');
-  const folderSize = folderFiles.reduce((sum, file) => sum + file.size, 0);
-  const hasSelection = Boolean(zipFile || folderFiles.length);
+  const rootError = uploadRootError(selection, currentRootDirectory);
+  const needsHomepage = uploadNeedsHomepage(selection);
   const pathError = supportsStaticBasePath && staticBasePath !== null
     ? staticBasePathError(staticBasePath)
     : undefined;
   const dirty = !completed && (
-    hasSelection
+    selection !== null
     || (supportsStaticBasePath && staticBasePath !== (initialStaticBasePath ?? null))
   );
   const selectedApplication = analysisApplication(analysis, selectedApplicationId);
@@ -184,10 +171,6 @@ export function ProjectSourceUpload({
     currentEnvironmentKeys,
     shelterManagedEnvironmentKeys,
   );
-
-  useEffect(() => {
-    regionRef.current?.focus();
-  }, []);
 
   useEffect(() => () => analysisCoordinator.current.cancel(), []);
 
@@ -218,20 +201,15 @@ export function ProjectSourceUpload({
     setSelectedApplicationId('');
   }
 
-  async function analyzeSelection(kind: UploadKind, file: File | null, files: File[]) {
-    if (!file && files.length === 0) {
-      resetAnalysis();
-      return;
-    }
-
+  async function analyzeSelection(upload: ProjectUpload) {
+    if (uploadNeedsHomepage(upload)) return;
     const request = analysisCoordinator.current.begin();
     setAnalysisStatus('analyzing');
     setAnalysis(null);
     setSelectedApplicationId('');
     try {
-      const facts = kind === 'zip'
-        ? await collectZipAnalysisFiles(file as File, { signal: request.signal })
-        : await collectFolderAnalysisFiles(files, { signal: request.signal });
+      const facts = await collectUploadAnalysisFiles(upload, request.signal);
+      if (!analysisCoordinator.current.isCurrent(request.version)) return;
       const result = await api.analyzeProject(facts, request.signal);
       if (!analysisCoordinator.current.isCurrent(request.version)) return;
       setAnalysis(result);
@@ -245,118 +223,53 @@ export function ProjectSourceUpload({
     }
   }
 
-  function clearSelection() {
+  function changeUpload(kind: UploadKind, upload: ProjectUpload | null) {
     if (pending) return;
     resetAnalysis();
-    setZipFile(null);
-    setFolderFiles([]);
+    setUploadKind(kind);
+    setSelection(upload);
     setProgress(null);
     setError(undefined);
     setCompleted(false);
-    preparedFolder.current = null;
-    preparedUpload.current = null;
-    if (zipInput.current) zipInput.current.value = '';
-    if (folderInput.current) folderInput.current.value = '';
-  }
-
-  function changeKind(kind: UploadKind) {
-    if (pending || kind === uploadKind) return;
-    clearSelection();
-    setUploadKind(kind);
-  }
-
-  function selectZip(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0] ?? null;
-    setZipFile(file);
-    setFolderFiles([]);
-    setError(undefined);
-    setCompleted(false);
-    preparedFolder.current = null;
-    preparedUpload.current = null;
-    void analyzeSelection('zip', file, []);
-  }
-
-  function selectFolder(event: ChangeEvent<HTMLInputElement>) {
-    const files = Array.from(event.target.files ?? []);
-    setFolderFiles(files);
-    setZipFile(null);
-    setError(undefined);
-    setCompleted(false);
-    preparedFolder.current = null;
-    preparedUpload.current = null;
-    void analyzeSelection('folder', null, files);
+    preparedArchive.current = null;
+    if (upload) void analyzeSelection(upload);
   }
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (!hasSelection || pending || disabled || pathError) return;
+    if (!selection || pending || disabled || completed || pathError || rootError || needsHomepage) return;
     setPending(true);
     setError(undefined);
     setCompleted(false);
     try {
-      let file = zipFile;
-      if (uploadKind === 'folder') {
-        file = preparedFolder.current;
-        if (!file) {
+      const file = preparedArchive.current ?? await packProjectUpload(selection, setProgress);
+      preparedArchive.current = file;
+      // A failed attach discards the remote upload. Only the local archive is reusable.
+      const prepared = await api.prepareArchiveUpload(file, (upload) => {
+        const ratio = upload.totalBytes > 0 ? upload.uploadedBytes / upload.totalBytes : 0;
+        if (upload.phase === 'verifying') {
           setProgress({
-            percent: 2,
-            label: t('Preparing folder', 'Ordner wird vorbereitet'),
-            detail: t('{count} files', '{count} Dateien', { count: folderFiles.length }),
+            percent: 94,
+            label: t('Verifying archive safely', 'Archiv wird sicher geprüft'),
+            detail: t('Validating file paths and ZIP contents', 'Dateipfade und ZIP-Inhalt werden validiert'),
           });
-          file = await archiveFolder(folderFiles, (archiveProgress: ArchiveProgress) => {
-            const ratio = archiveProgress.totalBytes > 0
-              ? archiveProgress.processedBytes / archiveProgress.totalBytes
-              : archiveProgress.current / archiveProgress.total;
-            setProgress({
-              percent: 2 + ratio * 16,
-              label: t('Archiving folder locally', 'Ordner wird lokal gepackt'),
-              detail: t(
-                '{processed} / {totalBytes} · File {current}/{total}',
-                '{processed} / {totalBytes} · Datei {current}/{total}',
-                {
-                  processed: formatBytes(archiveProgress.processedBytes),
-                  totalBytes: formatBytes(archiveProgress.totalBytes),
-                  current: archiveProgress.current,
-                  total: archiveProgress.total,
-                },
-              ),
-            });
+        } else {
+          setProgress({
+            percent: 20 + ratio * 72,
+            label: t('Uploading new files', 'Neue Dateien werden hochgeladen'),
+            detail: t(
+              '{uploaded} / {totalBytes} · Chunk {chunk}/{chunks}',
+              '{uploaded} / {totalBytes} · Block {chunk}/{chunks}',
+              {
+                uploaded: formatBytes(upload.uploadedBytes),
+                totalBytes: formatBytes(upload.totalBytes),
+                chunk: upload.chunk,
+                chunks: upload.chunks,
+              },
+            ),
           });
-          preparedFolder.current = file;
         }
-      }
-      if (!file) throw new Error(t('Select a ZIP archive or project folder.', 'Bitte wähle ein ZIP-Archiv oder einen Projektordner aus.'));
-
-      let prepared = preparedUpload.current;
-      if (!prepared || prepared.file !== file) {
-        const uploaded = await api.prepareArchiveUpload(file, (upload) => {
-          const ratio = upload.totalBytes > 0 ? upload.uploadedBytes / upload.totalBytes : 0;
-          if (upload.phase === 'verifying') {
-            setProgress({
-              percent: 94,
-              label: t('Verifying archive safely', 'Archiv wird sicher geprüft'),
-              detail: t('Validating file paths and ZIP contents', 'Dateipfade und ZIP-Inhalt werden validiert'),
-            });
-          } else {
-            setProgress({
-              percent: 20 + ratio * 72,
-              label: t('Uploading new files', 'Neue Dateien werden hochgeladen'),
-              detail: t(
-                '{uploaded} / {totalBytes} · Chunk {chunk}/{chunks}',
-                '{uploaded} / {totalBytes} · Block {chunk}/{chunks}',
-                {
-                  uploaded: formatBytes(upload.uploadedBytes),
-                  totalBytes: formatBytes(upload.totalBytes),
-                  chunk: upload.chunk,
-                  chunks: upload.chunks,
-                },
-              ),
-            });
-          }
-        });
-        prepared = { file, uploadId: uploaded.uploadId, chunks: uploaded.chunks };
-        preparedUpload.current = prepared;
-      }
+      });
       setProgress({
         percent: 98,
         label: t('Creating deployment', 'Deployment wird angelegt'),
@@ -375,6 +288,7 @@ export function ProjectSourceUpload({
       setCompleted(true);
       onQueued(result.deployment);
     } catch (caught) {
+      setProgress(null);
       setError(caught instanceof Error ? caught.message : t('The new files could not be uploaded.', 'Die neuen Dateien konnten nicht hochgeladen werden.'));
     } finally {
       setPending(false);
@@ -383,11 +297,9 @@ export function ProjectSourceUpload({
 
   return (
     <motion.section
-      ref={regionRef}
       className="rounded-xl outline-none focus-visible:ring-3 focus-visible:ring-ring/40"
       aria-labelledby="source-upload-title"
       aria-busy={pending}
-      tabIndex={-1}
       initial={{ opacity: 0, y: -8 }}
       animate={{ opacity: 1, y: 0 }}
     >
@@ -413,78 +325,20 @@ export function ProjectSourceUpload({
           </div>
 
           <form className="grid gap-4 p-5 sm:p-6" onSubmit={submit}>
-        <RadioGroup
-          value={uploadKind}
-          onValueChange={(value) => changeKind(value as UploadKind)}
-          disabled={pending}
-          aria-label={t('Upload type', 'Upload-Typ')}
-          className="grid grid-cols-1 gap-2 sm:grid-cols-2"
-        >
-          <Label
-            className={cn(
-              'flex cursor-pointer items-center gap-2.5 rounded-lg border px-3 py-2.5 text-sm transition-[color,background-color,border-color,box-shadow]',
-              'has-[button:focus-visible]:border-ring has-[button:focus-visible]:ring-3 has-[button:focus-visible]:ring-ring/25',
-              'has-[button:disabled]:cursor-not-allowed has-[button:disabled]:opacity-60',
-              uploadKind === 'zip'
-                ? 'border-ring/50 bg-accent text-accent-foreground ring-1 ring-ring/20'
-                : 'border-border bg-background/50 hover:bg-accent/50 hover:text-accent-foreground',
-            )}
-          >
-            <RadioGroupItem value="zip" />
-            <FileArchive className="text-muted-foreground" size={16} /> {t('ZIP archive', 'ZIP-Archiv')}
-          </Label>
-          <Label
-            className={cn(
-              'flex cursor-pointer items-center gap-2.5 rounded-lg border px-3 py-2.5 text-sm transition-[color,background-color,border-color,box-shadow]',
-              'has-[button:focus-visible]:border-ring has-[button:focus-visible]:ring-3 has-[button:focus-visible]:ring-ring/25',
-              'has-[button:disabled]:cursor-not-allowed has-[button:disabled]:opacity-60',
-              uploadKind === 'folder'
-                ? 'border-ring/50 bg-accent text-accent-foreground ring-1 ring-ring/20'
-                : 'border-border bg-background/50 hover:bg-accent/50 hover:text-accent-foreground',
-            )}
-          >
-            <RadioGroupItem value="folder" />
-            <FolderOpen className="text-muted-foreground" size={16} /> {t('Folder', 'Ordner')}
-          </Label>
-        </RadioGroup>
-
-        <input ref={zipInput} className="sr-only" id={zipInputId} type="file" accept=".zip,application/zip" onChange={selectZip} disabled={uploadKind !== 'zip' || pending} tabIndex={-1} aria-label={t('Select ZIP archive', 'ZIP-Archiv auswählen')} />
-        <input ref={folderInput} className="sr-only" id={folderInputId} type="file" multiple webkitdirectory="" directory="" onChange={selectFolder} disabled={uploadKind !== 'folder' || pending} tabIndex={-1} aria-label={t('Select project folder', 'Projektordner auswählen')} />
-
-        {hasSelection ? (
-          <div className="grid min-h-24 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 rounded-lg border bg-muted/20 p-4">
-            <div className="grid size-10 place-items-center rounded-lg border bg-background text-muted-foreground"><Archive size={20} /></div>
-            <div className="min-w-0">
-              <strong className="block truncate text-sm font-semibold">{zipFile?.name ?? folderFiles[0]?.webkitRelativePath.split('/')[0] ?? t('Project folder', 'Projektordner')}</strong>
-              <span className="mt-1 block text-xs text-muted-foreground">{zipFile ? formatBytes(zipFile.size) : t(
-                '{count} files · {size} · archived locally',
-                '{count} Dateien · {size} · wird lokal gepackt',
-                { count: folderFiles.length, size: formatBytes(folderSize) },
-              )}</span>
-            </div>
-            <Button variant="outline" size="icon" type="button" onClick={clearSelection} disabled={pending} aria-label={t('Remove selection', 'Auswahl entfernen')}><X /></Button>
-          </div>
-        ) : (
-          <Button
-            type="button"
-            variant="outline"
-            className="flex h-auto min-h-52 w-full flex-col items-center justify-center whitespace-normal rounded-xl border-dashed bg-background/50 px-5 py-8 text-center hover:bg-accent/50"
-            onClick={() => (uploadKind === 'zip' ? zipInput.current : folderInput.current)?.click()}
-            disabled={pending}
-          >
-            <div className="mb-4 text-muted-foreground">{uploadKind === 'zip' ? <PackageOpen size={28} /> : <FolderOpen size={28} />}</div>
-            <strong className="text-lg font-semibold">{uploadKind === 'zip' ? t('Select ZIP archive', 'ZIP-Archiv auswählen') : t('Select project folder', 'Projektordner auswählen')}</strong>
-            <span className="mt-1.5 max-w-lg text-sm leading-relaxed text-muted-foreground">{uploadKind === 'zip' ? t('Upload a prebuilt distribution or source code', 'Eine fertig gebaute Distribution oder den Quellcode hochladen') : t('The folder is archived as a ZIP locally only', 'Der Ordner wird ausschließlich lokal als ZIP gepackt')}</span>
-            <span className="mt-4 text-xs text-muted-foreground">{t('Large uploads are transferred in secure 10 MB chunks', 'Große Uploads werden in sicheren 10-MB-Blöcken übertragen')}</span>
-          </Button>
-        )}
+        <ProjectUploadPicker
+          kind={uploadKind}
+          selection={selection}
+          onChange={changeUpload}
+          disabled={pending || completed}
+          error={rootError}
+        />
 
         <ProjectAnalysisCard
           status={analysisStatus}
           analysis={analysis}
           selectedApplicationId={selectedApplicationId}
           onSelectApplication={setSelectedApplicationId}
-          onRetry={hasSelection ? () => void analyzeSelection(uploadKind, zipFile, folderFiles) : undefined}
+          onRetry={selection ? () => void analyzeSelection(selection) : undefined}
           context="replacement"
         />
 
@@ -569,7 +423,7 @@ export function ProjectSourceUpload({
               {supportsStaticBasePath ? t('Deploy current files with this path', 'Aktuelle Dateien mit dieser Pfadwahl deployen') : t('Redeploy current files', 'Aktuelle Dateien erneut deployen')}
             </Button>
           )}
-          <Button type="submit" loading={pending} disabled={!hasSelection || disabled || completed || Boolean(pathError)}>
+          <Button type="submit" loading={pending} disabled={!selection || disabled || completed || Boolean(pathError || rootError) || needsHomepage}>
             {!pending && <UploadCloud size={16} />} {completed ? t('Deployment created', 'Deployment angelegt') : t('Upload & deploy', 'Hochladen & deployen')}
           </Button>
         </footer>

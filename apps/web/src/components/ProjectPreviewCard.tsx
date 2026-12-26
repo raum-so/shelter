@@ -1,4 +1,4 @@
-import { ExternalLink, Files, FolderTree, ImageOff, LoaderCircle, MonitorUp, ShieldCheck } from 'lucide-react';
+import { ExternalLink, Files, FolderTree, ImageOff, LoaderCircle, ShieldCheck } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { Project } from '../types';
 import { formatRelative } from '../utils/format';
@@ -14,7 +14,7 @@ import {
 } from './ui/card';
 import { Skeleton } from './ui/skeleton';
 import { useI18n, type Translate } from '@/i18n';
-import { isFileStorageProject } from '../utils/project-runtime';
+import { activePreviewUrl, isFileStorageProject } from '../utils/project-runtime';
 
 interface ProjectPreviewCardProps {
   project: Project;
@@ -22,19 +22,19 @@ interface ProjectPreviewCardProps {
 }
 
 function previewDescription(project: Project, t: Translate): string {
-  if (project.preview?.status === 'pending') return t('Shelter is capturing the active deployment.', 'Shelter erstellt gerade einen Screenshot des aktiven Deployments.');
+  if (project.preview?.status === 'pending') return t('Shelter is capturing the active deployment.', 'Shelter erstellt gerade ein Bild der aktuellen Website.');
   if (project.preview?.status === 'unavailable' && project.preview.reason === 'not_html') {
     return t('The homepage does not return HTML. This is probably an API service.', 'Die Startseite liefert keine HTML-Seite – wahrscheinlich ist dies ein API-Dienst.');
   }
   if (project.preview?.status === 'unavailable') {
-    return t('The deployment is online, but its screenshot could not be created.', 'Das Deployment ist online, aber der Screenshot konnte nicht erzeugt werden.');
+    return t('The deployment is online, but its screenshot could not be created.', 'Die Website ist online. Nur das Vorschaubild fehlt.');
   }
-  return t('Automatic screenshot of the active deployment.', 'Automatischer Screenshot des aktiven Deployments.');
+  return t('Automatic screenshot of the active deployment.', 'Vorschaubild der aktuellen Website.');
 }
 
 export function ProjectPreviewCard({ project, publicUrl }: ProjectPreviewCardProps) {
   const { t, locale } = useI18n();
-  const preview = project.preview;
+  const preview = project.preview?.deploymentId === project.activeDeploymentId ? project.preview : undefined;
   const [imageLoaded, setImageLoaded] = useState(false);
   const [imageFailed, setImageFailed] = useState(false);
 
@@ -100,28 +100,26 @@ export function ProjectPreviewCard({ project, publicUrl }: ProjectPreviewCardPro
     );
   }
 
-  const ready = preview?.status === 'ready' && Boolean(preview.imageUrl) && !imageFailed;
+  const image = activePreviewUrl(project);
+  const ready = Boolean(image) && !imageFailed;
   const pending = !preview || preview.status === 'pending';
-  const unavailable = preview?.status === 'unavailable' || imageFailed;
-  const displayUrl = publicUrl?.replace(/^https?:\/\//, '') ?? t('Internal deployment preview', 'Interne Deployment-Vorschau');
+  const unavailable = !pending && !ready;
+  const displayUrl = publicUrl?.replace(/^https?:\/\//, '') ?? t('Internal deployment preview', 'Interne Vorschau');
 
   return (
-    <Card className="min-w-0 overflow-hidden">
-      <CardHeader className="border-b">
+    <Card className="min-w-0 gap-0 overflow-hidden">
+      <CardHeader className="flex flex-wrap items-center justify-between gap-2 pb-4">
         <CardTitle>{t('Website preview', 'Website-Vorschau')}</CardTitle>
-        <CardDescription>{previewDescription(project, t)}</CardDescription>
-        {publicUrl && (
-          <CardAction>
-            <Button asChild variant="ghost" size="sm">
-              <a href={publicUrl} target="_blank" rel="noreferrer">{t('Open', 'Öffnen')} <ExternalLink /></a>
-            </Button>
-          </CardAction>
+        {preview?.capturedAt && (
+          <time className="text-xs text-muted-foreground" dateTime={preview.capturedAt}>
+            {preview.status === 'ready' ? t('Captured', 'Aufgenommen') : t('Checked', 'Geprüft')} {formatRelative(preview.capturedAt, locale)}
+          </time>
         )}
       </CardHeader>
 
       <CardContent className="p-0">
-        <div className="bg-[radial-gradient(circle_at_top_left,var(--muted),transparent_45%)] p-3 sm:p-5">
-          <div className="overflow-hidden rounded-xl border bg-background shadow-[0_20px_50px_-28px_rgba(0,0,0,0.55)]">
+        <div className="border-y bg-muted/40 p-3 sm:p-5">
+          <div className="overflow-hidden rounded-lg border bg-background shadow-sm">
             <div className="flex h-10 items-center gap-3 border-b bg-muted/55 px-3">
               <div className="flex shrink-0 gap-1.5" aria-hidden="true">
                 <span className="size-2.5 rounded-full bg-foreground/15" />
@@ -134,52 +132,47 @@ export function ProjectPreviewCard({ project, publicUrl }: ProjectPreviewCardPro
               <span className="w-10 shrink-0" aria-hidden="true" />
             </div>
 
-            <div className="relative aspect-[16/9] max-h-[34rem] min-h-52 overflow-hidden bg-muted/30" aria-live="polite">
+            <div className="relative overflow-hidden bg-muted/30" aria-live="polite">
               {ready && (
-                <>
+                <div className="aspect-video max-h-[34rem]">
                   {!imageLoaded && <Skeleton className="absolute inset-0 rounded-none" />}
                   <img
-                    key={preview.imageUrl}
-                    src={preview.imageUrl}
+                    key={image}
+                    src={image}
                     alt={t('Screenshot of website {name}', 'Screenshot der Website {name}', { name: project.name })}
                     className={`size-full object-cover object-top transition-opacity duration-500 ${imageLoaded ? 'opacity-100' : 'opacity-0'}`}
                     onLoad={() => setImageLoaded(true)}
                     onError={() => setImageFailed(true)}
                   />
-                </>
+                </div>
               )}
 
               {pending && (
-                <div className="absolute inset-0 grid place-items-center p-8 text-center" role="status">
-                  <div className="grid max-w-sm justify-items-center gap-3">
-                    <span className="grid size-11 place-items-center rounded-xl border bg-background shadow-sm">
+                <div className="grid place-items-center p-3 text-center sm:min-h-64 sm:p-8" role="status">
+                  <div className="grid max-w-sm justify-items-center gap-2 sm:gap-3">
+                    <span className="hidden size-11 place-items-center rounded-xl sm:grid border bg-background shadow-sm">
                       <LoaderCircle className="size-5 animate-spin text-muted-foreground" />
                     </span>
                     <div>
                       <p className="text-sm font-medium">{t('Preparing preview', 'Vorschau wird vorbereitet')}</p>
-                      <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{t('The worker is opening the active version in an isolated browser window.', 'Der Worker öffnet die aktive Version in einem isolierten Browserfenster.')}</p>
+                      <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{t('Shelter is capturing the active deployment.', 'Shelter erstellt ein Bild der aktuellen Website.')}</p>
                     </div>
                   </div>
                 </div>
               )}
 
               {unavailable && (
-                <div className="absolute inset-0 grid place-items-center p-8 text-center">
+                <div className="grid place-items-center p-3 text-center sm:min-h-64 sm:p-8">
                   <div className="grid max-w-md justify-items-center gap-3">
-                    <span className="grid size-12 place-items-center rounded-xl border bg-background shadow-sm">
+                    <span className="hidden size-12 place-items-center rounded-xl sm:grid border bg-background shadow-sm">
                       <ImageOff className="size-5 text-muted-foreground" />
                     </span>
                     <div>
                       <p className="text-sm font-medium">{t('No visual preview available', 'Keine visuelle Vorschau verfügbar')}</p>
                       <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                        {imageFailed ? t('The saved preview image could not be loaded.', 'Das gespeicherte Vorschaubild konnte nicht geladen werden.') : previewDescription(project, t)}
+                        {imageFailed || preview?.status === 'ready' ? t('The saved preview image could not be loaded.', 'Das gespeicherte Vorschaubild konnte nicht geladen werden.') : previewDescription(project, t)}
                       </p>
                     </div>
-                    {publicUrl && (
-                      <Button asChild variant="outline" size="sm" className="mt-1">
-                        <a href={publicUrl} target="_blank" rel="noreferrer">{t('Open response directly', 'Antwort direkt öffnen')} <ExternalLink /></a>
-                      </Button>
-                    )}
                   </div>
                 </div>
               )}
@@ -188,11 +181,8 @@ export function ProjectPreviewCard({ project, publicUrl }: ProjectPreviewCardPro
         </div>
       </CardContent>
 
-      <CardFooter className="flex flex-wrap items-center justify-between gap-2 border-t bg-muted/15 text-xs text-muted-foreground">
-        <span className="inline-flex items-center gap-1.5"><MonitorUp className="size-3.5" /> {t('Automatically after every successful deployment', 'Automatisch nach jedem erfolgreichen Deployment')}</span>
-        {preview?.capturedAt && (
-          <span>{preview.status === 'ready' ? t('Captured', 'Aufgenommen') : t('Checked', 'Geprüft')} {formatRelative(preview.capturedAt, locale)}</span>
-        )}
+      <CardFooter className="flex-nowrap justify-between gap-3 border-0 bg-transparent text-xs text-muted-foreground">
+        <span className="min-w-0">{t('Updated after every successful deployment', 'Aktualisiert sich nach jeder Veröffentlichung')}</span>
       </CardFooter>
     </Card>
   );

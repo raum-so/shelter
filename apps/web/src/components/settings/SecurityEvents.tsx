@@ -44,6 +44,8 @@ export function SecurityEvents() {
         "supabase-start": t("Start database", "Datenbank starten"),
         "supabase-stop": t("Stop database", "Datenbank stoppen"),
         "supabase-backup": t("Back up database", "Datenbank sichern"),
+        "supabase-verify": t("Test database recovery", "Wiederherstellung testen"),
+        "supabase-copy": t("Copy backup to external storage", "Backup extern sichern"),
         "supabase-restore": t("Restore database", "Datenbank wiederherstellen"),
       };
       return t("Agent {id} · {operation}", "Agent {id} · {operation}", {
@@ -82,7 +84,7 @@ export function SecurityEvents() {
   }
   return (
     <Card>
-      <CardHeader>
+      <CardHeader className="border-b">
         <CardTitle>
           {t("Security activity", "Sicherheitsaktivitäten")}
         </CardTitle>
@@ -112,9 +114,9 @@ export function SecurityEvents() {
             {query.data.events.map((event, index) => (
               <li
                 key={`${event.createdAt}-${index}`}
-                className="flex items-start justify-between gap-4 py-3 first:pt-0"
+                className="flex flex-col items-start justify-between gap-2 py-3 first:pt-0 sm:flex-row sm:items-center"
               >
-                <div className="flex flex-col gap-1">
+                <div className="flex min-w-0 flex-1 flex-col gap-1 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
                   <span className="text-sm font-medium">
                     {label(event.event)}
                   </span>
@@ -122,7 +124,7 @@ export function SecurityEvents() {
                     <code className="text-xs text-muted-foreground">{event.resourceId.slice(-8)}</code>
                   )}
                   <time
-                    className="text-xs text-muted-foreground"
+                    className="text-xs tabular-nums text-muted-foreground sm:mr-3"
                     dateTime={event.createdAt}
                   >
                     {formatDate(event.createdAt, locale)}

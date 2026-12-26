@@ -1,11 +1,10 @@
-import { Compass, Home, Plus } from 'lucide-react';
+import { Home, Plus } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import {
   Empty,
   EmptyContent,
   EmptyDescription,
   EmptyHeader,
-  EmptyMedia,
   EmptyTitle,
 } from '@/components/ui/empty';
 import { Button } from '../components/ui';
@@ -15,19 +14,17 @@ export function NotFoundPage() {
   const { t } = useI18n();
   return (
     <div className="mx-auto grid min-h-[calc(100svh-5rem)] w-full max-w-3xl place-items-center px-4 py-10 sm:px-6">
-      <Empty className="min-h-80 border-0 p-6">
+      <Empty className="min-h-80 p-2 sm:p-6">
         <EmptyHeader className="max-w-md">
-          <EmptyMedia variant="icon">
-            <Compass aria-hidden="true" />
-          </EmptyMedia>
+          <span className="woodland w-full" aria-hidden="true" />
           <p className="text-sm font-medium text-muted-foreground">{t('Error 404', 'Fehler 404')}</p>
           <EmptyTitle className="text-2xl">
-            <h1>{t('Page not found', 'Seite nicht gefunden')}</h1>
+            <h1 className="page-title">{t('Page not found', 'Seite nicht gefunden')}</h1>
           </EmptyTitle>
           <EmptyDescription>
             {t(
-              'The page does not exist, has moved, or no longer belongs to this workspace.',
-              'Die gesuchte Seite existiert nicht, wurde verschoben oder gehört nicht mehr zu diesem Workspace.',
+              'This link no longer works. Open Home to find your projects.',
+              'Dieser Link führt ins Leere. Auf der Startseite findest du deine Projekte.',
             )}
           </EmptyDescription>
         </EmptyHeader>

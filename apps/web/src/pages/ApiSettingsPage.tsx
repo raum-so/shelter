@@ -1,3 +1,5 @@
+import { TechnicalDetails } from '@/components/ExpertMode';
+import { Help } from '@/components/Help';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Braces,
@@ -72,7 +74,7 @@ function accessLabel(token: ApiTokenSummary, t: ReturnType<typeof useI18n>['t'])
 }
 
 export function ApiSettingsPage() {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const queryClient = useQueryClient();
   const [createOpen, setCreateOpen] = useState(false);
   const [form, setForm] = useState<TokenForm>(emptyForm);
@@ -89,6 +91,11 @@ export function ApiSettingsPage() {
 
   const personal = tokens.data?.filter(token => !token.scopes.includes('agent:read')) ?? [];
   const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects });
+  const domainProjects = projects.data?.filter((project) => project.status !== 'deleting' && project.status !== 'deletion_failed');
+  const invalidProject = form.access === 'domains' && (
+    projects.isError || !domainProjects?.some((project) => project.id === form.projectId)
+  );
+  const canCreate = !creating && form.name.trim().length >= 2 && Boolean(form.currentPassword) && !invalidProject;
   const revokeToken = useMutation({
     mutationFn: api.revokeApiToken,
     onSuccess: async () => {
@@ -101,14 +108,14 @@ export function ApiSettingsPage() {
   });
 
   useEffect(() => {
-    if (!revealed) return;
+    if (!revealed && !creating) return;
     const preventUnload = (event: BeforeUnloadEvent) => {
       event.preventDefault();
       event.returnValue = '';
     };
     window.addEventListener('beforeunload', preventUnload);
     return () => window.removeEventListener('beforeunload', preventUnload);
-  }, [revealed]);
+  }, [revealed, creating]);
 
   const serverUrl = typeof window === 'undefined' ? 'https://shelter.example.com' : window.location.origin;
   const loginCommand = `shelter login --server ${serverUrl}`;
@@ -122,7 +129,7 @@ export function ApiSettingsPage() {
 
   const createToken = async (event: FormEvent) => {
     event.preventDefault();
-    if (!form.name.trim() || !form.currentPassword) return;
+    if (!canCreate) return;
     setCreating(true);
     setCreateError(null);
     try {
@@ -167,7 +174,7 @@ export function ApiSettingsPage() {
   return (
     <div className="flex min-w-0 flex-col gap-6">
       <NavigationGuard
-        when={Boolean(revealed)}
+        when={Boolean(revealed) || creating}
         locked
         title={t('Save your token first', 'Speichere zuerst deinen Token')}
         description={t(
@@ -187,13 +194,16 @@ export function ApiSettingsPage() {
           reveal={(token, secret) => { setCopyState('idle'); setRevealed({ token, secret }); }}
         />
         <Card>
-          <CardHeader className="border-b">
+          <CardHeader className="gap-3 border-b">
             <div>
-              <CardTitle>{t('Personal access tokens', 'Persönliche Zugriffstoken')}</CardTitle>
+              <div className="flex items-center gap-1">
+                <CardTitle>{t('Personal access tokens', 'Persönliche Zugriffstoken')}</CardTitle>
+                <Help topic={t('Access tokens', 'Zugriffstoken')} text={t('A token works like a password for a program. Choose only the permissions it needs. Revoke it here if it is lost.', 'Ein Token ist wie ein Passwort für ein Programm. Gib nur die benötigten Rechte frei. Geht der Schlüssel verloren, widerrufe ihn hier.')} />
+              </div>
               <CardDescription className="mt-1">
                 {t(
-                  'Use short-lived tokens for CI, scripts, and the Shelter CLI. Secrets are shown exactly once.',
-                  'Nutze zeitlich begrenzte Token für CI, Skripte und die Shelter CLI. Secrets werden genau einmal angezeigt.',
+                  'Give programs access for a limited time. The secret key is only shown once.',
+                  'Gib Programmen für eine begrenzte Zeit Zugriff. Der geheime Schlüssel wird nur einmal angezeigt.',
                 )}
               </CardDescription>
             </div>
@@ -213,16 +223,19 @@ export function ApiSettingsPage() {
                         )}
                       </DialogDescription>
                     </DialogHeader>
-                    <div className="grid gap-4">
+                    <fieldset disabled={creating} className="grid min-w-0 gap-4">
                       <Field
                         label={t('Token name', 'Token-Name')}
                         name="tokenName"
                         value={form.name}
+                        minLength={2}
+                        required
                         maxLength={80}
                         autoFocus
                         placeholder={t('Production deploys', 'Produktions-Deployments')}
                         onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))}
                         hint={t('Describe where this token will be used.', 'Beschreibe, wo dieser Token eingesetzt wird.')}
+                        error={form.name && form.name.trim().length < 2 ? t('Use at least two characters.', 'Verwende mindestens zwei Zeichen.') : undefined}
                       />
                       <div className="grid gap-4 sm:grid-cols-2">
                         <SelectField
@@ -245,15 +258,32 @@ export function ApiSettingsPage() {
                           <option value="365">365 {t('days', 'Tagen')}</option>
                         </SelectField>
                       </div>
-                      {form.access === 'domains' && <SelectField label={t('Project', 'Projekt')} value={form.projectId} required onChange={event => setForm(current => ({ ...current, projectId: event.target.value }))}>
-                        <option value="">{t('Choose a project', 'Projekt auswählen')}</option>
-                        {projects.data?.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
-                      </SelectField>}
+                      {form.access === 'domains' && (
+                        projects.isError ? (
+                          <ErrorState
+                            title={t('Projects unavailable', 'Projekte nicht verfügbar')}
+                            action={<Button type="button" onClick={() => projects.refetch()}>{t('Retry', 'Erneut versuchen')}</Button>}
+                          />
+                        ) : (
+                          <SelectField
+                            label={t('Project', 'Projekt')}
+                            value={form.projectId}
+                            required
+                            disabled={!domainProjects?.length}
+                            onChange={event => setForm(current => ({ ...current, projectId: event.target.value }))}
+                          >
+                            <option value="">{projects.isPending ? t('Loading projects …', 'Projekte werden geladen …') : domainProjects?.length ? t('Choose a project', 'Projekt auswählen') : t('No available projects', 'Keine verfügbaren Projekte')}</option>
+                            {domainProjects?.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
+                          </SelectField>
+                        )
+                      )}
                       <Field
                         label={t('Current administrator password', 'Aktuelles Admin-Passwort')}
                         name="currentPassword"
                         type="password"
                         autoComplete="current-password"
+                        required
+                        maxLength={1024}
                         value={form.currentPassword}
                         onChange={(event) => setForm((current) => ({ ...current, currentPassword: event.target.value }))}
                       />
@@ -262,12 +292,12 @@ export function ApiSettingsPage() {
                           {createError}
                         </p>
                       )}
-                    </div>
+                    </fieldset>
                     <DialogFooter>
                       <Button type="button" variant="outline" onClick={closeCreateDialog} disabled={creating}>
                         {t('Cancel', 'Abbrechen')}
                       </Button>
-                      <Button type="submit" loading={creating} disabled={!form.name.trim() || !form.currentPassword}>
+                      <Button type="submit" loading={creating} disabled={!canCreate}>
                         {creating ? t('Creating …', 'Wird erstellt …') : t('Create token', 'Token erstellen')}
                       </Button>
                     </DialogFooter>
@@ -308,23 +338,26 @@ export function ApiSettingsPage() {
                     <div className="flex flex-wrap items-center gap-2">
                       <strong className="truncate font-medium">{token.name}</strong>
                       <Badge variant="secondary">{accessLabel(token, t)}</Badge>
+                      {token.projectId && <span className="truncate text-xs text-muted-foreground">{projects.data?.find((project) => project.id === token.projectId)?.name ?? token.projectId}</span>}
                     </div>
                     <code className="mt-1.5 block truncate font-mono text-xs text-muted-foreground">{token.displayHint}</code>
                     <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
-                      <span className="inline-flex items-center gap-1.5" title={formatDate(token.expiresAt)}>
+                      <span className="inline-flex items-center gap-1.5" title={formatDate(token.expiresAt, locale)}>
                         <Clock3 className="size-3" aria-hidden="true" />
-                        {t('Expires {time}', 'Läuft {time} ab', { time: formatRelative(token.expiresAt) })}
+                        {Date.parse(token.expiresAt) <= Date.now()
+                          ? t('Expired {time}', '{time} abgelaufen', { time: formatRelative(token.expiresAt, locale) })
+                          : t('Expires {time}', 'Läuft {time} ab', { time: formatRelative(token.expiresAt, locale) })}
                       </span>
                       <span>
                         {token.lastUsedAt
-                          ? t('Used {time}', '{time} verwendet', { time: formatRelative(token.lastUsedAt) })
+                          ? t('Used {time}', '{time} verwendet', { time: formatRelative(token.lastUsedAt, locale) })
                           : t('Never used', 'Noch nie verwendet')}
                       </span>
                     </div>
                   </div>
                   <AlertDialog>
                     <AlertDialogTrigger asChild>
-                      <Button variant="outline" size="sm" className="justify-self-start text-destructive hover:text-destructive sm:justify-self-end">
+                      <Button variant="outline" size="sm" loading={revokeToken.isPending && revokeToken.variables === token.id} disabled={revokeToken.isPending} className="justify-self-start text-destructive hover:text-destructive sm:justify-self-end">
                         <Trash2 aria-hidden="true" /> {t('Revoke', 'Widerrufen')}
                       </Button>
                     </AlertDialogTrigger>
@@ -355,9 +388,10 @@ export function ApiSettingsPage() {
         </Card>
         </div>
 
-        <div className="grid gap-4">
+        <div className="grid min-w-0 gap-4">
+          <TechnicalDetails title={t('Use the terminal and API', 'Terminal und API nutzen')}>
           <Card className="overflow-hidden">
-            <CardHeader className="border-b bg-muted/20">
+            <CardHeader className="border-b">
               <div className="flex items-center gap-3">
                 <span className="grid size-9 place-items-center rounded-lg border bg-background shadow-sm">
                   <TerminalSquare className="size-4" aria-hidden="true" />
@@ -376,7 +410,7 @@ export function ApiSettingsPage() {
                     <Copy className="size-3.5" aria-hidden="true" />
                   </button>
                 </div>
-                <pre className="overflow-x-auto p-3 font-mono text-xs leading-6"><code>{loginCommand}</code></pre>
+                <pre className="p-3 font-mono text-xs leading-6 whitespace-pre-wrap wrap-anywhere"><code>{loginCommand}</code></pre>
               </div>
               <p className="text-xs leading-5 text-muted-foreground">
                 {t('The CLI asks for the token securely and keeps it out of your shell history.', 'Die CLI fragt den Token sicher ab und hält ihn aus deinem Shell-Verlauf heraus.')}
@@ -389,6 +423,7 @@ export function ApiSettingsPage() {
               </Button>
             </CardContent>
           </Card>
+          </TechnicalDetails>
 
           <Card size="sm">
             <CardContent className="flex items-start gap-3">

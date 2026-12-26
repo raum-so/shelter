@@ -102,6 +102,78 @@ describe("personal API tokens", () => {
     await app.close();
   });
 
+  it("stores an optional display name just for the browser user and allows clearing it", async () => {
+    const { app } = await testApp();
+    try {
+      const headers = await browserAuthentication(app);
+      const token = await createToken(app, headers, "write");
+      const automation = { authorization: `Bearer ${token.secret}` };
+      const url = "/api/auth/display-name";
+      const save = (name: string) => app.inject({ method: "PUT", url, headers, payload: { name } });
+      const session = () => app.inject({ url: "/api/auth/session", headers });
+      const original = (await session()).json().user;
+      expect(original).not.toHaveProperty("name");
+      const payload = { name: "Meadow" };
+      expect((await app.inject({ method: "PUT", url, payload })).statusCode).toBe(401);
+      expect((await app.inject({ method: "PUT", url, headers: automation, payload })).statusCode).toBe(403);
+      expect((await app.inject({ method: "PUT", url, headers: { ...headers, "x-csrf-token": "" }, payload })).statusCode).toBe(403);
+      for (const invalid of ["a".repeat(49), "hi\nthere", "mail@example.org", "A\u202eB"]) {
+        expect((await save(invalid)).statusCode).toBe(400);
+      }
+      expect((await save("  Zoë 日  ")).json()).toEqual({ name: "Zoë 日" });
+      expect((await session()).json().user).toEqual({ ...original, name: "Zoë 日" });
+      const other = await app.inject({ url: "/api/auth/session", headers: automation });
+      expect(other.json().user).toBeNull();
+      const second = await browserAuthentication(app);
+      expect((await app.inject({ url: "/api/auth/session", headers: second })).json().user.name).toBe("Zoë 日");
+      expect((await save("   ")).json()).toEqual({ name: "" });
+      expect((await session()).json().user).toEqual(original);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("keeps home pins ordered, idempotent and private to authenticated browser sessions", async () => {
+    const { app } = await testApp();
+    try {
+      const headers = await browserAuthentication(app);
+      const writeToken = await createToken(app, headers, "write");
+      const automation = { authorization: `Bearer ${writeToken.secret}` };
+      const create = async (name: string) => {
+        const response = await app.inject({
+          method: "POST", url: "/api/projects/git", headers,
+          payload: { name, repositoryUrl: `https://github.com/example/${name}.git` }
+        });
+        expect(response.statusCode).toBe(201);
+        return response.json().project.id as string;
+      };
+      const first = await create("summer");
+      const second = await create("winter");
+      const pin = (id: string, pinned: boolean) => app.inject({
+        method: "PUT", url: `/api/projects/${id}/pin`, headers, payload: { pinned }
+      });
+      const url = `/api/projects/${first}/pin`;
+      const payload = { pinned: true };
+      expect((await app.inject({ method: "PUT", url, payload })).statusCode).toBe(401);
+      expect((await app.inject({ method: "PUT", url, headers: automation, payload })).statusCode).toBe(403);
+      expect((await app.inject({ method: "PUT", url, headers: { ...headers, "x-csrf-token": "" }, payload })).statusCode).toBe(403);
+      expect((await app.inject({ method: "PUT", url, headers, payload: { pinned: "true" } })).statusCode).toBe(400);
+      expect((await pin("missing", true)).statusCode).toBe(404);
+      expect((await pin(first, true)).json().pinnedProjectIds).toEqual([first]);
+      expect((await pin(second, true)).json().pinnedProjectIds).toEqual([second, first]);
+      expect((await pin(first, true)).json().pinnedProjectIds).toEqual([second, first]);
+      const overview = await app.inject({ url: "/api/overview", headers });
+      expect(overview.json().pinnedProjectIds).toEqual([second, first]);
+      const external = await app.inject({ url: "/api/overview", headers: automation });
+      expect(external.statusCode).toBe(200);
+      expect(external.json()).not.toHaveProperty("pinnedProjectIds");
+      expect((await pin(second, false)).json().pinnedProjectIds).toEqual([first]);
+      expect((await pin(first, false)).json().pinnedProjectIds).toEqual([]);
+    } finally {
+      await app.close();
+    }
+  });
+
   it("enforces read and write scopes without requiring CSRF for bearer-token mutations", async () => {
     const { app } = await testApp();
     const headers = await browserAuthentication(app);

@@ -101,18 +101,8 @@ export class SupabaseMailService {
       };
     })();
   }
-  async selectSource(id: string, input: z.infer<typeof SupabaseSmtpInput>) {
-    const instance = this.store.get(id);
+  private customCredentials(instance:SupabaseInstance, input: Extract<z.infer<typeof SupabaseSmtpInput>,{source:"custom"}>) {
     const old = JSON.parse(instance.settings_json) as SupabaseSettings;
-    if (instance.status === "archived")
-      throw conflict("Reactivate the instance first", "INSTANCE_ARCHIVED");
-    if (
-      this.store
-        .jobs(id)
-        .some((job) => ["queued", "running"].includes(job.status))
-    )
-      throw conflict("An operation is already active", "INSTANCE_BUSY");
-    if (input.source === "custom") {
       const secrets = JSON.parse(
         decryptString(instance.encrypted_secrets, this.config.APP_SECRET),
       ) as SupabaseSecrets;
@@ -127,6 +117,28 @@ export class SupabaseMailService {
           "Supply credentials for this SMTP server",
           "SMTP_PASSWORD_REQUIRED",
         );
+      return {...input.smtp,password};
+  }
+  async testSender(id:string,input:z.infer<typeof SupabaseSmtpInput>,recipient:string) {
+    const instance = this.store.get(id);
+    if (instance.status==="archived" || input.source==="disabled") throw badRequest("Choose a sender", "SMTP_DISABLED");
+    const sender = input.source==="global" ? this.smtp.snapshot() : this.customCredentials(instance,input);
+    if (!sender || ("enabled" in sender && !sender.enabled)) throw badRequest("Choose a sender","SMTP_DISABLED");
+    return this.smtp.testSender(sender,recipient);
+  }
+  async selectSource(id: string, input: z.infer<typeof SupabaseSmtpInput>) {
+    const instance = this.store.get(id);
+    const old = JSON.parse(instance.settings_json) as SupabaseSettings;
+    if (instance.status === "archived")
+      throw conflict("Reactivate the instance first", "INSTANCE_ARCHIVED");
+    if (
+      this.store
+        .jobs(id)
+        .some((job) => ["queued", "running"].includes(job.status))
+    )
+      throw conflict("An operation is already active", "INSTANCE_BUSY");
+    if (input.source === "custom") {
+      const {password} = this.customCredentials(instance,input);
       await this.smtp.verifyConnection({ ...input.smtp, password });
       return this.db.sqlite.transaction(() => {
         const current = this.store.get(id);

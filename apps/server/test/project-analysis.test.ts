@@ -232,7 +232,7 @@ describe("project source analysis", () => {
       outputDirectory: ".",
       spaFallback: false
     });
-    expect(application([{ path: "images/frog.png" }, { path: "manual.pdf" }, { path: "README" }])).toMatchObject({
+    expect(application([{ path: "images/meadow.png" }, { path: "manual.pdf" }, { path: "README" }])).toMatchObject({
       framework: "files",
       rendering: "files",
       buildType: "auto"

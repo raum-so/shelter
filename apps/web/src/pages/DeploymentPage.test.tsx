@@ -59,6 +59,17 @@ describe('DeploymentPage cancellation safety', () => {
     vi.unstubAllGlobals();
   });
 
+  it('only loads finished logs on demand and keeps failed attempts visible', () => {
+    const project: Project = { id: 'site', name: 'Site', status: 'live', activeDeploymentId: 'live' };
+    const deployment = { id: 'live', projectId: 'site', status: 'ready' };
+    const html = renderDeploymentPage(project, deployment, 'en');
+    expect(html).toContain('Publication log');
+    expect(html).not.toContain('data-testid="deployment-logs"');
+    const failed = renderDeploymentPage(project, { ...deployment, id: 'new', status: 'failed' }, 'en');
+    expect(failed).toContain('data-testid="deployment-logs"');
+    expect(failed).toContain('href="/projects/site/deployments/live"');
+  });
+
   it.each([
     { status: 'building' as const, activeDeploymentId: 'dep_live', expected: 'Die aktive Produktionsversion bleibt online.' },
     { status: 'checking' as const, activeDeploymentId: null, expected: 'Es ist noch keine Version live und dieses Deployment wird nicht aktiviert.' },
@@ -102,8 +113,32 @@ describe('DeploymentPage cancellation safety', () => {
     expect(requestedButton).toContain('disabled=""');
     expect(requestedButton).toContain('Der Abbruch wurde bereits angefordert.');
     expect(html).toContain('Abbruch angefordert');
-    expect(html).toContain('Der Worker stoppt am nächsten sicheren Kontrollpunkt.');
+    expect(html).toContain('Shelter stoppt diese Veröffentlichung, sobald das sicher möglich ist.');
     expect(html).toContain(expected);
+  });
+
+  it.each(['en', 'de'] as const)('does not claim the old version is online after failed recovery in %s', locale => {
+    const failed: Deployment = { id: 'new', projectId: 'site', status: 'failed',
+      failureKind: 'activation', rollbackStatus: 'automatic_failed', rollbackDeploymentId: 'old' };
+    const project: Project = { id: 'site', name: 'Site', status: 'live', activeDeploymentId: 'old' };
+    const html = renderDeploymentPage(project, failed, locale);
+    expect(html).not.toMatch(/unverändert|stayed unchanged|bleibt online|remains active/);
+    expect(html).toContain(locale === 'de' ? 'Versionen prüfen' : 'Review versions');
+    expect(html).toContain(locale === 'de' ? 'welche Version erreichbar ist' : 'which version is online');
+  });
+
+  it('distinguishes confirmed recovery from a later successful release', () => {
+    const failed: Deployment = { id: 'new', projectId: 'site', status: 'failed',
+      failureKind: 'activation', rollbackStatus: 'automatic_succeeded', rollbackDeploymentId: 'old', createdAt: '2026-03-01T10:00:00Z' };
+    const project: Project = { id: 'site', name: 'Site', status: 'live', activeDeploymentId: 'old' };
+    const recovered = renderDeploymentPage(project, failed, 'en');
+    expect(recovered).toContain('Open recovered version');
+    expect(recovered).not.toContain('Open active version');
+    const later = { ...failed, id: 'latest', status: 'ready', createdAt: '2026-03-01T11:00:00Z' };
+    const html = renderDeploymentPage({ ...project, activeDeploymentId: later.id, deployments: [later, failed] },
+      { ...failed, rollbackStatus: 'automatic_failed' }, 'en');
+    expect(html).toContain('/projects/site/deployments/latest');
+    expect(html).not.toContain('Automatic recovery failed');
   });
 
   it('uses localized first-deployment fallback copy and never echoes a raw backend error', () => {
@@ -131,6 +166,35 @@ describe('DeploymentPage cancellation safety', () => {
     expect(html).toContain('Deployment timed out');
     expect(html).toContain('No version was activated, so this project still has no production deployment.');
     expect(html).not.toContain('Zeitlimit für Deployment überschritten.');
+  });
+
+  it.each([
+    ['MEMORY', 'Arbeitsspeicher'],
+    ['DISK', 'Speicherplatz'],
+    ['DOCKER', 'Serverdaten'],
+    ['MEASUREMENTS', 'Serverdaten'],
+  ])('links failed %s checks to the server and shows the active release', (code, message) => {
+    const failed: Deployment = {
+      id: 'failed', projectId: 'site', status: 'failed', failureKind: 'capacity', error: 'DEPLOYMENT_CAPACITY_' + code,
+    };
+    const project: Project = { id: 'site', name: 'Site', status: 'live', activeDeploymentId: 'dep_live' };
+    const html = renderDeploymentPage(project, failed, 'de');
+    expect(html).toContain(message);
+    expect(html).toContain('href="/server"');
+    expect(html).toContain('href="/projects/site/deployments/dep_live"');
+    expect(html).not.toContain('DEPLOYMENT_CAPACITY');
+  });
+
+  it('links preview builds back to their pull request and never offers a production rollback', () => {
+    const preview: Deployment = {
+      id: 'preview', projectId: 'site', status: 'ready', scope: 'preview', pullRequestPreviewId: 'prv_123',
+    };
+    const project: Project = { id: 'site', name: 'Site', status: 'live', activeDeploymentId: 'dep_live' };
+    const html = renderDeploymentPage(project, preview, 'en');
+    expect(html).toContain('href="/projects/site?tab=previews&amp;preview=prv_123"');
+    expect(html).toContain('Pull request');
+    expect(html).not.toContain('Roll back to this version');
+    expect(rollbackDialogBlock(preview, project, false, false)).toBe('target-unavailable');
   });
 
   it.each(['running', 'failed'] as const)('does not present rollback while project deletion is %s', (deletionStatus) => {

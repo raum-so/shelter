@@ -24,8 +24,8 @@ export const DEFAULT_BRANDING: Branding = {
   version: 1, name: 'Shelter', claim: 'give your code a home',
   description: 'Self-hosted deployments and domains on your own server.',
   logoLayout: 'symbol', logoLight: null, logoDark: null, icon: null,
-  light: { primary: '#202020', background: '#ffffff', foreground: '#202020', surface: '#ffffff' },
-  dark: { primary: '#ededed', background: '#111111', foreground: '#ededed', surface: '#151515' },
+  light: { primary: '#20563f', background: '#fcfbf8', foreground: '#212c27', surface: '#ffffff' },
+  dark: { primary: '#acdcbc', background: '#172120', foreground: '#edf2eb', surface: '#1d2927' },
   supportUrl: '', documentationUrl: '', privacyUrl: '', legalUrl: '', loginMessage: '', footer: '',
 };
 export let BRAND_NAME = DEFAULT_BRANDING.name;

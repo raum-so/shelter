@@ -1,5 +1,9 @@
 import fs from "node:fs";
+import { workerSchema } from "./worker-schema.js";
 import { agentSchema } from "./agent-schema.js";
+import { ANALYTICS_SCHEMA } from "../services/analytics-store.js";
+import { DOMAIN_FORWARDING_SCHEMA, DOMAIN_SELECT } from "../services/domain-forwarding.js";
+import { inferenceSchema } from "./inference-schema.js";
 import { SUPABASE_SCHEMA } from "../services/supabase-store.js";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -639,8 +643,20 @@ export class Database {
       // dropping only this child table revokes them without touching users or sessions.
       this.sqlite.exec("DROP TABLE api_tokens");
     }
-    this.sqlite.exec(schema);
-    this.sqlite.transaction(() => this.sqlite.exec(agentSchema)).immediate();
+    this.sqlite.transaction(() => {
+      const firstVerificationLedger = !this.sqlite.prepare(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='supabase_verification_cleanup'"
+      ).get();
+      this.sqlite.exec(schema);
+      // Older workers did not distinguish a failed check from a failed cleanup.
+      // Reconcile legacy candidates once instead of inspecting all past jobs on each boot.
+      if (firstVerificationLedger) this.sqlite.exec(`
+        INSERT OR IGNORE INTO supabase_verification_cleanup(job_id)
+        SELECT j.id FROM supabase_jobs j LEFT JOIN supabase_operations o ON o.job_id=j.id
+        WHERE (o.kind='backup-verify' OR j.action='restore') AND j.status IN ('running','queued','failed')
+      `);
+    }).immediate();
+    this.sqlite.transaction(() => this.sqlite.exec(agentSchema+inferenceSchema)).immediate();
     this.sqlite.transaction(() => {
       const columns = this.sqlite.pragma("table_info(external_domains)") as Array<{ name: string }>;
       if (!columns.some(column => column.name === "dns_mode")) {
@@ -706,6 +722,10 @@ export class Database {
     if (!domainColumns.some((column) => column.name === "seo_indexing")) {
       this.sqlite.exec("ALTER TABLE domains ADD COLUMN seo_indexing INTEGER NOT NULL DEFAULT 1 CHECK(seo_indexing IN (0, 1))");
     }
+    this.sqlite.transaction(() => {
+      this.sqlite.exec(ANALYTICS_SCHEMA);
+      this.sqlite.exec(DOMAIN_FORWARDING_SCHEMA);
+    }).immediate();
     this.sqlite.exec(`
       CREATE INDEX IF NOT EXISTS projects_github_link_idx
         ON projects(github_installation_id, github_repository_id, repository_branch)
@@ -950,6 +970,7 @@ export class Database {
       SET description = replace(description, 'Portsmith', 'Shelter')
       WHERE instr(description, 'Portsmith') > 0
     `).run();
+    this.sqlite.transaction(()=>this.sqlite.exec(workerSchema)).immediate();
     this.pruneExpiredSessions();
     this.pruneExpiredCloudflareOAuthState();
     this.pruneExpiredGithubState();
@@ -2761,6 +2782,7 @@ export class Database {
     | { kind: "preparing" }
     | { kind: "deployment_active" }
     | { kind: "domain_pending" }
+    | { kind: "model_bound" }
     | { kind: "confirmation_mismatch" }
     | { kind: "not_found" } {
     const prepare = this.sqlite.transaction(() => {
@@ -2773,6 +2795,9 @@ export class Database {
         return { kind: "pending", status: existing.status } as const;
       }
       if (existing?.status === "preparing") return { kind: "preparing" } as const;
+      if (this.sqlite.prepare("SELECT 1 FROM inference_bindings WHERE project_id=?").get(projectId)) {
+        return { kind: "model_bound" } as const;
+      }
 
       const externalOperation = this.sqlite.prepare(`SELECT 1 FROM external_domains e
         JOIN domains d ON d.id = e.domain_id WHERE d.project_id = ? AND e.locked_until > ? LIMIT 1`
@@ -2864,13 +2889,13 @@ export class Database {
 
   listDomains(projectId?: string): DomainRow[] {
     if (projectId) {
-      return this.sqlite.prepare("SELECT domains.*, CASE WHEN EXISTS (SELECT 1 FROM external_domains e WHERE e.domain_id = domains.id) THEN 'external' ELSE 'cloudflare' END AS connection FROM domains WHERE project_id = ? ORDER BY hostname").all(projectId) as DomainRow[];
+      return this.sqlite.prepare(DOMAIN_SELECT + " WHERE d.project_id = ? ORDER BY is_primary DESC, d.hostname").all(projectId) as DomainRow[];
     }
-    return this.sqlite.prepare("SELECT domains.*, CASE WHEN EXISTS (SELECT 1 FROM external_domains e WHERE e.domain_id = domains.id) THEN 'external' ELSE 'cloudflare' END AS connection FROM domains ORDER BY hostname").all() as DomainRow[];
+    return this.sqlite.prepare(DOMAIN_SELECT + " ORDER BY d.hostname").all() as DomainRow[];
   }
 
   getDomain(id: string): DomainRow | undefined {
-    return this.sqlite.prepare("SELECT domains.*, CASE WHEN EXISTS (SELECT 1 FROM external_domains e WHERE e.domain_id = domains.id) THEN 'external' ELSE 'cloudflare' END AS connection FROM domains WHERE id = ?").get(id) as DomainRow | undefined;
+    return this.sqlite.prepare(DOMAIN_SELECT + " WHERE d.id = ?").get(id) as DomainRow | undefined;
   }
 
   createDomain(domain: DomainRow): void {
@@ -2972,6 +2997,7 @@ export class Database {
 
   claimDomainDeletion(projectId: string, domainId: string):
     | { kind: "claimed"; domain: DomainRow }
+    | { kind: "primary_domain" }
     | { kind: "project_unavailable" }
     | { kind: "not_found" }
     | { kind: "domain_pending" } {
@@ -2979,6 +3005,7 @@ export class Database {
       if (!this.getMutableProject(projectId)) return { kind: "project_unavailable" } as const;
       const domain = this.getDomain(domainId);
       if (!domain || domain.project_id !== projectId) return { kind: "not_found" } as const;
+      if (domain.is_primary) return { kind: "primary_domain" } as const;
       if (domain.status === "pending") return { kind: "domain_pending" } as const;
       const result = this.sqlite.prepare(`
         UPDATE domains SET status = 'pending', error = NULL
@@ -3233,6 +3260,8 @@ export class Database {
     return this.sqlite.prepare(`
       SELECT deployments.* FROM deployments
       WHERE deployments.status = 'queued' AND NOT EXISTS (
+        SELECT 1 FROM worker_progress WHERE id=deployments.id AND retry_at>?
+      ) AND NOT EXISTS (
         SELECT 1 FROM project_deletions WHERE project_deletions.project_id = deployments.project_id
       )
       AND (
@@ -3246,13 +3275,23 @@ export class Database {
             AND previews.dns_record_id IS NOT NULL
         )
       )
-      ORDER BY deployments.created_at ASC LIMIT 1
-    `).get() as DeploymentRow | undefined;
+      ORDER BY deployments.created_at,deployments.rowid LIMIT 1
+    `).get(Date.now()) as DeploymentRow | undefined;
   }
 
-  claimNextQueuedDeployment(): DeploymentRow | undefined {
+  claimNextQueuedDeployment(admit?:(deployment:DeploymentRow)=>string|null): DeploymentRow | undefined {
     const claim = this.sqlite.transaction(() => {
-      const next = this.nextQueuedDeployment();
+      let next = this.nextQueuedDeployment();
+      for(let checked=0;next && admit;checked++){
+        const reason=admit(next);
+        if(!reason) break;
+        this.sqlite.prepare(`INSERT INTO worker_progress(id,progress_at,reason,retry_at) VALUES(?,?,?,?)
+          ON CONFLICT(id) DO UPDATE SET reason=excluded.reason,retry_at=excluded.retry_at,
+            progress_at=CASE WHEN reason IS NOT excluded.reason THEN excluded.progress_at ELSE progress_at END`)
+          .run(next.id,new Date().toISOString(),reason,Date.now()+10_000);
+        if(checked===15)return undefined;
+        next=this.nextQueuedDeployment();
+      }
       if (!next) return undefined;
       const result = this.sqlite.prepare(`
         UPDATE deployments SET status = 'preparing', started_at = ? WHERE id = ? AND status = 'queued'

@@ -1,3 +1,4 @@
+import { modelApiPaths } from "../services/inference-openapi.js";
 import { agentApiPaths, agentApiSchemas, agentLogLimit } from "../services/agent-openapi.js";
 import { smtpOpenApiPaths } from "../services/smtp-openapi.js";
 import { supabaseOpenApiPaths } from "../services/supabase-openapi.js";
@@ -48,11 +49,13 @@ export function registerOpenApiRoutes(app: FastifyInstance, database: Database):
         { name: "Previews" },
         { name: "Uploads" },
         { name: "Domains" },
-        { name: "Supabase" }
+        { name: "Supabase" },
+        { name: "Models" }
       ],
       paths: {
         ...agentApiPaths,
         ...supabaseOpenApiPaths,
+        ...modelApiPaths,
         ...smtpOpenApiPaths,
         "/api/healthz": {
           get: { tags: ["System"], summary: `Check ${name} and worker health`, responses: { "200": { description: "Health state" } } }
@@ -173,6 +176,19 @@ export function registerOpenApiRoutes(app: FastifyInstance, database: Database):
           parameters: [{ $ref: "#/components/parameters/ProjectId" }],
           put: { tags: ["Uploads"], summary: "Replace an upload project's source", security: bearerSecurity, requestBody: { required: true, content: { "application/json": { schema: { type: "object", required: ["uploadId"], properties: { uploadId: { type: "string" }, staticBasePath: { type: ["string", "null"] } } } } } }, responses: { "202": { description: "Project and queued deployment" }, "400": errorResponse, "409": errorResponse } }
         },
+        "/api/projects/{projectId}/domain-forwarding": {
+          parameters: [{ $ref: "#/components/parameters/ProjectId" }],
+          put: {
+            tags: ["Domains"], summary: "Choose the primary domain and the addresses that redirect to it",
+            security: sessionSecurity,
+            description: "Administrator session and CSRF required. Use only active domains of this project. A null destination with no sources disables forwarding.",
+            requestBody: { required: true, content: { "application/json": { schema: {
+              type: "object", additionalProperties: false, required: ["expected", "next"],
+              properties: { expected: { $ref: "#/components/schemas/DomainForwarding" }, next: { $ref: "#/components/schemas/DomainForwarding" } }
+            } } } },
+            responses: { "200": { description: "Routing updated" }, "400": errorResponse, "401": errorResponse, "403": errorResponse, "404": errorResponse, "409": errorResponse }
+          }
+        },
         "/api/projects/{projectId}/domains": {
           parameters: [{ $ref: "#/components/parameters/ProjectId" }],
           get: { tags: ["Domains"], summary: "List project domains with DNS instructions and verification status", security: bearerSecurity, responses: { "200": { description: "Domain list", content: { "application/json": { schema: { type: "object", properties: { domains: { type: "array", items: { $ref: "#/components/schemas/ProjectDomain" } } } } } } }, "401": errorResponse, "403": errorResponse, "404": errorResponse } },
@@ -267,7 +283,7 @@ export function registerOpenApiRoutes(app: FastifyInstance, database: Database):
             type: "http",
             scheme: "bearer",
             bearerFormat: "shelter_pat_v1_…",
-            description: "Create an expiring token in Settings → API & CLI. Send it only over HTTPS."
+            description: "Create an expiring token in Settings → AI & access. Send it only over HTTPS."
           },
           sessionCookie: {
             type: "apiKey",
@@ -282,10 +298,18 @@ export function registerOpenApiRoutes(app: FastifyInstance, database: Database):
         },
         schemas: {
           ...agentApiSchemas,
+          DomainForwarding: {
+            type: "object", additionalProperties: false, required: ["primaryDomainId", "redirectDomainIds"],
+            properties: {
+              primaryDomainId: { type: ["string", "null"], minLength: 1, maxLength: 128 },
+              redirectDomainIds: { type: "array", uniqueItems: true, maxItems: 1000, items: { type: "string", minLength: 1, maxLength: 128 } }
+            }
+          },
           ProjectDomain: {
             type: "object", required: ["id", "hostname", "status", "connection"],
             properties: {
               id: { type: "string" }, hostname: { type: "string" }, connection: { type: "string", enum: ["cloudflare", "external"] },
+              isPrimary: { type: "boolean" }, redirectToDomainId: { type: ["string", "null"] },
               status: { type: "string", enum: ["pending", "active", "error"] }, error: { type: ["string", "null"] },
               external: { type: "object", properties: {
                 phase: { type: "string", enum: ["ownership", "dns", "certificate", "deployment", "active", "removing", "error"] },

@@ -2,11 +2,11 @@ import { useBranding } from '@/lib/brand';
 import type { ImgHTMLAttributes } from 'react';
 import { cn } from '@/lib/utils';
 
-type ShelterFrogProps = Omit<ImgHTMLAttributes<HTMLImageElement>, 'alt' | 'height' | 'src' | 'width'> & {
+type ShelterIconProps = Omit<ImgHTMLAttributes<HTMLImageElement>, 'alt' | 'height' | 'src' | 'width'> & {
   title?: string;
 };
 
-export function ShelterFrog({ className, title, ...props }: ShelterFrogProps) {
+export function ShelterIcon({ className, title, ...props }: ShelterIconProps) {
   const { profile, revision } = useBranding();
   return (
     <img
@@ -14,7 +14,7 @@ export function ShelterFrog({ className, title, ...props }: ShelterFrogProps) {
       width="64"
       height="64"
       alt={title ?? ''}
-      className={cn('size-6', className)}
+      className={cn('size-7 rounded-[23%] object-contain', className)}
       aria-hidden={title ? undefined : true}
       draggable={false}
       {...props}

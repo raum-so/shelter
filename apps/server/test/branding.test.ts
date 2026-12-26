@@ -36,6 +36,16 @@ describe('platform branding API', () => {
     database.setSetting('platform.branding.v1', JSON.stringify(legacy));
     expect((await app.inject('/api/branding')).json().profile).toEqual(DEFAULT_BRANDING);
     expect(database.getSetting('platform.branding.v1')).toBe(JSON.stringify(legacy));
+    const neutral = { ...DEFAULT_BRANDING,
+      light: { primary: '#202020', background: '#ffffff', foreground: '#202020', surface: '#ffffff' },
+      dark: { primary: '#ededed', background: '#111111', foreground: '#ededed', surface: '#151515' },
+    };
+    database.setSetting('platform.branding.v1', JSON.stringify(neutral));
+    expect((await app.inject('/api/branding')).json().profile).toEqual(DEFAULT_BRANDING);
+    expect(database.getSetting('platform.branding.v1')).toBe(JSON.stringify(neutral));
+    const withClaim = { ...neutral, claim: 'Custom product' };
+    database.setSetting('platform.branding.v1', JSON.stringify(withClaim));
+    expect((await app.inject('/api/branding')).json().profile).toEqual(withClaim);
     const custom = { ...legacy, name: 'A custom installation' };
     database.setSetting('platform.branding.v1', JSON.stringify(custom));
     expect((await app.inject('/api/branding')).json().profile).toEqual(custom);

@@ -1,4 +1,6 @@
 export interface SupabaseInstance {
+  recheckAt?: string | null;
+  maintenance?: {pauseSeconds:number;samples:number} | null;
   id: string;
   name: string;
   version: string;
@@ -32,9 +34,13 @@ export interface SupabaseInstance {
     sizeBytes: number | null;
     createdAt: string;
     verification?: {
+      coverage?: "database-auth-storage"|"database-auth-storage-file"|null;
+      restoreError?: string|null;
+      uploadError?: string|null;
       checkedAt: string | null;
       restoredAt: string | null;
       offsiteAt: string | null;
+      currentDestination?: boolean | null;
       error: string | null;
     } | null;
   }[];
@@ -59,6 +65,7 @@ export interface SupabaseCreateInput {
 export interface SupabaseCredentials {
   apiUrl: string;
   anonKey: string;
+  publishableKey?: string;
   serviceRoleKey: string;
   studioUsername: string;
   studioPassword: string;
@@ -68,7 +75,37 @@ export interface SupabaseCredentials {
   databasePort: number | null;
 }
 
+export interface SupabaseConnectionPreview {
+  projectId: string;
+  projectName: string;
+  siteUrl: string | null;
+  instanceId: string | null;
+  urlVariable: string;
+  keyVariable: string;
+  conflicts: string[];
+  changes: string[];
+  replacement: boolean;
+  unconfirmedVariables: string[];
+  addRedirect: string | null;
+  source: "git" | "upload";
+  branch: string | null;
+  liveDeploymentId: string | null;
+  busy: boolean;
+  revision: string;
+}
 export interface SupabaseConnection {
+  nextStep?: "test" | "verified" | "review_test" | "redeploy" | "wait" | "review_service" | "repair"
+    | "deploying" | "checking" | "rechecking" | "review_address";
+  suggestedSiteUrl?: string | null;
+  delivery?: {
+    id: string;
+    phase: "preparing" | "configured" | "deploying" | "checking" | "verified" | "failed";
+    errorCode: string | null;
+    deploymentId: string | null;
+    previousDeploymentId: string | null;
+    jobId: string | null;
+    updatedAt: string;
+  } | null;
   projectId: string;
   projectName: string;
   instanceId: string;
@@ -90,6 +127,8 @@ export interface SupabaseConnection {
   updatedAt: string;
 }
 export interface SupabaseConnectionInput {
+  revision?: string;
+  publish?: boolean;
   projectId: string;
   urlVariable?: string;
   keyVariable?: string;
@@ -149,10 +188,14 @@ export interface SupabaseInvocation {
   auth: "anon" | "none";
 }
 export interface SupabaseBackupPolicy {
+  policyRevision?: string;
+  storageRevision?: string;
+  storageTarget?: string;
   verifyWeekly: boolean;
   enabled: boolean;
   hourUtc: number;
   nextAt: string | null;
+  missedAt?: string | null;
   destination: "local" | "s3";
   s3: {
     endpoint: string;
@@ -168,5 +211,6 @@ export interface SupabaseReadiness {
   status: "ready" | "blocked" | "unknown";
   sampledAt: string | null;
   checks: Record<"memory" | "storage" | "cpu" | "docker" | "network" | "cloudflare" | "worker", boolean | null>;
-  available: { memoryBytes: number | null; storageBytes: number | null; networks: number | null };
+  requiredMemory?: number;
+  available: { totalMemoryBytes?: number | null; memoryBytes: number | null; storageBytes: number | null; networks: number | null };
 }

@@ -43,7 +43,20 @@ describe('ProjectObservabilityTab presentation', () => {
     expect(html).toContain('Memory limit utilization');
     expect(html).toContain('CPU and memory utilization over time');
     expect(html).toContain('3 samples');
+    expect(html).toContain('type="range"');
+    expect(html).toContain('aria-valuetext=');
+    expect(html).toContain('CPU 80%, RAM 65%');
     expect((html.match(/<path/g) ?? [])).toHaveLength(2);
+  });
+
+  it('directs file storage owners to the messages instead of a health check path they cannot edit', () => {
+    const warning = { id: 'health', severity: 'critical' } as const;
+    const english = (en: string) => en;
+    const copy = projectWarningCopy(warning, english, true);
+    expect(copy.action).toBe('logs');
+    expect(copy.title).toContain('File storage');
+    expect(copy.description).toContain('Shelter manages the address');
+    expect(projectWarningCopy(warning, english).description).toContain('health-check path');
   });
 
   it('turns OOM and restart diagnostics into concrete actions', () => {
@@ -54,9 +67,9 @@ describe('ProjectObservabilityTab presentation', () => {
       </I18nProvider>,
     );
 
-    expect(html).toContain('terminated for using too much memory');
+    expect(html).toContain('stopped because it used too much memory');
     expect(html).toContain('data-action="settings"');
-    expect(html).toContain('4 runtime restarts detected');
+    expect(html).toContain('Restarts detected: 4');
     expect(html).toContain('data-action="logs"');
   });
 });

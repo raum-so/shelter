@@ -1,9 +1,14 @@
+import { WorkspaceIcon } from '@/components/WorkspaceIcon';
 import { useEffect, useRef, type ReactNode } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useMatch } from 'react-router-dom';
+import { ArrowLeft, Check, ListChecks, Menu } from 'lucide-react';
 import { useI18n } from '@/i18n';
 import { Button, PageIntro } from '@/components/ui';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 
-export type SettingsSection = 'cloudflare' | 'github' | 'api' | 'security' | 'branding' | 'updates' | 'smtp';
+import { sectionGuides, sectionHelp, sectionLabels, settingsDestinations, type SettingsSection } from './sections';
+
+export type { SettingsSection } from './sections';
 
 export function SettingsHeader({
   section,
@@ -13,6 +18,7 @@ export function SettingsHeader({
   status?: ReactNode;
 }) {
   const { t } = useI18n();
+  const setup = useMatch('/setup/:step');
   const activeItem = useRef<HTMLAnchorElement>(null);
   useEffect(() => {
     const active = activeItem.current;
@@ -25,80 +31,84 @@ export function SettingsHeader({
       if (item.right > viewport.right) navigation.scrollLeft += item.right - viewport.right + 16;
       else if (item.left < viewport.left) navigation.scrollLeft += item.left - viewport.left - 16;
     };
-    const observer = new ResizeObserver(reveal);
-    observer.observe(navigation);
-    observer.observe(active);
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(reveal);
+    observer?.observe(navigation);
+    observer?.observe(active);
     reveal();
-    return () => observer.disconnect();
-  }, [section]);
-  const copy = {
-    smtp: {title:t('Email & SMTP','E-Mail & SMTP'),description:t('Configure one secure mail server for this installation and its services.','Konfiguriere einen sicheren Mailserver für diese Installation und ihre Dienste.')},
-    updates: { title: t('Updates', 'Updates'), description: t('Check your installed version and update Shelter from a verified release.', 'Prüfe deine installierte Version und aktualisiere Shelter mit einem verifizierten Release.') },
-    branding: { title: t('Branding', 'Branding'), description: t('Make this platform your own. Preview, save and transfer your brand identity.', 'Gestalte diese Plattform mit deiner Marke. Identität vorschauen, speichern und übertragen.') },
-    cloudflare: {
-      title: t('Cloudflare & routing', 'Cloudflare & Routing'),
-      description: t(
-        'Manage Cloudflare access, your tunnel, and this panel’s domain.',
-        'Verwalte den Cloudflare-Zugang, deinen Tunnel und die Domain dieses Panels.',
-      ),
-    },
-    github: {
-      title: 'GitHub',
-      description: t(
-        'Connect repositories securely and deploy new commits automatically.',
-        'Verbinde Repositories sicher und deploye neue Commits automatisch.',
-      ),
-    },
-    api: {
-      title: 'API & CLI',
-      description: t(
-        'Connect AI agents and manage access for the CLI and automations.',
-        'Verbinde KI-Agenten und verwalte den Zugriff für die CLI und Automationen.',
-      ),
-    },
-    security: {
-      title: t('Security', 'Sicherheit'),
-      description: t(
-        'Protect administrative access to this Shelter workspace.',
-        'Schütze den administrativen Zugang zu diesem Shelter-Workspace.',
-      ),
-    },
-  } satisfies Record<SettingsSection, { title: string; description: string }>;
+    return () => observer?.disconnect();
+  }, [section, t]);
+  const labels = sectionLabels(t);
+  const description = sectionGuides(t)[section];
+  const help = sectionHelp(t)[section];
+  const items = settingsDestinations(t);
 
-  const items = [
-    { key: 'branding' as const, to: '/settings/branding', label: t('Branding', 'Branding') },
-    { key: 'cloudflare' as const, to: '/settings/cloudflare', label: 'Cloudflare & Routing' },
-    { key: 'github' as const, to: '/settings/github', label: 'GitHub' },
-    { key: 'smtp' as const, to: '/settings/smtp', label: t('Email & SMTP', 'E-Mail & SMTP') },
-    { key: 'api' as const, to: '/settings/api', label: 'API & CLI' },
-    { key: 'security' as const, to: '/settings/security', label: t('Security', 'Sicherheit') },
-    { key: 'updates' as const, to: '/settings/updates', label: t('Updates', 'Updates') },
-  ];
+  if (setup) {
+    const protection = setup.params.step === 'protection';
+    return (
+      <PageIntro
+        mark={<WorkspaceIcon name={protection ? 'security' : 'setup'} className="size-11 sm:size-13" />}
+        title={protection ? t('Protect your panel', 'Panel schützen') : labels[section]}
+        description={protection
+          ? t('Check who can open your panel before you confirm the rules in Cloudflare.', 'Prüfe vor der Bestätigung, wer dein Panel über Cloudflare öffnen darf.')
+          : description}
+        help={protection ? undefined : help}
+        actions={status}
+      />
+    );
+  }
 
   return (
     <div className="flex min-w-0 flex-col gap-6">
       <PageIntro
-        eyebrow={t('Settings', 'Einstellungen')}
-        title={copy[section].title}
-        description={copy[section].description}
-        actions={<div className="flex flex-wrap items-center gap-3">{status}<Button asChild variant="ghost" size="sm"><Link to="/setup">{t('Setup guide', 'Einrichtung')}</Link></Button></div>}
+        mark={<WorkspaceIcon name={section} className="size-11 sm:size-13" />}
+        eyebrow={<Link to="/settings" className="inline-flex items-center gap-1.5 hover:text-foreground"><ArrowLeft className="size-3.5" aria-hidden="true" />{t('All settings', 'Alle Einstellungen')}</Link>}
+        help={help}
+        title={labels[section]}
+        description={description}
+        actions={
+          <div className="flex flex-wrap items-center gap-3">
+            {status}
+            <Button asChild variant="outline" size="sm">
+              <Link to="/setup"><ListChecks data-icon="inline-start" />{t('Setup guide', 'Einrichtung')}</Link>
+            </Button>
+          </div>
+        }
       />
-      <nav className="flex h-11 min-w-0 gap-2 overflow-x-auto overflow-y-hidden border-b [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" aria-label={t('Settings sections', 'Einstellungsbereiche')}>
-        {items.map(({ key, to, label }) => {
-          const active = section === key;
-          return (
-            <Link
-              key={key}
-              ref={active ? activeItem : undefined}
-              to={to}
-              aria-current={active ? 'page' : undefined}
-              className="relative inline-flex h-full shrink-0 items-center px-3 text-sm font-medium whitespace-nowrap text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/40 aria-[current=page]:text-foreground after:absolute after:inset-x-3 after:bottom-0 after:h-0.5 after:rounded-full aria-[current=page]:after:bg-foreground"
-            >
-              {label}
-            </Link>
-          );
-        })}
-      </nav>
+      <div className="@container/settings flex min-w-0 items-center gap-2 border-b">
+        <nav className="flex h-11 min-w-0 flex-1 gap-1 overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" aria-label={t('Settings sections', 'Einstellungsbereiche')}>
+          {items.map(({ key, to, label }) => {
+            const active = section === key;
+            return (
+              <Link
+                key={key}
+                ref={active ? activeItem : undefined}
+                to={to}
+                aria-current={active ? 'page' : undefined}
+                className="relative inline-flex h-full shrink-0 items-center px-3 text-sm font-medium whitespace-nowrap text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/40 aria-[current=page]:text-accent-foreground aria-[current=page]:font-semibold after:absolute after:inset-x-3 after:bottom-0 after:h-0.5 after:rounded-full aria-[current=page]:after:bg-primary"
+              >
+                {label}
+              </Link>
+            );
+          })}
+        </nav>
+        <DropdownMenu modal={false}>
+          <DropdownMenuTrigger asChild>
+            <Button size="icon-sm" variant="ghost" aria-label={t('All settings sections', 'Alle Einstellungsbereiche')} className="shrink-0 @min-[51rem]/settings:hidden">
+              <Menu />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="min-w-52">
+            {items.map(({ key, to, label }) => (
+              <DropdownMenuItem asChild key={key}>
+                <Link to={to} aria-current={section === key ? 'page' : undefined}>
+                  <WorkspaceIcon name={key} className="size-5" />{label}
+                  {section === key && <Check className="ml-auto" />}
+                </Link>
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
     </div>
   );
 }

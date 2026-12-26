@@ -1,3 +1,4 @@
+import { projectHelp } from './project-help';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { AlertTriangle, ArrowRight, ExternalLink, Save, Unplug } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -166,7 +167,7 @@ export function ProjectGitHubConnection({
       toast.success(connection ? t('GitHub settings saved', 'GitHub-Einstellungen gespeichert') : t('Project connected to GitHub', 'Projekt mit GitHub verbunden'), {
         description: autoDeploy
           ? t('New commits on this branch automatically start a deployment.', 'Neue Commits auf diesem Branch starten automatisch ein Deployment.')
-          : t('Deployments continue to be started manually.', 'Deployments werden weiterhin manuell gestartet.'),
+          : t('Deployments continue to be started manually.', 'Du veröffentlichst neue Versionen weiterhin selbst.'),
       });
     },
     onError: (error) => toast.error(t('GitHub settings could not be saved', 'GitHub-Einstellungen konnten nicht gespeichert werden'), {
@@ -185,7 +186,7 @@ export function ProjectGitHubConnection({
       setBranch(nextBranch);
       setAutoDeploy(nextAutoDeploy);
       onUpdated(updated);
-      toast.success(t('GitHub auto-deploy disconnected', 'GitHub Auto-Deploy getrennt'), {
+      toast.success(t('GitHub auto-deploy disconnected', 'Automatisch über GitHub veröffentlichen getrennt'), {
         description: t(
           'The source and deployment history remain. Private repositories require another GitHub connection before they can be deployed again.',
           'Quelle und Deployment-Historie bleiben erhalten. Private Repositories benötigen für weitere Deployments erneut eine GitHub-Verbindung.',
@@ -212,10 +213,10 @@ export function ProjectGitHubConnection({
 
   return (
     <Card aria-labelledby="project-github-title">
-      <CardHeader className="gap-4 border-b sm:grid-cols-[1fr_auto]">
-        <div>
-          <CardTitle id="project-github-title" className="flex items-center gap-2"><GitHubIcon className="size-5" aria-hidden="true" /> GitHub auto-deploy</CardTitle>
-          <CardDescription className="mt-1">{t('Repository access, watched branch, and automatic deployments.', 'Repository-Zugriff, beobachteter Branch und automatische Deployments.')}</CardDescription>
+      <CardHeader className="gap-4 border-b sm:grid-cols-[minmax(0,1fr)_auto]">
+        <div className="min-w-0">
+          <CardTitle id="project-github-title" className="flex items-center gap-2"><GitHubIcon className="size-5" aria-hidden="true" /> {t('GitHub auto-deploy', 'Automatisch über GitHub veröffentlichen')}</CardTitle>
+          <CardDescription className="mt-1">{t('Repository access, watched branch, and automatic deployments.', 'Wähle, welche Änderungen auf GitHub automatisch online gehen sollen.')}</CardDescription>
         </div>
         <StatusBadge status={connection ? project.githubConnectionError ? 'error' : 'connected' : 'offline'} />
       </CardHeader>
@@ -252,7 +253,7 @@ export function ProjectGitHubConnection({
                       <span className="truncate">{connection.fullName}</span><ExternalLink className="size-3.5 shrink-0" aria-hidden="true" />
                     </a>
                   ) : <strong className="block truncate text-sm font-medium">{connection.fullName}</strong>}
-                  <span className="mt-1 block text-xs text-muted-foreground">GitHub App · {t('Installation', 'Installation')} {connection.installationId}</span>
+                  <span className="mt-1 block truncate text-xs text-muted-foreground">GitHub App · {t('Installation', 'Installation')} {connection.installationId}</span>
                 </div>
                 {connection.private === true && <Badge variant="secondary">{t('Private', 'Privat')}</Badge>}
               </div>
@@ -287,22 +288,22 @@ export function ProjectGitHubConnection({
             )}
 
             {(connection || selectedRepository) && (
-              <div className="grid gap-5 sm:grid-cols-2">
+              <div className="grid min-w-0 gap-4 lg:grid-cols-2">
                 {branches.isError ? (
-                  <Field label="Branch" value={branch} onChange={(event) => setBranch(event.target.value)} error={!branchValid ? t('The branch must be between 1 and 160 characters.', 'Der Branch muss zwischen 1 und 160 Zeichen lang sein.') : undefined} hint={t('Branches could not be loaded; enter the name manually.', 'Branches konnten nicht geladen werden; der Name kann manuell eingegeben werden.')} disabled={busy} />
+                  <Field label="Branch" help={projectHelp(t).branch} value={branch} onChange={(event) => setBranch(event.target.value)} error={!branchValid ? t('The branch must be between 1 and 160 characters.', 'Der Branch muss zwischen 1 und 160 Zeichen lang sein.') : undefined} hint={t('Branches could not be loaded; enter the name manually.', 'Branches konnten nicht geladen werden; der Name kann manuell eingegeben werden.')} disabled={busy} />
                 ) : (
-                  <SelectField label="Branch" value={branch} onChange={(event) => setBranch(event.target.value)} error={!branchValid ? t('The branch must be between 1 and 160 characters.', 'Der Branch muss zwischen 1 und 160 Zeichen lang sein.') : undefined} disabled={busy || branches.isLoading}>
+                  <SelectField label="Branch" help={projectHelp(t).branch} value={branch} onChange={(event) => setBranch(event.target.value)} error={!branchValid ? t('The branch must be between 1 and 160 characters.', 'Der Branch muss zwischen 1 und 160 Zeichen lang sein.') : undefined} disabled={busy || branches.isLoading}>
                     {branches.isLoading && <option value={branch}>{t('Loading branches …', 'Branches werden geladen …')}</option>}
-                    {branchOptions.map((candidate) => <option value={candidate.name} key={candidate.name}>{candidate.name}{candidate.protected ? ` · ${t('protected', 'geschützt')}` : ''}</option>)}
+                    {!branches.isLoading && branchOptions.map((candidate) => <option value={candidate.name} key={candidate.name}>{candidate.name}{candidate.protected ? ` · ${t('protected', 'geschützt')}` : ''}</option>)}
                   </SelectField>
                 )}
-                <div className="flex items-center justify-between gap-4 rounded-lg border bg-muted/20 p-4">
+                <div className="flex min-w-0 items-center justify-between gap-4 rounded-lg border bg-muted/20 p-4 [overflow-wrap:anywhere]">
                   <div>
-                    <Label htmlFor="project-github-auto-deploy">{t('Automatically deploy GitHub pushes', 'Bei GitHub-Push automatisch deployen')}</Label>
+                    <Label htmlFor="project-github-auto-deploy">{t('Auto-deploy', 'Automatisch veröffentlichen')}</Label>
                     <p id="project-github-auto-deploy-description" className="mt-1 text-xs leading-5 text-muted-foreground">
                       {autoDeploy
-                        ? <>{t('New pushes to', 'Neue Pushes auf')} <span className="font-mono text-foreground">{branch || t('this branch', 'diesen Branch')}</span> {t('start automatically.', 'starten automatisch.')}</>
-                        : <>{t('Disabled. The header button still fetches', 'Ausgeschaltet. Der Header-Button lädt')} <span className="font-mono text-foreground">{connection?.branch ?? project.branch ?? 'main'}</span> {t('fresh and deploys manually.', 'weiterhin frisch und deployed manuell.')}</>}
+                        ? t('Every push to {branch} starts a deployment.', 'Jeder Push auf {branch} startet ein Deployment.', { branch: branch || t('this branch', 'diesen Branch') })
+                        : t('Start deployments manually from the project page.', 'Starte Deployments manuell auf der Projektseite.')}
                     </p>
                   </div>
                   <Switch
@@ -317,7 +318,7 @@ export function ProjectGitHubConnection({
             )}
 
             {repositoryName && !connection && (
-              <p className="text-xs text-muted-foreground">{t('Selected:', 'Ausgewählt:')} <strong className="font-medium text-foreground">{repositoryName}</strong></p>
+              <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{t('Selected:', 'Ausgewählt:')} <strong className="font-medium text-foreground">{repositoryName}</strong></p>
             )}
             {save.isError && <Alert variant="destructive"><AlertTriangle /><AlertTitle>{t('GitHub settings could not be saved', 'GitHub-Einstellungen konnten nicht gespeichert werden')}</AlertTitle><AlertDescription>{save.error instanceof Error ? save.error.message : t('Please try again.', 'Bitte versuche es erneut.')}</AlertDescription></Alert>}
           </>
@@ -339,8 +340,8 @@ export function ProjectGitHubConnection({
               </AlertDialogContent>
             </AlertDialog>
           ) : <span className="text-xs text-muted-foreground">{t('The running version remains unchanged until the next deployment.', 'Die laufende Version bleibt bis zum nächsten Deployment unverändert.')}</span>}
-          <Button type="button" onClick={() => save.mutate()} loading={save.isPending} disabled={busy || !dirty || !branchValid}>
-            {!save.isPending && <Save />} {connection ? t('Save GitHub', 'GitHub speichern') : t('Connect GitHub', 'Mit GitHub verbinden')}
+          <Button type="button" onClick={() => save.mutate()} loading={save.isPending} disabled={busy || !dirty || !branchValid || branches.isLoading || !githubSettings.data?.connected}>
+            {!save.isPending && <Save />} {connection ? t('Save changes', 'Änderungen speichern') : t('Connect GitHub', 'Mit GitHub verbinden')}
           </Button>
         </CardFooter>
       )}

@@ -1,10 +1,42 @@
 import { ApiError } from "@/api/client";
 import type { useI18n } from "@/i18n";
+const storageErrors: Record<string, [string, string]> = {
+  BACKUP_POLICY_CHANGED: [
+    "The saved backup settings changed. Review the current settings before saving again.",
+    "Die Backup-Einstellungen wurden geändert. Prüfe vor dem Speichern die aktuellen Einstellungen.",
+  ],
+  BACKUP_DESTINATION_CHANGED: [
+    "Storage settings changed. Reload the settings and review the destination.",
+    "Das Speicherziel hat sich geändert. Lade die Einstellungen neu und prüfe das Ziel.",
+  ],
+  BACKUP_DESTINATION_REQUIRED: [
+    "Set up external storage in your backup settings first.",
+    "Richte zuerst einen externen Speicher in den Backup-Einstellungen ein.",
+  ],
+  BACKUP_DESTINATION_FAILED: [
+    "Storage test failed. Check the destination, permissions and checksum support.",
+    "Der Speichertest ist fehlgeschlagen. Prüfe Ziel, Berechtigungen und Prüfsummen-Unterstützung.",
+  ],
+  BACKUP_SOURCE_UNAVAILABLE: [
+    "The local archive is missing or has changed. Check the original file before copying it.",
+    "Die lokale Sicherung fehlt oder wurde verändert. Prüfe die Originaldatei vor dem Kopieren.",
+  ],
+};
+export function supabaseErrorCode(error: unknown) {
+  const details = error instanceof ApiError ? error.details : undefined;
+  return details &&
+    typeof details === "object" &&
+    "code" in details &&
+    typeof details.code === "string"
+      ? details.code
+      : "";
+}
 export function supabaseErrorMessage(
   error: unknown,
   t: ReturnType<typeof useI18n>["t"],
 ) {
   const messages: Record<string, [string, string]> = {
+    ...storageErrors,
     SUPABASE_PREFLIGHT_BLOCKED: ["Your server needs attention before another instance can be created. Review server capacity and Cloudflare setup.", "Dein Server benötigt vor einer weiteren Instanz Aufmerksamkeit. Prüfe Serverkapazität und Cloudflare-Einrichtung."],
     ENV_EXISTS: [
       "This app already has connection settings. Confirm their replacement in Advanced settings to switch databases.",
@@ -75,14 +107,7 @@ export function supabaseErrorMessage(
       "Prüfe deine Eingaben einschließlich der Variablennamen.",
     ],
   };
-  const details = error instanceof ApiError ? error.details : undefined;
-  const code =
-    details &&
-    typeof details === "object" &&
-    "code" in details &&
-    typeof details.code === "string"
-      ? details.code
-      : "";
+  const code = supabaseErrorCode(error);
   if (code === "FUNCTION_CHANGED") return supabaseOperationError(code, t);
   const message = messages[code];
   return message
@@ -93,11 +118,16 @@ export function supabaseErrorMessage(
       );
 }
 
+export function needsDatabaseStorage(error: string | null | undefined) {
+  return error === "SUPABASE_DATA_MISSING" || error === "SUPABASE_DATA_UNVERIFIED";
+}
+
 export function supabaseOperationError(
   code: string | null,
   t: ReturnType<typeof useI18n>["t"],
 ) {
   const messages: Record<string, [string, string]> = {
+    ...storageErrors,
     SUPABASE_PREFLIGHT_BLOCKED: ["Your server needs attention before another instance can be created. Review server capacity and Cloudflare setup.", "Dein Server benötigt vor einer weiteren Instanz Aufmerksamkeit. Prüfe Serverkapazität und Cloudflare-Einrichtung."],
     FUNCTION_CHANGED: [
       "This function changed on the server. Reload it before deploying your edits.",
@@ -131,6 +161,22 @@ export function supabaseOperationError(
       "No network range is available. Configure a reserved Supabase network pool on the server, then retry.",
       "Es ist kein Netzwerkbereich frei. Konfiguriere einen reservierten Supabase-Netzwerkbereich und versuche es erneut.",
     ],
+    SUPABASE_MEMORY_REQUIRED: [
+      "There isn’t enough memory for another database. Add memory or retry during a maintenance window with fewer instances running.",
+      "Der Arbeitsspeicher reicht für eine weitere Datenbank nicht aus. Erweitere ihn oder versuche es im Wartungsfenster mit weniger laufenden Instanzen.",
+    ],
+    SUPABASE_MEMORY_BUSY: [
+      "Too little memory is free. Wait for other jobs to finish and try again.",
+      "Es ist zu wenig Arbeitsspeicher frei. Warte, bis andere Aufgaben fertig sind, und versuche es erneut.",
+    ],
+    SUPABASE_CPU_REQUIRED: [
+      "This database needs at least four CPU cores.",
+      "Für diese Datenbank sind mindestens vier CPU-Kerne erforderlich.",
+    ],
+    SUPABASE_DISK_REQUIRED: [
+      "More disk space is needed. Free up space on the server and try again.",
+      "Es wird mehr Speicherplatz benötigt. Schaffe Platz auf dem Server und versuche es erneut.",
+    ],
     CAPACITY_CHECK_FAILED: [
       "The server requirements check failed. Check available memory, disk space and Docker before retrying.",
       "Die Serverprüfung ist fehlgeschlagen. Prüfe freien Arbeitsspeicher, Speicherplatz und Docker vor einem erneuten Versuch.",
@@ -146,6 +192,34 @@ export function supabaseOperationError(
     BACKUP_RESTORE_FAILED: [
       "The backup could not be restored. Check the instance status and test another recovery point.",
       "Das Backup konnte nicht wiederhergestellt werden. Prüfe den Instanzstatus und teste einen anderen Wiederherstellungspunkt.",
+    ],
+    SUPABASE_DATA_MISSING: [
+      "Stored database files are missing on this server. Reconnect the original storage or restore a verified backup.",
+      "Auf diesem Server fehlen Daten der Instanz. Binde den ursprünglichen Speicher ein oder stelle ein geprüftes Backup wieder her.",
+    ],
+    SUPABASE_DATA_UNVERIFIED: [
+      "The storage could not be matched to this database. Check the original storage before trying again.",
+      "Der Speicher lässt sich dieser Datenbank nicht eindeutig zuordnen. Prüfe den ursprünglichen Speicher vor einem neuen Versuch.",
+    ],
+    SUPABASE_DATA_PROTECTED: [
+      "The current data is protected. Choose a separate recovery point.",
+      "Die aktuellen Daten sind geschützt. Wähle einen anderen Wiederherstellungspunkt.",
+    ],
+    BACKUP_WINDOW_MISSED: [
+      "The backup could not start in its scheduled hour. The database was not paused.",
+      "Das Backup konnte im geplanten Zeitfenster nicht starten. Die Datenbank wurde nicht pausiert.",
+    ],
+    SUPABASE_STATUS_UNAVAILABLE: [
+      "Shelter could not check the database. Check the server and restart this instance.",
+      "Shelter konnte die Datenbank nicht prüfen. Prüfe den Server und starte diese Instanz neu.",
+    ],
+    SUPABASE_START_TIMEOUT: [
+      "A database service took too long to start. Check available resources and retry this instance.",
+      "Ein Datenbankdienst hat zu lange zum Starten gebraucht. Prüfe die freien Ressourcen und starte diese Instanz erneut.",
+    ],
+    SUPABASE_IMAGE_UNAVAILABLE: [
+      "The server could not download a required component. Check its internet connection and try again.",
+      "Der Server konnte eine benötigte Komponente nicht laden. Prüfe seine Internetverbindung und versuche es erneut.",
     ],
     SERVICE_START_FAILED: [
       "A service could not be started. Check the instance health and retry.",

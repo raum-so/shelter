@@ -1,3 +1,4 @@
+import { isWorkerOnline } from "../lib/worker-heartbeat.js";
 import fs from "node:fs";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
@@ -106,8 +107,7 @@ export class ControlPlaneUpdates {
     const cached = CachedRelease.safeParse(cache);
     const release = cached.success ? cached.data.release : null;
     const releaseInstallation = /^shelter\/control-plane:release-[a-f0-9]{64}$/.test(this.config.CONTROL_PLANE_IMAGE);
-    const heartbeat = Date.parse(this.database.getSetting("worker.heartbeat") ?? "");
-    const workerOnline = Number.isFinite(heartbeat) && Date.now() - heartbeat >= 0 && Date.now() - heartbeat < 15_000;
+    const workerOnline = isWorkerOnline(this.database.getSetting("worker.heartbeat"));
     return {
       currentVersion: installedVersion,
       release, checkedAt: cached.success ? cached.data.checkedAt : null,

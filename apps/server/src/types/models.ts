@@ -15,6 +15,7 @@ export type DeploymentStatus =
 export type DeploymentTrigger = "manual" | "github_push" | "rollback";
 
 export type DeploymentFailureKind =
+  | "capacity"
   | "timeout"
   | "cancelled"
   | "build"
@@ -32,7 +33,8 @@ export type ProjectDeletionStatus = "preparing" | "queued" | "running" | "failed
 
 export const agentScopes = [
   "agent:read", "agent:runtime", "agent:host", "agent:deploy", "agent:cancel", "agent:rollback",
-  "agent:preview", "agent:environment", "agent:domains", "agent:create", "agent:delete", "agent:supabase", "agent:restore"
+  "agent:preview", "agent:environment", "agent:domains", "agent:create", "agent:delete", "agent:supabase", "agent:restore", "agent:backup-copy", "agent:analytics", "agent:upload",
+  "agent:model-read", "agent:model-provision", "agent:model-bind", "agent:model-invoke", "agent:model-delete"
 ] as const;
 export type AgentScope = typeof agentScopes[number];
 
@@ -121,6 +123,8 @@ export interface ProjectDeletionRow {
 }
 
 export interface DomainRow {
+  is_primary?: 0 | 1;
+  redirect_to_domain_id?: string | null;
   connection?: "cloudflare" | "external";
   id: string;
   project_id: string;
@@ -443,6 +447,8 @@ export interface PublicProject {
   createdAt: string;
   updatedAt: string;
   domains?: Array<{
+    isPrimary: boolean;
+    redirectToDomainId: string | null;
     id: string;
     hostname: string;
     status: DomainRow["status"];

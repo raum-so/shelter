@@ -415,7 +415,7 @@ export function SupabaseFunctions({
             <p className="mt-1 text-sm text-muted-foreground">
               {t(
                 "Build, test and ship endpoints for your app.",
-                "Endpunkte für deine App entwickeln, testen und bereitstellen.",
+                "Hier legst du fest, welcher Code beim Aufruf einer Funktion auf dem Server läuft.",
               )}
             </p>
           </div>
@@ -525,13 +525,13 @@ export function SupabaseFunctions({
                   <EmptyTitle>
                     {t(
                       "Your app’s server-side logic",
-                      "Die Serverlogik deiner App",
+                      "Deine erste Funktion",
                     )}
                   </EmptyTitle>
                   <EmptyDescription>
                     {t(
                       "Open a function from the list or create your first endpoint. Every deployment keeps a recoverable version.",
-                      "Öffne eine Funktion aus der Liste oder erstelle deinen ersten Endpunkt. Jede Bereitstellung erhält eine wiederherstellbare Version.",
+                      "Öffne eine Funktion oder lege eine neue an. Bei jeder Veröffentlichung speichert Shelter eine Version, die du wiederherstellen kannst.",
                     )}
                   </EmptyDescription>
                 </EmptyHeader>

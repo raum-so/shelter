@@ -1,7 +1,10 @@
-import { useState } from 'react';
+import { useExpertMode } from '@/components/ExpertMode';
+import { Help } from '@/components/Help';
+import { WorkspaceIcon } from '@/components/WorkspaceIcon';
+import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { useSearchParams } from 'react-router-dom';
-import { Copy, Download, Link2, Plug, TerminalSquare } from 'lucide-react';
+import { useLocation, useSearchParams } from 'react-router-dom';
+import { Copy, Download, Link2, Plug } from 'lucide-react';
 import { toast } from 'sonner';
 import { api } from '@/api/client';
 import { copyText } from '@/lib/clipboard';
@@ -29,10 +32,23 @@ interface Props {
 
 export function AgentConnections({ reveal, revoke, revoking }: Props) {
   const { t } = useI18n();
+  const { expert } = useExpertMode();
   const [params, setParams] = useSearchParams();
+  const { hash, key } = useLocation();
+  const plugin = useRef<HTMLDetailsElement>(null);
   const request = params.get('request');
   const oauthRequest = params.get('agent') === 'oauth' && /^oauth_[a-f0-9]{32}$/.test(request ?? '') ? request! : undefined;
   const [open, setOpen] = useState(params.get('agent') === 'pair' || Boolean(oauthRequest));
+  useEffect(() => {
+    const details = plugin.current;
+    if (!details || hash !== '#codex' || open) return;
+    details.open = true;
+    const frame = requestAnimationFrame(() => {
+      details.querySelector('summary')?.focus({ preventScroll: true });
+      details.scrollIntoView?.({ block: 'center' });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [hash, key, open]);
   const tokens = useQuery({ queryKey: ['api-tokens'], queryFn: api.apiTokens, staleTime: 15_000 });
   const agents = tokens.data?.filter(token => token.scopes.includes('agent:read')) ?? [];
   const labels = grantLabels(t);
@@ -40,7 +56,8 @@ export function AgentConnections({ reveal, revoke, revoking }: Props) {
   const databases = useQuery({
     queryKey: ['supabase-instances'], queryFn: api.supabaseInstances, enabled: agents.some(row => row.instanceIds?.length),
   });
-  const resources = new Map([...(projects.data ?? []), ...(databases.data?.instances ?? [])].map(row => [row.id, row.name]));
+  const models=useQuery({queryKey:['models'],queryFn:api.models,enabled:agents.some(row=>row.modelIds?.length)});
+  const resources = new Map([...(projects.data ?? []), ...(databases.data?.instances ?? []), ...(models.data?.models??[]).map(model=>({id:model.id,name:model.desired.repository}))].map(row => [row.id, row.name]));
   const copyInstall = async () => {
     try {
       await copyText(installCommands);
@@ -61,10 +78,12 @@ export function AgentConnections({ reveal, revoke, revoking }: Props) {
 
   return <Card>
     <CardHeader>
-      <CardTitle>{t('AI agents', 'KI-Agenten')}</CardTitle>
+      <CardTitle className="flex items-center gap-2"><WorkspaceIcon name="model" className="size-6" />{t('AI agents', 'KI-Agenten')}
+        <Help topic="MCP" text={t('MCP connects an assistant such as Codex to Shelter. You choose the projects and actions it can access. Installing the plugin alone gives no access.', 'MCP verbindet einen Assistenten wie Codex mit Shelter. Du wählst Projekte und erlaubte Aktionen. Das Installieren des Plugins allein gibt keinen Zugriff.')} />
+      </CardTitle>
       <CardDescription>
-        {t('Connect Codex or another MCP client to selected projects and databases.',
-          'Verbinde Codex oder einen anderen MCP-Client mit ausgewählten Projekten und Datenbanken.')}
+        {t('Choose which projects, databases and AI models your assistant can work with.',
+          'Wähle, mit welchen Projekten, Datenbanken und KI-Modellen dein Assistent arbeiten darf.')}
       </CardDescription>
       <CardAction className="mt-3 sm:mt-0">
         <Dialog open={open} onOpenChange={value => value ? setOpen(true) : close()}>
@@ -76,9 +95,9 @@ export function AgentConnections({ reveal, revoke, revoking }: Props) {
       </CardAction>
     </CardHeader>
     <CardContent className="grid gap-4">
-      <details className="group/install rounded-lg border">
-        <summary className="flex cursor-pointer items-center gap-2 rounded-lg bg-muted/40 px-4 py-3 font-medium focus-visible:ring-2 focus-visible:ring-ring">
-          <TerminalSquare className="size-4" aria-hidden="true" />
+      <details ref={plugin} id="codex" className="group/install scroll-mt-20 rounded-xl border">
+        <summary data-route-focus={hash === '#codex' && !open ? '' : undefined} className="flex cursor-pointer items-center gap-2 rounded-lg bg-muted/40 px-4 py-3 font-medium focus-visible:ring-2 focus-visible:ring-ring">
+          <WorkspaceIcon name="projects" className="size-5" />
           {t('Install the Codex plugin', 'Codex-Plugin installieren')}
           <span aria-hidden="true" className="ms-auto font-mono group-open/install:hidden">+</span>
           <span aria-hidden="true" className="ms-auto hidden font-mono group-open/install:block">−</span>
@@ -94,7 +113,7 @@ export function AgentConnections({ reveal, revoke, revoking }: Props) {
               <Copy data-icon="inline-start" />{t('Copy commands', 'Befehle kopieren')}
             </Button>
           </div>
-          <pre className="overflow-x-auto rounded-lg bg-terminal p-3 font-mono text-xs leading-6 text-terminal-foreground">
+          <pre className="rounded-lg bg-terminal p-3 font-mono text-xs leading-6 whitespace-pre-wrap wrap-anywhere text-terminal-foreground">
             <code>{installCommands}</code>
           </pre>
           <p>{t('Ask Codex to connect to your Shelter URL. Approve access here and return to Codex. You can also pair with a code or use an existing agent token.',
@@ -116,6 +135,7 @@ export function AgentConnections({ reveal, revoke, revoking }: Props) {
               <strong className="truncate font-medium">{token.name}</strong>
               <Badge variant="secondary">{token.allProjects ? t('All projects', 'Alle Projekte') : token.projectIds?.length === 1
                 ? t('1 project', '1 Projekt') : t('{n} projects', '{n} Projekte', { n: token.projectIds?.length ?? 0 })}</Badge>
+              {!!token.modelIds?.length && <Badge variant="outline">{t('Models','Modelle')} · {token.modelIds.length}</Badge>}
               {(token.allInstances || Boolean(token.instanceIds?.length)) && <Badge variant="outline">{token.allInstances ? t('All databases', 'Alle Datenbanken') : token.instanceIds?.length === 1
                 ? t('1 database', '1 Datenbank') : t('{n} databases', '{n} Datenbanken', { n: token.instanceIds!.length })}</Badge>}
             </div>
@@ -123,11 +143,11 @@ export function AgentConnections({ reveal, revoke, revoking }: Props) {
               {token.lastUsedAt ? t('Used {time}', '{time} verwendet', { time: formatRelative(token.lastUsedAt) }) : t('Never used', 'Noch nie verwendet')}
               {' · '}{t('Expires {time}', 'Läuft {time} ab', { time: formatRelative(token.expiresAt) })}
             </span>
-            <details className="mt-1 text-xs">
+            <details open={expert} className="mt-1 text-xs">
               <summary className="cursor-pointer rounded-sm font-medium focus-visible:ring-2 focus-visible:ring-ring">{t('View access', 'Zugriff anzeigen')}</summary>
               <p className="my-2 leading-5">{token.scopes.map(scope => labels[scope as AgentScope] ?? scope).join(' · ')}</p>
               <ul className="grid gap-1">
-                {[...token.projectIds ?? [], ...token.instanceIds ?? []].map(id => (
+                {[...token.projectIds ?? [], ...token.instanceIds ?? [], ...token.modelIds ?? []].map(id => (
                   <li key={id} className="break-words">{resources.get(id) ?? id} <code className="text-muted-foreground">{resources.has(id) && id.slice(-8)}</code></li>
                 ))}
               </ul>

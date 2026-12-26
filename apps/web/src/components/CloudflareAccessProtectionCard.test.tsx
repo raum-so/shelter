@@ -45,8 +45,10 @@ describe('CloudflareAccessProtectionCard', () => {
       />,
     );
 
-    expect(html).toContain('Step 4 · Production security');
-    expect(html).toContain('Production unsafe');
+    expect(html).toContain('Cloudflare Access');
+    expect(html).toContain('second sign-in step (MFA)');
+    expect(html).not.toMatch(/Step \d/);
+    expect(html).toContain('Protection unconfirmed');
     expect(html).toContain('hosting.example.com');
     expect(html).toContain('Self-hosted Access application for exactly hosting.example.com');
     expect(html).toContain('Shelter does not inspect your Access application or policies automatically');
@@ -75,6 +77,8 @@ describe('CloudflareAccessProtectionCard', () => {
 
     expect(html).toContain('aria-busy="true"');
     expect(html).toContain('Vom Administrator bestätigt');
+    expect(html).toContain('Shelter prüft die Zugriffsregeln nicht automatisch');
+    expect(html).toContain('zweiten Anmeldeschritt (MFA)');
     expect(html).toContain('Bestätigung wird widerrufen');
     expect(html).toContain('role="alert"');
     expect(html).toContain('Die Anfrage ist fehlgeschlagen.');
@@ -104,9 +108,10 @@ describe('ProductionSafetyAlert', () => {
 
   it('warns without blocking deployment actions and links to the protection settings', () => {
     const html = render(<ProductionSafetyAlert accessProtection={unconfirmed} />);
-    expect(html).toContain('Production unsafe');
+    expect(html).toContain('Check who can reach your panel');
+    expect(html).toContain('cannot check these rules automatically');
     expect(html).toContain('hosting.example.com');
-    expect(html).toContain('Deployments remain available');
+    expect(html).toContain('You can still publish your sites');
     expect(html).toContain('href="/settings/cloudflare"');
   });
 

@@ -1,3 +1,6 @@
+import { useExpertMode } from '@/components/ExpertMode';
+import { SectionTabs } from '@/components/SectionTabs';
+import { WorkspaceIcon } from "@/components/WorkspaceIcon";
 import { useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -17,7 +20,7 @@ import {
   CardDescription,
   CardContent,
 } from "@/components/ui/card";
-import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
+import { Tabs, TabsContent } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
 import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -32,10 +35,11 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { Spinner } from "@/components/ui/spinner";
+import { SupabaseImport } from "@/components/services/SupabaseImport";
 import { SupabaseOverview } from "@/components/services/SupabaseOverview";
 import { SupabaseConnections } from "@/components/services/SupabaseConnections";
 import { SupabaseFunctions } from "@/components/services/SupabaseFunctions";
-import { SupabaseBackups } from "@/components/services/SupabaseBackups";
+import { BackupImpact, SupabaseBackups } from "@/components/services/SupabaseBackups";
 import {
   SupabaseActivity,
   operationLabel,
@@ -46,10 +50,12 @@ import { SupabaseSmtpSettings } from "@/components/settings/SupabaseSmtpSettings
 import {
   supabaseErrorMessage,
   supabaseOperationError,
+  needsDatabaseStorage,
 } from "@/lib/supabase-errors";
 
 export function SupabaseStatus({ instance }: { instance: SupabaseInstance }) {
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
+  if (instance.recheckAt) return <StatusBadge status="checking" label={t("Rechecking", "Erneute Prüfung")} />;
   const labels = {
     queued: t("Waiting", "Wartet"),
     provisioning: t("Working", "Vorgang läuft"),
@@ -63,29 +69,44 @@ export function SupabaseStatus({ instance }: { instance: SupabaseInstance }) {
   );
 }
 export function SupabaseInstancePage() {
-  const { id } = useParams(),
-    { t, locale } = useI18n(),
+  const { id = "" } = useParams();
+  return <InstanceWorkspace key={id} id={id} />;
+}
+
+function InstanceWorkspace({ id }: { id: string }) {
+  const { t, locale } = useI18n(),
     client = useQueryClient();
   const [search, setSearch] = useSearchParams();
+  const { expert } = useExpertMode();
   const tabs = [
-    "overview",
-    "apps",
-    "functions",
-    "backups",
-    "settings",
-    "activity",
-  ];
-  const selected = search.get("tab") ?? "overview",
-    tab = tabs.includes(selected) ? selected : "overview";
+    { id: "overview", label: t("Overview", "Übersicht"),
+      guide: t("Check if your database is ready, which apps use it and when it was last backed up.", "Prüfe, ob die Datenbank bereit ist, welche Apps sie nutzen und wann sie zuletzt gesichert wurde."),
+      help: t("Supabase stores your app’s data and manages sign-ins. Studio lets you open the tables and manage accounts.", "Supabase speichert die Daten deiner App und verwaltet Anmeldungen. In Studio kannst du Tabellen öffnen und Konten verwalten.") },
+    { id: "apps", label: t("Apps", "Apps"),
+      guide: t("Choose an app to connect. Review what will change before updating the app.", "Wähle die App, die auf diese Datenbank zugreifen soll. Prüfe die Änderungen vor der Aktualisierung."),
+      help: t("Connecting saves the database address and access key for the next publication. Updating also publishes a new app version.", "Verbinden speichert Adresse und Schlüssel für die nächste Veröffentlichung. Aktualisieren veröffentlicht zusätzlich eine neue App-Version.") },
+    { id: "functions", label: t("Edge Functions", "Funktionen"),
+      guide: t("Write and test small tasks for your app, such as sending a welcome email.", "Erstelle und teste kleine Aufgaben für deine App, etwa den Versand einer Begrüßungsmail."),
+      help: t("An Edge Function is code that runs on your server when called. Keep private keys on the server.", "Eine Edge Function ist Code, der bei einem Aufruf auf deinem Server läuft. Private Schlüssel gehören nur auf den Server.") },
+    { id: "backups", label: t("Backups", "Sicherungen"),
+      guide: t("Save a copy of your data, check whether it can be restored or schedule automatic backups.", "Sichere deine Daten, teste die Wiederherstellung oder plane automatische Sicherungen."),
+      help: t("A test checks a separate copy. Restoring replaces the current data with the selected backup.", "Ein Test prüft eine getrennte Kopie. Eine Wiederherstellung ersetzt die aktuellen Daten durch den gewählten Stand.") },
+    { id: "settings", label: t("Settings", "Einstellungen"),
+      guide: t("Set up sign-in emails, review a migration and manage access to this database.", "Richte Anmelde-E-Mails ein, prüfe einen Umzug und verwalte den Zugang zur Datenbank.") },
+    { id: "activity", label: t("Activity", "Aktivitäten"),
+      guide: t("See which tasks finished, which are still running and where something went wrong.", "Hier siehst du, was erledigt ist, welche Aufgaben noch laufen und wo etwas schiefging.") },
+  ] as const;
+  const currentTab = tabs.find(item => item.id === search.get("tab")) ?? tabs[0];
+  const tab = currentTab.id;
   const query = useQuery({
     queryKey: ["supabase", id],
-    queryFn: () => api.supabaseInstance(id!),
+    queryFn: () => api.supabaseInstance(id),
     enabled: !!id,
     refetchInterval: 4000,
   });
   const connections = useQuery({
     queryKey: ["supabase-connections"],
-    queryFn: api.supabaseConnections,
+    queryFn: ({ signal }) => api.supabaseConnections(signal),
     refetchInterval: 6000,
   });
   const [confirmation, setConfirmation] = useState(""),
@@ -99,7 +120,7 @@ export function SupabaseInstancePage() {
       action: string;
       backupId?: string;
       confirmation?: string;
-    }) => api.supabaseAction(id!, input),
+    }) => api.supabaseAction(id, input),
     onSuccess: () => {
       setPending(null);
       setConfirmation("");
@@ -127,19 +148,26 @@ export function SupabaseInstancePage() {
       </Alert>
     );
   const instance = query.data.instance,
-    busy = instance.jobs.some((job) =>
-      ["queued", "running"].includes(job.status),
-    ),
     current = instance.jobs.find((job) =>
       ["queued", "running"].includes(job.status),
-    );
+    ),
+    busy = action.isPending || !!current;
+  const canRecover = needsDatabaseStorage(instance.error) &&
+    instance.backups.some((backup) => backup.status === "ready" && backup.version === instance.version);
   const links =
     connections.data?.connections.filter(
       (link) => link.instanceId === instance.id,
     ) ?? [];
-  const ask = (action: string, backupId?: string) => {
+  const apps = connections.isSuccess ? links.map(link => link.projectName) : undefined;
+  const firstApp = connections.isSuccess && !links.length && instance.status === "running";
+  const openApps = (projectId?: string) => {
+    if (projectId) setSearch({ tab: "apps", app: projectId });
+    else setSearch(firstApp ? { tab: "apps", connect: "1" } : { tab: "apps" });
+  };
+  const ask = (operation: string, backupId?: string) => {
+    action.reset();
     setConfirmation("");
-    setPending({ action, ...(backupId ? { backupId } : {}) });
+    setPending({ action: operation, ...(backupId ? { backupId } : {}) });
   };
   const needsName =
     pending && ["restore", "archive", "rotate-keys"].includes(pending.action);
@@ -156,22 +184,26 @@ export function SupabaseInstancePage() {
           : pending?.action === "stop"
             ? t("Pause this instance?", "Diese Instanz pausieren?")
             : pending?.action === "backup"
-              ? t(
-                  "Create a recovery point?",
-                  "Wiederherstellungspunkt erstellen?",
-                )
+              ? t("Create a backup?", "Backup erstellen?")
               : t("Renew the Studio password?", "Studio-Passwort erneuern?");
   return (
     <div className="flex min-w-0 flex-col gap-6">
       <PageIntro
+        mark={<WorkspaceIcon name="database" className="size-11 sm:size-13" />}
         eyebrow={<Link to="/services" className="inline-flex items-center gap-1.5 hover:text-foreground"><ArrowLeft className="size-3.5" aria-hidden="true" />{t("Services", "Dienste")}</Link>}
         title={instance.name}
-        description={new URL(instance.apiUrl).hostname}
+        help={'help' in currentTab ? currentTab.help : undefined}
+        description={<>{currentTab.guide}
+          {expert && <span className="mt-1 block font-mono text-xs">{new URL(instance.apiUrl).hostname}</span>}
+        </>}
         actions={
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             <SupabaseStatus instance={instance} />
-            {instance.status === "running" ? (
-              <Button asChild>
+            {firstApp && tab !== "apps" && (
+              <Button onClick={() => openApps()} disabled={busy}>{t("Connect app", "App verbinden")}</Button>
+            )}
+            {instance.recheckAt ? <Spinner /> : instance.status === "running" ? (
+              <Button asChild variant={firstApp || tab === "apps" ? "outline" : "default"}>
                 <Link
                   to={`/studio/${instance.id}/launch`}
                   target="_blank"
@@ -181,13 +213,19 @@ export function SupabaseInstancePage() {
                   <ExternalLink data-icon="inline-end" />
                 </Link>
               </Button>
+            ) : canRecover && tab !== "backups" ? (
+              <Button disabled={busy} onClick={() => setSearch({ tab: "backups" })}>
+                {t("Review backups", "Backups prüfen")}
+              </Button>
             ) : (
               <Button
-                disabled={busy || action.isPending}
+                disabled={busy}
                 onClick={() => action.mutate({ action: "start" })}
               >
                 {busy && <Spinner />}
-                {t("Start / retry", "Starten / erneut versuchen")}
+                {needsDatabaseStorage(instance.error)
+                  ? t("Retry start", "Start erneut versuchen")
+                  : t("Start / retry", "Starten / erneut versuchen")}
               </Button>
             )}
           </div>
@@ -200,7 +238,7 @@ export function SupabaseInstancePage() {
           </AlertDescription>
         </Alert>
       )}
-      {current && (
+      {current && !(current.operation?.kind === "connection-check" && (tab === "apps" || tab === "overview")) && (
         <Alert>
           <Spinner />
           <AlertTitle>{operationLabel(current, t)}</AlertTitle>
@@ -209,7 +247,17 @@ export function SupabaseInstancePage() {
           </AlertDescription>
         </Alert>
       )}
-      {instance.error && (
+      {instance.recheckAt ? (
+        <Alert role="status">
+          <AlertTitle>{t("Database status temporarily unknown", "Datenbankstatus vorübergehend unklar")}</AlertTitle>
+          <AlertDescription>
+            {t("Access is paused. Shelter checks the services and storage automatically. No restart is needed.",
+               "Der Zugriff pausiert. Shelter prüft Dienste und Speicher automatisch. Du musst nichts neu starten.")}
+            {" "}{t("Next check from", "Nächste Prüfung ab")}{" "}
+            <time dateTime={instance.recheckAt}>{new Date(instance.recheckAt).toLocaleTimeString(locale)}</time>
+          </AlertDescription>
+        </Alert>
+      ) : instance.error && (
         <Alert variant="destructive">
           <AlertTitle>
             {t(
@@ -227,38 +275,16 @@ export function SupabaseInstancePage() {
         onValueChange={(value) => setSearch({ tab: value })}
         className="gap-6"
       >
-        <TabsList variant="line" className="max-w-full overflow-x-auto">
-          <TabsTrigger value="overview">
-            {t("Overview", "Übersicht")}
-          </TabsTrigger>
-          <TabsTrigger value="apps">{t("Apps", "Apps")}</TabsTrigger>
-          <TabsTrigger value="functions">Edge Functions</TabsTrigger>
-          <TabsTrigger value="backups">{t("Backups", "Backups")}</TabsTrigger>
-          <TabsTrigger value="settings">
-            {t("Settings", "Einstellungen")}
-          </TabsTrigger>
-          <TabsTrigger value="activity">
-            {t("Activity", "Aktivitäten")}
-          </TabsTrigger>
-        </TabsList>
+        <SectionTabs label={t("Database sections", "Datenbankbereiche")} items={tabs}
+          selected={tab} onSelect={value => setSearch({ tab: value })} />
         <TabsContent value="overview">
-          <SupabaseOverview instance={instance} connections={links} connectionsReady={connections.isSuccess} navigate={(tab) => setSearch({ tab })} />
+          <SupabaseOverview instance={instance} connections={links} connectionsReady={connections.isSuccess} navigate={(tab, app) => tab === "apps" ? openApps(app) : setSearch({ tab })} />
         </TabsContent>
         <TabsContent value="apps">
           <Card>
-            <CardHeader>
-              <CardTitle>
-                {t("Apps using this instance", "Apps mit dieser Instanz")}
-              </CardTitle>
-              <CardDescription>
-                {t(
-                  "Connect an app, apply its settings and verify the connection.",
-                  "Verbinde eine App, übernimm ihre Einstellungen und prüfe die Verbindung.",
-                )}
-              </CardDescription>
-            </CardHeader>
             <CardContent>
-              <SupabaseConnections instance={instance} />
+              <SupabaseConnections instance={instance} startOpen={firstApp && search.get("connect") === "1"}
+                focusApp={search.get("app")} />
             </CardContent>
           </Card>
         </TabsContent>
@@ -279,7 +305,7 @@ export function SupabaseInstancePage() {
           </Card>
         </TabsContent>
         <TabsContent value="backups">
-          <SupabaseBackups instance={instance} busy={busy} onAction={ask} />
+          <SupabaseBackups instance={instance} apps={apps} busy={busy || !!instance.recheckAt} onAction={ask} />
         </TabsContent>
         <TabsContent value="settings" className="flex max-w-5xl flex-col gap-6">
           <Card>
@@ -300,6 +326,7 @@ export function SupabaseInstancePage() {
               />
             </CardContent>
           </Card>
+          <SupabaseImport instance={instance} busy={busy} key={instance.id}/>
           <Card>
             <CardHeader>
               <CardTitle>
@@ -333,7 +360,7 @@ export function SupabaseInstancePage() {
                     <h3 className="text-sm font-medium">{t("Instance availability", "Verfügbarkeit der Instanz")}</h3>
                     <p className="text-sm text-muted-foreground">{t("Pausing keeps your data. Connected apps are unavailable until you restart.", "Beim Pausieren bleiben deine Daten erhalten. Verbundene Apps sind bis zum Neustart nicht erreichbar.")}</p>
                   </div>
-                  {instance.status === "running" ? (
+                  {instance.status === "running" || instance.recheckAt ? (
                     <Button variant="outline" disabled={busy} onClick={() => ask("stop")}>{t("Pause instance", "Instanz pausieren")}</Button>
                   ) : (
                     <Button variant="outline" disabled={busy} onClick={() => action.mutate({ action: "start" })}>{t("Start instance", "Instanz starten")}</Button>
@@ -344,21 +371,21 @@ export function SupabaseInstancePage() {
                     <h3 className="text-sm font-medium">{t("Studio access", "Studio-Zugang")}</h3>
                     <p className="text-sm text-muted-foreground">{t("Replace the password used for manual Studio sign-in.", "Ersetzt das Passwort für die manuelle Anmeldung im Studio.")}</p>
                   </div>
-                  <Button variant="outline" disabled={busy} onClick={() => ask("rotate")}>{t("Renew Studio password", "Studio-Passwort erneuern")}</Button>
+                  <Button variant="outline" disabled={busy || !!instance.recheckAt} onClick={() => ask("rotate")}>{t("Renew Studio password", "Studio-Passwort erneuern")}</Button>
                 </div>
                 <div className="flex flex-col gap-3 py-5 sm:flex-row sm:items-center sm:justify-between">
                   <div className="flex min-w-0 flex-col gap-1">
                     <h3 className="text-sm font-medium">{t("API keys", "API-Schlüssel")}</h3>
                     <p className="text-sm text-muted-foreground">{t("Existing keys stop working. Connected apps need to be updated.", "Bisherige Schlüssel werden ungültig. Verbundene Apps müssen aktualisiert werden.")}</p>
                   </div>
-                  <Button variant="outline" disabled={busy} onClick={() => ask("rotate-keys")}>{t("Renew API keys", "API-Schlüssel erneuern")}</Button>
+                  <Button variant="outline" disabled={busy || !!instance.recheckAt} onClick={() => ask("rotate-keys")}>{t("Renew API keys", "API-Schlüssel erneuern")}</Button>
                 </div>
                 <div className="flex flex-col gap-3 pt-5 sm:flex-row sm:items-center sm:justify-between">
                   <div className="flex min-w-0 flex-col gap-1">
                     <h3 className="text-sm font-medium">{t("Archive instance", "Instanz archivieren")}</h3>
                     <p className="text-sm text-muted-foreground">{t("Stop this instance and disconnect its apps. Data and backups are retained.", "Stoppt die Instanz und trennt ihre Apps. Daten und Backups bleiben erhalten.")}</p>
                   </div>
-                  <Button variant="destructive" disabled={busy || instance.status === "archived"} onClick={() => ask("archive")}>{t("Archive instance", "Instanz archivieren")}</Button>
+                  <Button variant="destructive" disabled={busy || !!instance.recheckAt || instance.status === "archived"} onClick={() => ask("archive")}>{t("Archive instance", "Instanz archivieren")}</Button>
                 </div>
               </div>
               <p className="mt-6 text-xs text-muted-foreground">{instance.version}</p>
@@ -401,8 +428,8 @@ export function SupabaseInstancePage() {
             <DialogDescription>
               {pending?.action === "restore"
                 ? t(
-                    "This replaces current database, files and functions with the selected backup. Apps will be interrupted and may need updated keys. Previous data volumes are retained.",
-                    "Aktuelle Datenbank, Dateien und Funktionen werden durch das gewählte Backup ersetzt. Apps werden unterbrochen und benötigen eventuell aktualisierte Schlüssel. Bisherige Datenvolumes bleiben erhalten.",
+                    "This replaces the database, files and functions. Connected apps will be interrupted and may need new keys. Shelter keeps any previous data on the server.",
+                    "Das Backup ersetzt Datenbank, Dateien und Funktionen. Verbundene Apps verlieren kurz den Zugriff und brauchen eventuell neue Schlüssel. Vorhandene Daten bleiben separat erhalten.",
                   )
                 : pending?.action === "archive"
                   ? t(
@@ -420,9 +447,9 @@ export function SupabaseInstancePage() {
                           "Verbundene Apps können bis zum erneuten Start nicht auf ihre Datenbank zugreifen.",
                         )
                       : pending?.action === "backup"
-                        ? t(
-                            "The instance pauses briefly while its data is copied. Connected apps may be temporarily unavailable.",
-                            "Die Instanz pausiert kurz während der Datenkopie. Verbundene Apps können vorübergehend nicht erreichbar sein.",
+                        ? instance.status === "stopped" ? t("The database will stay paused.", "Die Datenbank bleibt pausiert.") : t(
+                            "The database pauses while its data is copied. Connected apps may be temporarily unavailable.",
+                            "Die Datenbank pausiert während der Datenkopie. Verbundene Apps können vorübergehend nicht erreichbar sein.",
                           )
                         : t(
                             "Existing manual Studio credentials will stop working.",
@@ -430,20 +457,25 @@ export function SupabaseInstancePage() {
                           )}
             </DialogDescription>
           </DialogHeader>
+          {pending?.action === "backup" && instance.status !== "stopped" && (
+            <BackupImpact instance={instance} apps={apps} />
+          )}
           {chosenBackup && (
             <p className="text-sm">
-              {t("Recovery point:", "Wiederherstellungspunkt:")}{" "}
-              {new Date(chosenBackup.createdAt).toLocaleString(locale)}
+              <span className="block text-muted-foreground">{t("Recovery point", "Wiederherstellungspunkt")}</span>
+              <time className="font-medium" dateTime={chosenBackup.createdAt}>
+                {new Date(chosenBackup.createdAt).toLocaleString(locale)}
+              </time>
+              {!chosenBackup.verification?.coverage && <span className="mt-2 block text-muted-foreground">
+                {t("Shelter first tests an isolated copy. If the test fails, the current database stays in place.","Shelter prüft zuerst eine isolierte Kopie. Schlägt der Test fehl, bleibt die aktuelle Datenbank bestehen.")}
+              </span>}
             </p>
           )}
           {needsName && (
             <Field>
-              <FieldLabel htmlFor="confirm-instance">
-                {t(
-                  "Type the instance name to confirm",
-                  "Instanznamen zur Bestätigung eingeben",
-                )}
-                : {instance.name}
+              <FieldLabel htmlFor="confirm-instance" className="block max-w-full [overflow-wrap:anywhere]">
+                {t("Enter", "Gib zur Bestätigung")} <strong>“{instance.name}”</strong>{" "}
+                {t("to confirm", "ein")}
               </FieldLabel>
               <Input
                 id="confirm-instance"
@@ -464,15 +496,20 @@ export function SupabaseInstancePage() {
             <Button
               variant="outline"
               disabled={action.isPending}
-              onClick={() => setPending(null)}
+              onClick={() => {
+                setPending(null);
+                setConfirmation("");
+                action.reset();
+              }}
             >
               {t("Cancel", "Abbrechen")}
             </Button>
             <Button
               variant={needsName ? "destructive" : "default"}
               disabled={
-                action.isPending ||
                 busy ||
+                (pending?.action === "restore" && (chosenBackup?.status !== "ready" ||
+                  chosenBackup.version !== instance.version || instance.status === "archived")) ||
                 Boolean(needsName && confirmation !== instance.name)
               }
               onClick={() => {

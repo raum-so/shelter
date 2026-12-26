@@ -4,6 +4,8 @@ import { agentDeployment, allowAgentRead, cleanAgentLogs } from "../services/age
 import { isAgent } from "../services/agent-access.js";
 import type { FastifyInstance } from "fastify";
 import type { Database } from "../lib/database.js";
+import {deploymentProgress} from "../services/worker-progress.js";
+import {rollbackReview} from "../services/rollback-review.js";
 import { presentDeployment } from "../lib/presenters.js";
 import { requireScopedAuth, requireScopedMutation } from "../services/auth.js";
 
@@ -14,7 +16,12 @@ export function registerDeploymentRoutes(app: FastifyInstance, database: Databas
     const deployment = database.getDeployment(request.params.id);
     if (!deployment) return reply.code(404).send({ error: "Deployment nicht gefunden", code: "NOT_FOUND" });
     const view = presentDeployment(deployment);
-    return { deployment: isAgent(request) ? agentDeployment(view) : view };
+    reply.header("cache-control","private, no-store");
+    return { deployment: {
+      ...(isAgent(request)?agentDeployment(view):view),
+      progress:deploymentProgress(database,deployment),
+      ...(request.auth?.kind==="session"?{rollbackReview:rollbackReview(database,deployment)}:{})
+    } };
   });
 
   app.get<{ Params: { id: string }; Querystring: { after?: string } }>("/api/deployments/:id/logs", { preHandler: allowAgentRead(database, "deployment") }, async (request, reply) => {

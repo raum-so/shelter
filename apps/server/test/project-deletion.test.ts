@@ -492,7 +492,7 @@ describe("project deletion worker", () => {
       host: "localhost:7080"
     };
 
-    const containerId = "aaaaaaaaaaaa";
+    const containerId = "a".repeat(64);
     const imageId = "bbbbbbbbbbbb";
     let containerPresent = true;
     let imageDeleteAttempts = 0;
@@ -508,6 +508,7 @@ describe("project deletion worker", () => {
       if (args[0] === "inspect" && args.some((value) => value.includes('"name"'))) {
         return {
           stdout: JSON.stringify({
+            id: containerId,
             name: "/portsmith-app-worker-partial",
             image: "portsmith/worker-partial:ready",
             labels: { "portsmith.managed": "true", "portsmith.project": row.id }
@@ -636,7 +637,7 @@ describe("project deletion worker", () => {
       fs.writeFileSync(path.join(workspace, "temporary"), "data");
     }
 
-    const ownedContainer = "111111111111";
+    const ownedContainer = "1".repeat(64);
     const foreignContainer = "ffffffffffff";
     const readyImage = "222222222222";
     const failedImage = "333333333333";
@@ -656,6 +657,7 @@ describe("project deletion worker", () => {
       if (args[0] === "inspect" && args.some((value) => value.includes('"name"'))) {
         return {
           stdout: JSON.stringify({
+            id: ownedContainer,
             name: "/portsmith-app-cleanup-one",
             image: "portsmith/cleanup-one:ready",
             labels: { "portsmith.managed": "true", "portsmith.project": first.id }
@@ -715,7 +717,7 @@ describe("project deletion worker", () => {
     const { config, database } = context();
     const victim = project("prj_delete_victim", "Delete Victim");
     database.createProject(victim);
-    const attackerContainer = "c".repeat(12);
+    const attackerContainer = "c".repeat(64);
     const calls: string[][] = [];
     const command = vi.fn<ProjectDeletionCommandRunner>(async (_binary, args) => {
       calls.push([...args]);
@@ -726,6 +728,7 @@ describe("project deletion worker", () => {
       if (args[0] === "inspect" && args.some((value) => value.includes('"name"'))) {
         return {
           stdout: JSON.stringify({
+            id: attackerContainer,
             name: "/shelter-run-attacker",
             image: "shelter/attacker:latest",
             labels: {
@@ -752,6 +755,37 @@ describe("project deletion worker", () => {
 
     expect(database.getProjectForDeletion(victim.id)).toBeUndefined();
     expect(calls.some((args) => args[0] === "rm" && args.at(-1) === attackerContainer)).toBe(false);
+  });
+
+  it("only removes a stored runtime name after verifying the current owner and resolving an immutable ID",async()=>{
+    const {config,database}=context();
+    const row=project("prj_reused","Reused");
+    database.createProject(row);
+    const old="shelter-run-reused-before";
+    const owned="shelter-run-reused-after";
+    for(const [id,name] of [["dep_before",old],["dep_after",owned]] as const) {
+      database.createDeployment(deployment(id,row.id,"failed",{ runtime_container:name }));
+    }
+    const removed:string[]=[];
+    const command:ProjectDeletionCommandRunner=async(_binary,args)=>{
+      if(args[0]==="inspect"){
+        const name = args.at(-1)!;
+        if(name!==old && name!==owned) return {exitCode:1,stdout:"",stderr:"Error: No such container: missing"};
+        return {exitCode:0,stderr:"",stdout:JSON.stringify({
+          id:(name===old?"a":"b").repeat(64),name:"/"+name,image:"shelter/reused:test",
+          labels:{"shelter.project":name===old?"prj_other":row.id,"shelter.managed":"true"}
+        })};
+      }
+      if(args[0]==="rm")removed.push(args.at(-1)!);
+      if(args[0]==="network" && args[1]==="inspect")
+        return {stdout:"",stderr:"Error response from daemon: network "+args.at(-1)+" not found",exitCode:1};
+      return {exitCode:0,stdout:"",stderr:""};
+    };
+    expect(database.prepareProjectDeletion(row.id,row.name).kind).toBe("started");
+    expect(database.queueProjectDeletion(row.id)).toBe(true);
+    await new ProjectDeletionWorker(config,database,command).processNext();
+    expect(removed).toEqual(["b".repeat(64)]);
+    expect(database.getProjectForDeletion(row.id)).toBeUndefined();
   });
 
   it("keeps deletion retryable when a managed image cannot be inspected safely", async () => {

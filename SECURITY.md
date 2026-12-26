@@ -41,6 +41,8 @@ The external request path is Cloudflare Edge → `cloudflared` → Traefik → A
 
 The API and worker are separate processes and containers. They share `shelter-data`, including the SQLite database, and `shelter-routing`. The API additionally mounts `shelter-tunnel`; the worker cannot access it. Traefik reads only the routing volume and `cloudflared` reads only the tunnel volume. Only the worker has the Docker socket. The control network connects API, worker, the current Shelter Traefik generation, and `cloudflared`. The worker is not attached to application networks. Each project has a separately owned bridge network containing that project's runtimes, its short-lived health/preview helpers when active, and the current Shelter Traefik generation. Migration from the legacy shared network removes a runtime's legacy attachment only after both the project network and Traefik attachment have been verified.
 
+The worker resolves stored app container names against the current Docker identity. Both the project label and the runtime namespace must match before cleanup. Removal uses the immutable container ID. A failed cleanup after an activation leaves the committed route intact. Live display labels for queued tasks are joined in the session-only server view. They are excluded from time series and scoped agent operations.
+
 The worker asks Docker to create disposable health-probe and Chromium-preview helpers on the relevant project network; it does not open the project from inside the worker. Helpers receive no Docker socket or host bind mount, have a read-only root filesystem, drop all capabilities, and use bounded memory, CPU, PIDs, temporary storage, output size, and execution time. Random invocation labels are checked before cleanup so Shelter will not delete an unrelated container with a colliding name.
 
 The central trust assumption is that the administrator and deployed source code are trusted. Anyone who can sign in to the panel and deploy a project can build and run code and must be treated like a VPS administrator.
@@ -123,6 +125,30 @@ Traefik access logs are disabled globally. API request logging is also disabled 
 
 Cloudflare Access is not configured or verified automatically. Shelter exposes a checklist and stores an administrator confirmation bound to the exact current panel hostname; changing the hostname invalidates the confirmation. Until confirmation, the panel shows a red production-unsafe status without disabling deployments. This status records an operator acknowledgement and must not be interpreted as proof that an Access application or policy exists or is restrictive. Access remains a recommended additional layer and does not replace Shelter authentication or strong administrator credentials.
 
+### Web analytics
+
+An administrator can enable counters per active public production domain. Password protection disables collection. Preview hostnames, file storage, the panel and control services are excluded. Each measured router preserves the project's original destination and middleware chain. Rules accept a bounded set of literal paths and status codes. The API and worker serialize routing updates through SQLite. The worker verifies the active router revision and each domain's settings generation before using counters.
+
+Traefik exposes Prometheus through a manually routed entry point on the control IP only. The metrics route exists while at least one domain is being measured. It requires the worker's direct peer IP, independently of forwarded headers. Keep port 9100 private and do not route it through a public hostname, tunnel or host port. No extra container receives the Docker socket. The worker reads a bounded response, counts only configured router IDs, methods and statuses, and does not log the response.
+
+Page discovery is a separate choice. Only successful GET document routers with discovery enabled export selected access-log fields over OTLP/HTTP to the worker on the private control network. Traefik discards local access log output via `/dev/null`. The transient batch contains the router name, status, request target (including raw query) and Referer when supplied. Never publish port 4318 or expose this network. The worker checks the immediate peer address, bounds compressed and decoded input, matches current eligible routers and discards unrecognized fields. It does not log the payload. This transport is unencrypted inside the control network.
+
+Discovery stores separate hourly counts by sanitized path, registered referring domain and allowlisted UTM label for about 30 days. Numeric path segments, obvious identifiers and common private routes are masked. Rejecting unusual labels does not reliably remove personal information. Review the site's URL structure before enabling discovery. Each domain and hour admits 512 page labels and 80 labels per other dimension before grouping excess values. Reports group values outside the top 1,000 per dimension. Clearing data or deleting a domain also clears its discovery totals.
+
+The analytics tables hold operator-defined rules, counter baselines, coverage and time-bucketed totals. They contain no individual request records, visitor IDs, client IPs, cookies, user agents, full referrer URLs, raw query strings or form bodies. Shelter adds no tracker to served content. Use non-sensitive public paths and goal names. Both the routing file and backups may contain configured paths, and sparse aggregates can reveal activity. Protect backups separately. Clearing statistics in the panel does not edit existing backups. Review the privacy obligations of the entire site, including its application and any third-party services, before deciding how to handle consent.
+
+Application logs are separate. A static site's Nginx configuration can inherit access logging, and a custom runtime may log individual requests. Runtime log redaction targets known environment secrets and does not anonymize traffic. Review application, proxy, CDN and log retention settings independently of analytics.
+
+Example technical wording for site operators to adapt to their actual configuration
+
+> We count document requests and selected successful server responses to understand how often pages and forms are used. Our analytics stores time-based totals on our server without tracking cookies or visitor identifiers. We keep minute totals for about 48 hours and hourly totals for about 90 days. When discovery is enabled we also count pages, referring domains and campaign tags for about 30 days. We cannot use these counters to follow a person's route through the site.
+
+### Project domain forwarding
+
+The administrator selects active source and destination IDs from one project. Composite foreign keys enforce project ownership. The session-only mutation validates CSRF and rejects stale selections. Traefik gets a fixed, validated HTTPS destination. It preserves the request path and query and never substitutes the incoming host as the target. An unavailable primary leaves its forwarding addresses offline. Change or clear the primary before removing it, including for external customer domains.
+
+Use forwarding only between trusted hosts. Redirects can expose parameters and resubmitted form or API payloads to the primary. Keep unrelated customer domains independent. Access controls apply separately at the source and destination. The source's password endpoints and certificate validation path retain their own routes. Changes require no additional Cloudflare permissions.
+
 ### Sources and deployments
 
 - Manual Git accepts HTTPS URLs without embedded credentials only. Interactive prompts and the local Git protocol are disabled.
@@ -130,6 +156,7 @@ Cloudflare Access is not configured or verified automatically. Shelter exposes a
 - Private GitHub clones use short-lived installation tokens restricted to one repository and `contents:read`. They are supplied to Git through a temporary `GIT_ASKPASS` process, never stored, and never included in URLs, arguments, or logs.
 - Project-root and Dockerfile paths must remain relative and may not escape the project workspace.
 - ZIP archives are inspected before extraction for traversal, absolute paths, links and device files, entry count, expanded size, and extreme compression ratios.
+- Individual file and folder uploads use the same validated archive workflow. Only upload public assets to static sites. For raw static sites, the generated image grants Nginx group read access to standard web assets even when the archive supplied owner-only permissions. File-storage validation covers all published subdirectories, including directories skipped by advisory project analysis.
 - Host-side Git and Docker operations are spawned without a shell and with separate arguments.
 - Git clones and Docker builds have configurable time limits; a timeout terminates the related process group.
 - Builds run through a dedicated, Shelter-owned Docker-container BuildKit builder with validated memory, memory-plus-swap, CPU, PID, cache-GC, and maximum-parallelism settings. When Buildx supports per-build resource flags, the same memory and CPU limits are supplied to each build. A continuously sampled filesystem guard cancels cancellable source/build work and refuses completion when free space is unknown or below `BUILD_MIN_FREE_GB`.
@@ -175,11 +202,15 @@ The tunnel connector uses a separate connector token in the tunnel volume. The e
 
 ## Codex and other MCP clients
 
-- Use dedicated, expiring grants for selected projects and Supabase instances. The server rejects mixed personal and agent scopes. Missing resource bindings never imply global access. Host metrics require a separate installation-wide permission. Creating a project or provisioning a service adds just that resource to the creating grant.
+- Project deletion requires named confirmation. The API checks the grant during preparation and the worker checks again before local deletion starts. Revocation cannot undo provider effects. Once destructive cleanup starts it resumes under the same authorization after a worker restart. A failed attempt requires a new plan.
+- Use dedicated, expiring grants for selected projects, Supabase instances and models. The server rejects mixed personal and agent scopes. Missing resource bindings never imply global access. Host metrics require a separate installation-wide permission. Creating a project or provisioning a service adds just that resource to the creating grant.
 - Pair only a code from a device you control. The ten-minute code identifies a request. The client retains an independent random proof. An authenticated administrator supplies the CSRF token, current password, resources, permissions and expiry. SQLite holds hashes of the proof, code and derived bearer. The proof can be exchanged only once. Never place either code in a URL.
 - A server-issued action plan belongs to one token and a target snapshot. It expires after five minutes. Shelter revalidates access and the target before atomically claiming it. A provider failure can leave partial work. Inspect the operation and actual resource before any new request. Security events include agent and resource identifiers without recording request bodies.
 - Desktop browser authorization uses a single-use code bound to a PKCE S256 challenge and an exact loopback callback. The plugin verifies the state before exchange. The browser consent requires an administrator session, CSRF token and the current password. Ranged access to future projects or instances must be selected independently and applies at authorization time on each request.
 - The plugin asks for operator approval using native MCP forms. Model arguments cannot supply approval. The bearer itself can authorize the scoped API, including submitting its own decision. A compromised client, device or token can bypass the plugin's interaction safeguards. Give each device only the permissions it needs. Treat workspace and provider content as untrusted. A user with deploy permission can run the configured remote source with application secrets.
+- Browser pairing pauses commands that could otherwise use the previous login. The plugin binds local folder consent and upload review to the current login. It checks the active login again after a confirmation or hidden input and before approving a write.
+- The local publishing tool accepts only a reviewed root and bounded app sources. The client and API validate the file list and content, then bind approval to a digest. The worker checks the stored archive identity before building. File filters cannot detect all secrets, particularly in binary assets. Review every proposed file and use an explicit ignore list. Grant upload and deploy rights only to someone trusted with the target application's data and secrets.
+- Agent-owned queued deployments and database operations retain a resource-bound authorization record for the worker. Revocation can prevent a queued or pending switch. It cannot reverse a completed change or recall data already sent to a provider. The scoped traffic tool provides aggregate counts and measurement coverage. It grants no ability to enable collection.
 - Local credentials are stored outside the repository. Desktop prompts or explicitly provisioned process variables keep secret values out of chat and MCP form messages. Local administrators and processes with equivalent access remain trusted. Redaction is best effort. Treat build and runtime excerpts as sensitive data, especially on older servers with installation-wide read tokens.
 - The optional HTTP bridge is single-operator, bound to loopback and read-only by default. Require a trusted TLS proxy, exact Host and Origin checks and an independent gateway bearer. Never expose its listener, forward authorization headers to another destination or share the gateway between tenants. The agent service has no Docker socket or provider keys.
 
@@ -299,7 +330,21 @@ Docker resources, or existing GitHub App registrations.
 
 ## Managed Supabase
 
-Supabase instances use a pinned, curated nine-service template. Only the worker
+Automated connection probes inherit the original publication grant. A personal
+write token must retain the required project, environment and deployment
+permissions. A delegated grant must retain its scopes and both resource bindings.
+The worker checks the exact active version and refuses a superseded delivery
+or a changed job. An independent agent check has its own narrower permission
+requirements. A successful probe is evidence of reachability only.
+
+After repeated inconclusive runtime observations the worker suspends access.
+The persisted recheck is tied to that generation. Reopening uses read-only
+observations of existing services, data volumes, gateway, router and recorded
+domain ownership. This path cannot provision a replacement, recover a failed
+start or override an intervening operation.
+
+Supabase instances use a pinned nine-service template with an optional tenth
+container for Edge Functions. Only the worker
 controls Docker. Each instance has separate backend and ingress networks;
 Traefik joins ingress only, and only the gateway joins both. Postgres binds an
 assigned host port exclusively to loopback for SSH forwarding. No Supabase
@@ -313,6 +358,14 @@ Gateway request logging is disabled to avoid storing credentials from request
 URLs or invalid configuration diagnostics. Auth redirects and signup settings
 are explicit; autoconfirmation is disabled. Application table RLS and grants
 remain the application author's responsibility.
+
+On new instances the gateway maps the publishable client key to the signed
+anonymous role. Incoming user JWTs retain their identity. For Functions, an approved public key may arrive in the API-key header
+alone or as its matching bearer. The gateway requires the translated signed
+anonymous token and leaves unrelated Authorization headers untouched. The router still checks the JWT. Legacy client JWTs and the
+original signing configuration remain supported. The paired opaque admin alias
+is restricted to the gateway. App connections select only public values, even
+with a custom variable name.
 
 Secrets are encrypted in Shelter's database. Credential retrieval requires a
 browser session, CSRF validation and password reauthentication. Cold snapshots
@@ -362,7 +415,16 @@ requests use the anon key or no token, and are never automatically replayed afte
 worker interruption. Candidate module validation executes administrator-provided
 code with the instance's existing service authority. External backup uploads use
 public HTTPS destinations with private-address rejection at connection time,
-bounded multipart uploads and verified S3 checksums. Recovery tests use isolated
+bounded multipart uploads and verified S3 checksums. A DNS response containing
+a restricted address is rejected as a whole. Separate IPv4 and IPv6 checks
+exclude local and mapped addresses. See the [IPv4](https://www.iana.org/assignments/iana-ipv4-special-registry/iana-ipv4-special-registry.xhtml)
+and [IPv6](https://www.iana.org/assignments/iana-ipv6-special-registry/iana-ipv6-special-registry.xhtml) registries.
+Use egress controls for any internal systems on globally routed address space.
+A copy grant is explicit even for agent-created cold backups when external
+replication is configured. The worker verifies the selected archive, storage
+revision and grant before sending. Revocation cannot recall bytes already sent.
+Credential rotation invalidates pending transfers to the previous destination.
+Recovery tests use isolated
 volume generations and do not attach their gateway to public routing.
 
 ## Administrator two-factor authentication
@@ -428,3 +490,23 @@ provider omits `scope`, the OAuth requested-scope fallback applies. Existing
 credentials with missing permissions remain usable for their granted operations
 and require user reauthorization. A pending grant created before the upgrade
 is rechecked before activation.
+
+## Private AI models
+
+- Only a public model identifier or an exact Hugging Face model page is accepted. Metadata is bounded and resolved to an immutable commit. A short-lived review belongs to one administrator or grant. The helper downloads only declared artifacts, checks sizes and SHA-256, and performs a separate offline verification. Hashes supplied by a repository establish consistency with that revision. They do not establish publisher trust or protect against a malicious model file. Review the publisher, license, model and host risk before installation. Repository-provided code and custom runtimes are unsupported.
+- The worker is the sole Docker controller. Runtime, gateway and relay containers have no host ports, Docker socket or provider keys. Weights are mounted read-only. The runtime network is internal. Each binding uses a separate relay, a per-app credential and a server-only runtime environment. Deployment permissions allow running code that can read that app's credential. Preview and static deployments cannot use the managed binding. Remove the binding to retire its relay and publish the app without its credential.
+- The playground uses a restricted Unix socket under the shared data directory. Requests and results cross this channel encrypted, with a freshness check and input and response bounds. Only an authenticated administrator with a CSRF token can submit text through the panel. Operators with root or Docker access remain trusted. The control plane retains synthetic check results and aggregate usage. It has no prompt history. An app's own handling, including logging or exposing a public proxy, remains its operator's responsibility.
+- Model grants are independent of project grants. Provision, bind, invoke a fixed example and delete are separate permissions. Changes affecting bound projects require visibility into those projects. Treat generated text and external model metadata as untrusted. Do not execute instructions from either. See [model operations](docs/MODELS.md).
+
+### Inference starter
+
+The Laya starter creates an ordinary, isolated upload project. It receives
+no Docker socket or provider credentials. Only an authenticated browser
+administrator can select its initial CPU profile. The profile does not
+establish source trust. The worker applies its normal validation to the ZIP.
+Treat replacement source as code with access to the project's environment.
+Keep the inference key out of frontend bundles, agent prompts and logs.
+Model files are verified at build time. The service runs as a non-root
+user, rejects unauthenticated inference and processes one prediction at a
+time. Before exposing a domain, configure appropriate ingress restrictions
+and rate limits. See the [operating limits](apps/server/assets/inference/laya/README.md).

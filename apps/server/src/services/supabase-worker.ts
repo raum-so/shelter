@@ -1,5 +1,8 @@
-import { sampleSupabaseNetworks } from "./supabase-readiness.js";
-import { SupabaseBackupPolicy } from "./supabase-backup-policy.js";
+import { CommandTimeoutError } from "../lib/command.js";
+import { authorizeBackupUpload, authorizeDatabaseJob } from "./agent-worker.js";
+import { HttpError } from "../lib/errors.js";
+import { runningSupabaseCount, sampleSupabaseNetworks } from "./supabase-readiness.js";
+import { SupabaseBackupError, SupabaseBackupPolicy } from "./supabase-backup-policy.js";
 import {
   SupabaseOperations,
   SupabaseOperationError,
@@ -22,12 +25,13 @@ import {
 } from "./supabase-store.js";
 import {
   supabaseServices,
-  createSupabaseSecrets,
+  rotateSupabaseKeys,
   type SupabaseSecrets,
 } from "./supabase-template.js";
 import {
   SupabaseRuntime,
   SupabaseNetworkCapacityError,
+  SupabaseServiceError,
   type SupabaseCommand,
 } from "./supabase-runtime.js";
 import {
@@ -42,6 +46,7 @@ export class SupabaseWorker {
   private readonly runtime: SupabaseRuntime;
   private readonly cloudflare: CloudflareService;
   private lastReconcile = 0;
+  private readonly missingSamples = new Map<string, string>();
   private lastCapacitySample = 0;
   constructor(
     private readonly config: AppConfig,
@@ -50,14 +55,47 @@ export class SupabaseWorker {
   ) {
     this.store = new SupabaseStore(database);
     this.connections = new SupabaseConnections(config, database);
-    this.runtime = new SupabaseRuntime(config, command);
+    this.runtime = new SupabaseRuntime(config, command, database);
     this.cloudflare = new CloudflareService(config, database);
   }
+  private removeInterruptedArchives() {
+    // A crash can leave a decrypted archive behind. Clean only known temporary
+    // names derived from our own restore jobs, before considering a retry.
+    const root=path.join(this.config.DATA_DIR,"supabase-backups");
+    if(!fs.existsSync(root) || !fs.lstatSync(root).isDirectory())return;
+    for(const instance of this.store.list()) {
+      if(!/^sb_[a-f0-9]{32}$/.test(instance.id))continue;
+      const dir=path.join(root,instance.id);
+      if(!fs.existsSync(dir) || !fs.lstatSync(dir).isDirectory())continue;
+      for(const entry of fs.readdirSync(dir,{withFileTypes:true})) {
+        if(!entry.isFile())continue;
+        const snapshot=/^(sbb_[a-f0-9]{32})\.tmp$/.exec(entry.name);
+        if(snapshot) {
+          const owned=this.database.sqlite.prepare(`
+            SELECT 1 FROM supabase_jobs j JOIN supabase_backups b ON b.instance_id=j.instance_id
+            WHERE j.id=? AND b.id=? AND j.instance_id=? AND j.action='backup'
+          `).get(snapshot[1]!.replace(/^sbb_/,"sbj_"),snapshot[1],instance.id);
+          if(owned)fs.rmSync(path.join(dir,entry.name),{force:true});
+          continue;
+        }
+        const match=/^(sbb_[a-f0-9]{32})\.enc\.(sbj_[a-f0-9]{32})\.(verify|tmp)$/.exec(entry.name);
+        if(!match)continue;
+        const owned=this.database.sqlite.prepare(`
+          SELECT 1 FROM supabase_jobs j JOIN supabase_backups b ON b.instance_id=j.instance_id
+          LEFT JOIN supabase_operations o ON o.job_id=j.id WHERE j.id=? AND b.id=? AND j.instance_id=?
+            AND (o.kind='backup-verify' OR (j.action='restore' AND j.backup_id=b.id))
+        `).get(match[2],match[1],instance.id);
+        if(owned)fs.rmSync(path.join(dir,entry.name),{force:true});
+      }
+    }
+  }
   async recover() {
+    this.removeInterruptedArchives();
     const verificationCandidates = (
       this.database.sqlite
         .prepare(
-          "SELECT j.id,j.instance_id FROM supabase_jobs j JOIN supabase_operations o ON o.job_id=j.id WHERE o.kind='backup-verify' AND j.status IN ('running','queued','failed')",
+          `SELECT j.id,j.instance_id FROM supabase_verification_cleanup c JOIN supabase_jobs j ON j.id=c.job_id
+            WHERE NOT EXISTS (SELECT 1 FROM supabase_instances i WHERE i.id=replace(j.id,'sbj_','sb_'))`,
         )
         .all() as { id: string; instance_id: string }[]
     ).map((job) => ({
@@ -73,6 +111,8 @@ export class SupabaseWorker {
       await this.runtime.stop(candidate, true);
       await this.runtime.discardVolumes(candidate);
       await this.runtime.discardNetworks(candidate);
+      this.database.sqlite.prepare("DELETE FROM supabase_verification_cleanup WHERE job_id=?")
+        .run(candidate.id.replace(/^sb_/,"sbj_"));
     }
     // Remove only the worker's generated private temporary directories.
     for (const entry of fs.readdirSync(this.config.DATA_DIR))
@@ -146,7 +186,22 @@ export class SupabaseWorker {
         )
         .run(job.id, value);
     };
+    const authorized=(start=false)=>{
+      try {
+        authorizeDatabaseJob(this.database,job,this.connections,start);
+        instance=this.store.get(job.instance_id);
+        return true;
+      } catch(error) {
+        const code=error instanceof HttpError?error.code:"ACCESS_EXPIRED";
+        if(instance.status==="queued")this.store.update(instance.id,{status:"error",error:code});
+        phase("failed");
+        this.store.finish(job,code);
+        this.connections.reconcile();
+        return false;
+      }
+    };
     try {
+      if(!authorized())return true;
       if (operation) {
         const result = await new SupabaseOperations(
           this.config,
@@ -159,9 +214,83 @@ export class SupabaseWorker {
         return true;
       }
       phase("checking");
+      if (job.action === "restore" && instance.generation !== job.id.replace(/^sbj_/,"gen_") &&
+          !this.store.backupCheck(job.backup_id!)?.coverage) {
+        try {
+          // Keep the live routes in place until the selected archive has passed a full isolated test.
+          await new SupabaseOperations(this.config,this.database,this.runtime)
+            .verifyBackup(instance,job,job.backup_id!,phase);
+        } catch (error) {
+          phase("failed");
+          this.store.finish(job,error instanceof SupabaseOperationError ? error.code : "BACKUP_VERIFY_FAILED");
+          return true;
+        }
+      }
+      if (job.action === "backup" && instance.status !== "provisioning") {
+        const archive = this.backupFor(job);
+        if (archive?.status === "ready" && instance.status === (job.resume_running ? "running" : "stopped")) {
+          // A restart after the database resumed only needs to finish the copy.
+          phase("uploading");
+          await this.finishBackupJob(job);
+          phase("complete");
+          this.store.finish(job);
+          this.connections.reconcile();
+          return true;
+        }
+      }
+      // Reject a queued backup that has already missed its window before
+      // probing Docker, then check the clock again just before pausing service.
+      if (job.action === "backup" && !this.maintenanceAllowed(job, false)) {
+        phase("failed");
+        this.store.finish(job, "BACKUP_WINDOW_MISSED");
+        return true;
+      }
+      if (["start", "rotate", "rotate-keys", "backup"].includes(job.action)) {
+        // Check before withdrawing routes, removing Auth or rotating credentials.
+        // The snapshot repeats the check once the database has stopped.
+        try {
+          await this.runtime.checkDataVolumes(instance, job.action === "backup");
+        } catch (error) {
+          const code = error instanceof SupabaseServiceError ? error.code : "SUPABASE_STATUS_UNAVAILABLE";
+          phase("failed");
+          if (instance.status !== "running" && job.action === "start")
+            this.store.update(instance.id, { status: "error", error: code });
+          this.store.finish(job, code);
+          this.connections.reconcile();
+          return true;
+        }
+      }
+      const settings = JSON.parse(instance.settings_json) as SupabaseSettings;
+      const start = job.action === "start" && !settings.smtpPending && !settings.authSettingsPending;
+      const restore = job.action === "restore" && instance.generation !== job.id.replace(/^sbj_/,"gen_");
+      if (start || restore || job.action === "backup") {
+        try {
+          if (start || restore)
+            await this.runtime.preflight(instance, runningSupabaseCount(this.database,instance.id)+1);
+          if (restore || (job.action === "backup" && !this.backupFor(job)?.sha256))
+            await this.runtime.diskBudget(20 * 1024 ** 3);
+          if (job.action === "backup" && instance.status !== "provisioning" &&
+              (this.store.backupIntent(job.id) ?? null) !== this.store.storageRevision(instance.id))
+            throw new SupabaseBackupError("BACKUP_DESTINATION_CHANGED");
+        } catch (error) {
+          if (instance.status === "provisioning" && (restore || job.action === "backup")) throw error;
+          const code = error instanceof SupabaseServiceError || error instanceof SupabaseBackupError ? error.code : "CAPACITY_CHECK_FAILED";
+          phase("failed");
+          if (start && instance.status !== "running")
+            this.store.update(instance.id,{status:"error",error:code});
+          this.store.finish(job, code);
+          this.connections.reconcile();
+          return true;
+        }
+      }
+      if(!authorized(true))return true;
+      if(job.action==="backup" && !this.maintenanceAllowed(job, true)) {
+        phase("failed");
+        this.store.finish(job,"BACKUP_WINDOW_MISSED");
+        return true;
+      }
       this.store.update(instance.id, { status: "provisioning", error: null });
       reconcileRouting(this.config, this.database);
-      const settings = JSON.parse(instance.settings_json) as SupabaseSettings;
       if (
         job.action === "start" &&
         (settings.smtpPending || settings.authSettingsPending)
@@ -190,10 +319,6 @@ export class SupabaseWorker {
           settings_json: JSON.stringify(settings),
         });
       } else if (job.action === "start") {
-        await this.runtime.preflight(
-          instance,
-          this.store.list().filter((i) => i.status !== "archived").length,
-        );
         const functionJob = this.database.sqlite
           .prepare(
             "SELECT name, encrypted_source FROM supabase_function_jobs WHERE job_id = ?",
@@ -269,10 +394,7 @@ export class SupabaseWorker {
       } else if (job.action === "rotate-keys") {
         await this.runtime.revokeSessions(instance);
         const secrets = this.secrets(instance);
-        const replacement = createSupabaseSecrets();
-        secrets.jwtSecret = replacement.jwtSecret;
-        secrets.anonKey = replacement.anonKey;
-        secrets.serviceKey = replacement.serviceKey;
+        rotateSupabaseKeys(secrets);
         this.store.update(instance.id, {
           encrypted_secrets: encryptString(
             JSON.stringify(secrets),
@@ -310,14 +432,7 @@ export class SupabaseWorker {
       }
       if (job.action === "backup") {
         phase("uploading");
-        const id = job.id.replace(/^sbj_/, "sbb_");
-        const backup = this.store.backups(instance.id).find((b) => b.id === id);
-        if (backup?.sha256)
-          await new SupabaseBackupPolicy(this.config, this.database).upload(
-            instance.id,
-            id,
-            backup.sha256,
-          );
+        await this.finishBackupJob(job);
       }
       phase("complete");
       this.store.finish(job);
@@ -339,7 +454,7 @@ export class SupabaseWorker {
       }
       if (
         ["backup", "restore"].includes(job.action) &&
-        job.resume_running === 1
+        lastPhase !== "uploading" && job.resume_running === 1
       ) {
         try {
           this.store.update(instance.id, {
@@ -351,7 +466,11 @@ export class SupabaseWorker {
         }
       }
       const message =
-        error instanceof SupabaseNetworkCapacityError
+        lastPhase === "uploading" && error instanceof HttpError ? error.code :
+        error instanceof SupabaseBackupError || (error instanceof SupabaseServiceError &&
+            (error.code.startsWith("SUPABASE_DATA_") || error.code === "SUPABASE_DISK_REQUIRED"))
+          ? error.code
+          : error instanceof SupabaseNetworkCapacityError
           ? "SUPABASE_NETWORK_CAPACITY"
           : lastPhase === "uploading"
             ? "BACKUP_UPLOAD_FAILED"
@@ -363,7 +482,9 @@ export class SupabaseWorker {
                   ? "BACKUP_RESTORE_FAILED"
                   : lastPhase === "checking"
                     ? "CAPACITY_CHECK_FAILED"
-                    : "SERVICE_START_FAILED";
+                    : error instanceof SupabaseServiceError
+                      ? error.code
+                      : "SERVICE_START_FAILED";
       phase("failed");
       if (
         !["backup", "restore"].includes(job.action) ||
@@ -376,32 +497,69 @@ export class SupabaseWorker {
         .prepare("DELETE FROM supabase_function_jobs WHERE job_id = ?")
         .run(job.id);
       reconcileRouting(this.config, this.database);
-    }
-    if (
-      job.action === "backup" &&
-      this.store.get(instance.id).status === "running"
-    ) {
-      const backupId = job.id.replace(/^sbj_/, "sbb_");
-      if (
-        this.store
-          .backups(instance.id)
-          .some((b) => b.id === backupId && b.status === "ready") &&
-        new SupabaseBackupPolicy(this.config, this.database).verificationDue(
-          instance.id,
-        )
-      )
-        workspace.enqueue(instance.id, "backup-verify", { backupId });
+      if (job.action === "backup") {
+        if (this.store.get(job.instance_id).status === "running") this.finishMaintenance(job);
+        this.scheduleVerification(job);
+      }
     }
     return true;
   }
+  private backupFor(job: SupabaseJob) {
+    const backupId = job.id.replace(/^sbj_/, "sbb_");
+    return this.store.backups(job.instance_id).find(b => b.id === backupId);
+  }
+  private finishMaintenance(job: SupabaseJob) {
+    this.database.sqlite.prepare("UPDATE supabase_maintenance SET finished_at=? WHERE job_id=? AND finished_at IS NULL")
+      .run(Date.now(), job.id);
+  }
+  private async finishBackupJob(job: SupabaseJob) {
+    // Restore traffic before waiting for a potentially slow object store.
+    reconcileRouting(this.config, this.database);
+    this.finishMaintenance(job);
+    const backup = this.backupFor(job), revision = this.store.backupIntent(job.id);
+    if (!backup?.sha256 || backup.status !== "ready") throw new SupabaseBackupError("BACKUP_SOURCE_UNAVAILABLE");
+    if (!revision) {
+      if (this.store.storageRevision(job.instance_id)) throw new SupabaseBackupError("BACKUP_DESTINATION_CHANGED");
+      return;
+    }
+    const evidence = this.store.backupCheck(backup.id);
+    if (evidence?.currentDestination && !evidence.uploadError && revision === this.store.storageRevision(job.instance_id)) return;
+    authorizeBackupUpload(this.database, job);
+    await new SupabaseBackupPolicy(this.config, this.database).upload(job.instance_id, backup.id, backup.sha256, revision);
+  }
+  private scheduleVerification(job: SupabaseJob) {
+    // Another request may have been accepted since the backup finished.
+    // Automatic checks must yield without changing the outcome of that backup.
+    this.database.sqlite.transaction(() => {
+      const instanceId = job.instance_id;
+      const instance = this.store.get(instanceId);
+      if (instance.status !== "running" || this.store.hasActiveJob(instanceId)) return;
+      const backup = this.backupFor(job);
+      if (backup?.status !== "ready" || instance.version !== backup.version) return;
+      if (new SupabaseBackupPolicy(this.config, this.database).verificationDue(instanceId)) {
+        new SupabaseWorkspace(this.config, this.database).enqueue(instanceId, "backup-verify", { backupId: backup.id });
+      }
+    }).immediate();
+  }
+  private maintenanceAllowed(job: SupabaseJob, start: boolean) {
+    return this.database.sqlite.transaction(()=>{
+      const window=this.database.sqlite.prepare("SELECT ends_at,started_at FROM supabase_schedule_windows WHERE job_id=?")
+        .get(job.id) as {ends_at:number;started_at:number|null}|undefined;
+      if(!window || window.started_at!==null)return true;
+      const now=Date.now();
+      if (now >= window.ends_at || now < window.ends_at - 3600_000) {
+        new SupabaseBackupPolicy(this.config, this.database)
+          .recordMissedWindow(job.instance_id, window.ends_at - 3600_000);
+        return false;
+      }
+      if (start) this.database.sqlite.prepare("UPDATE supabase_schedule_windows SET started_at=? WHERE job_id=?").run(now,job.id);
+      return true;
+    }).immediate();
+  }
   private async backup(instance: SupabaseInstance, job: SupabaseJob) {
     const id = job.id.replace(/^sbj_/, "sbb_");
-    if (
-      this.store
-        .backups(instance.id)
-        .some((b) => b.id === id && b.status === "ready")
-    )
-      return;
+    const previous = this.backupFor(job);
+    if (previous?.status === "ready") return;
     const directory = path.join(
       this.config.DATA_DIR,
       "supabase-backups",
@@ -410,9 +568,8 @@ export class SupabaseWorker {
     fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
     const source = path.join(directory, `${id}.tmp`);
     const target = path.join(directory, `${id}.enc`);
-    fs.rmSync(source, { force: true });
-    fs.rmSync(target, { force: true });
-    if (!this.store.backups(instance.id).some((b) => b.id === id))
+    if (previous) this.store.resumeBackup(id, instance);
+    else
       this.store.addBackup({
         id,
         instance_id: instance.id,
@@ -425,9 +582,14 @@ export class SupabaseWorker {
         sha256: null,
         created_at: new Date().toISOString(),
       });
-    await this.runtime.diskBudget(20 * 1024 ** 3);
-    await this.runtime.stop(instance);
     try {
+      fs.rmSync(source, { force: true });
+      fs.rmSync(target, { force: true });
+      await this.runtime.diskBudget(20 * 1024 ** 3);
+      if (job.resume_running)
+        this.database.sqlite.prepare("INSERT OR IGNORE INTO supabase_maintenance(job_id,started_at) VALUES(?,?)")
+          .run(job.id, Date.now());
+      await this.runtime.stop(instance);
       await this.runtime.snapshot(instance, source);
       await this.runtime.diskBudget(fs.statSync(source).size);
       await encryptSupabaseBackup(
@@ -477,13 +639,6 @@ export class SupabaseWorker {
     );
     const temporary = `${file}.${job.id}.tmp`;
     fs.rmSync(temporary, { force: true });
-    // Authenticate the entire archive before any container or persistent volume changes.
-    await decryptSupabaseBackup(
-      file,
-      temporary,
-      this.config.APP_SECRET,
-      `${instance.id}:${instance.version}:${backup.id}`,
-    );
     const restoredSettings = JSON.parse(
       backup.settings_json ?? instance.settings_json,
     ) as SupabaseSettings;
@@ -511,6 +666,13 @@ export class SupabaseWorker {
         this.config.APP_SECRET,
       ),
     };
+    // Authenticate the entire archive before any container or persistent volume changes.
+    await decryptSupabaseBackup(
+      file,
+      temporary,
+      this.config.APP_SECRET,
+      `${instance.id}:${instance.version}:${backup.id}`,
+    );
     try {
       await this.runtime.stop(instance, true);
       await this.runtime.discardVolumes(candidate);
@@ -531,27 +693,72 @@ export class SupabaseWorker {
       fs.rmSync(temporary, { force: true });
     }
   }
+  private async observe(instance: SupabaseInstance, recovering: boolean) {
+    if (recovering) await this.runtime.checkDataVolumes(instance, true);
+    let gateway: string | undefined;
+    for (const service of supabaseServices(instance)) {
+      const container = await this.runtime.inspect(instance, service);
+      if (!container?.State.Running || container.State.Health?.Status === "unhealthy")
+        throw new Error("Unhealthy service");
+      if (recovering) {
+        if (container.Config.Labels["shelter.generation"] !== instance.generation)
+          throw new Error("Supabase generation mismatch");
+        if (container.State.Status === "restarting" ||
+            (container.State.Health && container.State.Health.Status !== "healthy"))
+          throw new SupabaseServiceError("SUPABASE_STATUS_UNAVAILABLE");
+        if (service === "api-gw") gateway = container.Id;
+      }
+    }
+    if (recovering && !gateway) throw new Error("Missing Supabase gateway");
+    await this.runtime.connectRouter(instance, gateway);
+  }
+
   private async reconcile() {
     if (Date.now() - this.lastReconcile < 15_000) return;
     this.lastReconcile = Date.now();
-    for (const instance of this.store
-      .list()
-      .filter((i) => i.status === "running")) {
+    for (const instance of this.store.list()) {
+      if (instance.status !== "running") this.missingSamples.delete(instance.id);
+      // Only a monitoring outage can schedule recovery. Never retry a failed
+      // start, user stop, restore or other operation just because its code matches.
+      const retry = this.store.recheck(instance);
+      if (retry ? retry.next_at > Date.now() : instance.status !== "running") continue;
+      if (this.store.hasActiveJob(instance.id)) continue;
+      let failure: string | null = null;
       try {
-        for (const service of supabaseServices(instance)) {
-          const state = (await this.runtime.inspect(instance, service))?.State;
-          if (!state?.Running || state.Health?.Status === "unhealthy")
-            throw new Error("Unhealthy service");
+        await this.observe(instance, !!retry);
+        this.missingSamples.delete(instance.id);
+        if (!retry) continue;
+      } catch (error) {
+        const missing = error instanceof CommandTimeoutError ||
+          (error instanceof SupabaseServiceError && error.code === "SUPABASE_STATUS_UNAVAILABLE");
+        const sample = instance.generation + ":" + instance.updated_at;
+        if (!retry && missing && this.missingSamples.get(instance.id) !== sample) {
+          this.missingSamples.set(instance.id, sample);
+          continue;
         }
-        await this.runtime.connectRouter(instance);
-      } catch {
-        this.store.update(instance.id, {
-          status: "error",
-          error:
-            "A Supabase component is unavailable. Data was retained; restart the instance after checking its health.",
-        });
-        reconcileRouting(this.config, this.database);
+        this.missingSamples.delete(instance.id);
+        failure = missing ? "SUPABASE_STATUS_UNAVAILABLE"
+          : error instanceof SupabaseServiceError ? error.code : "SERVICE_START_FAILED";
       }
+      this.database.sqlite.transaction(() => {
+        const current = this.store.get(instance.id);
+        if (current.status !== instance.status || current.generation !== instance.generation ||
+            current.updated_at !== instance.updated_at || this.store.hasActiveJob(instance.id) ||
+            this.store.recheck(current)?.next_at !== retry?.next_at) return;
+        if (retry && !this.store.ownsDomains(current)) failure = "SERVICE_START_FAILED";
+        this.store.update(instance.id, { status: failure ? "error" : "running", error: failure });
+        if (!retry) this.database.sqlite.prepare(
+          "DELETE FROM supabase_connection_checks WHERE instance_id=?",
+        ).run(instance.id);
+        if (failure === "SUPABASE_STATUS_UNAVAILABLE") {
+          const delay = retry ? Math.min(120_000, retry.delay_ms * 2) : 15_000;
+          this.database.sqlite.prepare(
+            "INSERT INTO supabase_rechecks(instance_id,generation,next_at,delay_ms) VALUES(?,?,?,?)",
+          ).run(instance.id, instance.generation, Date.now() + delay, delay);
+        }
+        if (!retry || !failure) reconcileRouting(this.config, this.database);
+      }).immediate();
     }
+    this.lastReconcile = Date.now();
   }
 }

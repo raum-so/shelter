@@ -1,9 +1,21 @@
+import { isWorkerOnline } from "../lib/worker-heartbeat.js";
 import { z } from "zod";
 import type { AppConfig } from "../config.js";
 import type { Database } from "../lib/database.js";
 import type { SupabaseCommand } from "./supabase-runtime.js";
 
 const GiB = 1024 ** 3;
+export function supabaseMemoryBudget(reservedInstances: number) {
+  return (Math.max(1, reservedInstances) * 5.5 + 2) * GiB;
+}
+
+export function runningSupabaseCount(db: Database, exceptId?: string) {
+  return db.sqlite.prepare(
+    `SELECT COUNT(*) FROM supabase_instances WHERE id<>? AND
+      (status IN ('running','provisioning') OR id IN (SELECT instance_id FROM supabase_rechecks))`
+  ).pluck().get(exceptId ?? "") as number;
+}
+
 function ipv4(value: string): number | null {
   const parts = value.split(".");
   if (
@@ -105,7 +117,7 @@ export function supabaseReadiness(db: Database) {
     | undefined;
   const fresh =
     !!row &&
-    Date.now() - row.sampled_at >= -30_000 &&
+    row.sampled_at <= Date.now() &&
     Date.now() - row.sampled_at < 120_000;
   let network: { sampledAt: number; free: number | null } | null = null;
   try {
@@ -120,16 +132,17 @@ export function supabaseReadiness(db: Database) {
     /* unknown capacity stays advisory */
   }
   const networks =
-    network && Date.now() - network.sampledAt < 120_000 ? network.free : null;
+    network && network.sampledAt <= Date.now() && Date.now() - network.sampledAt < 120_000 ? network.free : null;
+  const requiredMemory = supabaseMemoryBudget(runningSupabaseCount(db) + 1);
   const checks = {
     memory: fresh
       ? row.memory_available_bytes >= 6 * GiB &&
-        row.memory_total_bytes >= 7.5 * GiB
+        row.memory_total_bytes >= requiredMemory
       : null,
     storage: fresh ? row.storage_available_bytes >= 20 * GiB : null,
     cpu: fresh ? row.cpu_logical_cores >= 4 : null,
     docker: fresh ? row.docker_available === 1 : null,
-    worker: fresh ? row.service_worker === "online" : null,
+    worker: fresh ? row.service_worker === "online" && isWorkerOnline(db.getSetting("worker.heartbeat")) : null,
     network: networks === null ? null : networks >= 2,
     cloudflare: !!db.getSetting("cloudflare.tunnel_id"),
   };
@@ -141,7 +154,9 @@ export function supabaseReadiness(db: Database) {
         : ("ready" as const),
     sampledAt: fresh ? new Date(row.sampled_at).toISOString() : null,
     checks,
+    requiredMemory,
     available: {
+      totalMemoryBytes: fresh ? row.memory_total_bytes : null,
       memoryBytes: fresh ? row.memory_available_bytes : null,
       storageBytes: fresh ? row.storage_available_bytes : null,
       networks,

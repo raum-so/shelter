@@ -1,7 +1,9 @@
+import { isWorkerOnline } from "../lib/worker-heartbeat.js";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { AppConfig } from "../config.js";
 import type { Database } from "../lib/database.js";
+import { serverActivity } from "../services/worker-progress.js";
 import { requireSessionAuth } from "../services/auth.js";
 import type { ServerMetricSampleRow, ServerServiceStatus } from "../types/models.js";
 
@@ -34,8 +36,8 @@ function workerHealth(database: Database, now: number): HealthStatus {
   const heartbeatAt = Date.parse(heartbeat);
   if (!Number.isFinite(heartbeatAt)) return "unknown";
   const age = now - heartbeatAt;
-  if (age <= 15_000) return "healthy";
-  if (age <= 60_000) return "warning";
+  if (isWorkerOnline(heartbeat, now)) return "healthy";
+  if (age >= 0 && age <= 60_000) return "warning";
   return "critical";
 }
 
@@ -155,11 +157,11 @@ export function registerServerMetricsRoutes(app: FastifyInstance, config: AppCon
       { id: "traefik", status: latest ? serviceHealth(latest.service_traefik) : "unknown" },
       { id: "cloudflared", status: latest ? serviceHealth(latest.service_cloudflared) : "unknown" }
     ];
-    const status = !latest
-      ? "collecting" as const
-      : health.some((item) => item.status === "critical")
-        ? "critical" as const
-        : health.some((item) => item.status === "warning")
+    const status = health.some((item) => item.status === "critical")
+      ? "critical" as const
+      : !latest
+        ? "collecting" as const
+        : health.some((item) => item.status === "warning" || (item.id === "worker" && item.status === "unknown"))
           ? "warning" as const
           : "healthy" as const;
 
@@ -169,6 +171,7 @@ export function registerServerMetricsRoutes(app: FastifyInstance, config: AppCon
       intervalSeconds: config.METRICS_INTERVAL_SECONDS,
       range,
       current: latest ? currentPayload(latest) : null,
+      operations: serverActivity(database, config, now),
       activity: {
         projects: activity.projects,
         liveProjects: activity.live_projects,

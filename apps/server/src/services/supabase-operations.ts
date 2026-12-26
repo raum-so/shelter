@@ -1,9 +1,12 @@
-import { SupabaseBackupPolicy } from "./supabase-backup-policy.js";
+import { SupabaseBackupError, SupabaseBackupPolicy } from "./supabase-backup-policy.js";
 import fs from "node:fs";
 import path from "node:path";
 import type { AppConfig } from "../config.js";
 import type { Database } from "../lib/database.js";
 import { decryptString } from "../lib/security.js";
+import {assertActiveGrant,assertInstanceGrant} from "./agent-access.js";
+import {compareInventory,ImportReportInput} from "./supabase-import.js";
+import { appPublicKey } from "./supabase-app-keys.js";
 import { SupabaseConnections } from "./supabase-connections.js";
 import {
   SupabaseStore,
@@ -15,7 +18,8 @@ import {
   functionHash,
   type WorkspaceOperation,
 } from "./supabase-workspace.js";
-import { SupabaseRuntime } from "./supabase-runtime.js";
+import { runningSupabaseCount } from "./supabase-readiness.js";
+import { SupabaseNetworkCapacityError, SupabaseServiceError, SupabaseRuntime } from "./supabase-runtime.js";
 import {
   decryptSupabaseBackup,
   supabaseBackupHash,
@@ -69,25 +73,43 @@ export class SupabaseOperations {
       const backup = this.store
         .backups(instance.id)
         .find((b) => b.id === input.backupId && b.status === "ready");
-      if (
-        new SupabaseBackupPolicy(this.config, this.db).get(instance.id)
-          .destination !== "s3"
-      )
-        throw new SupabaseOperationError("BACKUP_DESTINATION_REQUIRED");
-      if (!backup?.sha256) throw new SupabaseOperationError("BACKUP_INVALID");
+      if (input.tokenId) {
+        assertActiveGrant(this.db, input.tokenId, ["agent:read", "agent:supabase", "agent:backup-copy"]);
+        assertInstanceGrant(this.db, input.tokenId, instance.id);
+      }
+      // An interrupted legacy job has no approved destination. Require a
+      // new review instead of sending the archive to a possibly new target.
+      if (!input.storageRevision) throw new SupabaseOperationError("BACKUP_DESTINATION_CHANGED");
+      if (!backup?.sha256 || backup.sha256 !== input.expectedHash)
+        throw new SupabaseOperationError("BACKUP_SOURCE_UNAVAILABLE");
       phase("uploading");
-      await new SupabaseBackupPolicy(this.config, this.db).upload(
-        instance.id,
-        backup.id,
-        backup.sha256,
-      );
+      try {
+        await new SupabaseBackupPolicy(this.config, this.db).upload(
+          instance.id, backup.id, backup.sha256, input.storageRevision,
+        );
+      } catch (error) {
+        throw new SupabaseOperationError(error instanceof SupabaseBackupError ? error.code : "BACKUP_UPLOAD_FAILED");
+      }
       return { ok: true };
     }
     if (op.kind === "backup-destination-check") {
-      await new SupabaseBackupPolicy(this.config, this.db).verifyDestination(
-        instance.id,
-      );
+      const policy = new SupabaseBackupPolicy(this.config, this.db);
+      if (!input.storageRevision)
+        throw new SupabaseOperationError("BACKUP_DESTINATION_CHANGED");
+      try {
+        await policy.verifyDestination(instance.id, input.storageRevision);
+      } catch (error) {
+        throw new SupabaseOperationError(error instanceof SupabaseBackupError ? error.code : "BACKUP_DESTINATION_FAILED");
+      }
       return { ok: true };
+    }
+    if (op.kind === "import-review") {
+      const inventory = ImportReportInput.parse(input.inventory);
+      const target = await this.runtime.inventory(instance);
+      const settings = JSON.parse(instance.settings_json);
+      const functions = settings.functionsEnabled ? (await this.runtime.functionFiles(instance)).size : 0;
+      const linked = Boolean(this.db.sqlite.prepare("SELECT 1 FROM supabase_connections WHERE instance_id=?").get(instance.id));
+      return compareInventory(inventory,target,settings,functions,linked);
     }
     if (op.kind === "functions-sync") {
       await this.sync(instance);
@@ -199,20 +221,20 @@ export class SupabaseOperations {
     }
     if (op.kind === "connection-check") {
       const connections = new SupabaseConnections(this.config, this.db),
-        link = connections
-          .list()
-          .find(
-            (c) =>
-              c.projectId === input.projectId && c.instanceId === instance.id,
-          );
+        link = input.projectId ? connections.get(input.projectId) : null;
       const project = input.projectId
         ? this.db.getProject(input.projectId)
         : undefined;
       const deployment = project?.active_deployment_id
         ? this.db.getDeployment(project.active_deployment_id)
         : undefined;
-      if (!link || link.status !== "ready" || !deployment?.runtime_container)
+      if (!link || link.instanceId !== instance.id || link.status !== "ready" || !deployment?.runtime_container)
         throw new SupabaseOperationError("CONNECTION_NOT_READY");
+      const probe = input.deliveryId ? { id: input.deliveryId, jobId: job.id } : undefined;
+      const current = () => connections.checkRevision(instance.id, link.projectId, input.tokenId, probe);
+      const revision = current();
+      if (input.checkRevision && input.checkRevision !== revision)
+        throw new SupabaseOperationError("CONNECTION_CHANGED");
       // Check ownership before entering an app's network namespace.
       const inspection = await this.runtime.command("docker", [
         "inspect",
@@ -222,25 +244,33 @@ export class SupabaseOperations {
       ]);
       if (inspection.stdout.trim() !== `${project!.id}|${deployment.id}`)
         throw new SupabaseOperationError("CONNECTION_NOT_READY");
+      if (current() !== revision) throw new SupabaseOperationError("CONNECTION_CHANGED");
       phase("request");
       let ok = false;
       try {
         const response = await this.runtime.request(instance, {
           url: `https://${instance.api_hostname}/auth/v1/health`,
-          token: this.secrets(instance).anonKey,
+          token: appPublicKey(this.secrets(instance), link.keyVariable),
           network: `container:${deployment.runtime_container}`,
         });
         ok = response.status === 200;
       } catch {
         /* A failed probe is a connection result, not a database failure. */
       }
-      connections.recordCheck(project!.id, deployment.id, ok);
+      connections.recordCheck(project!.id, deployment.id, ok, revision, input.tokenId, probe);
       return { ok };
     }
-    if (op.kind === "backup-verify") {
+    if (op.kind==="backup-verify" && input.tokenId) {
+      assertActiveGrant(this.db,input.tokenId,["agent:read","agent:supabase"]);
+      assertInstanceGrant(this.db,input.tokenId,instance.id);
+    }
+    if (op.kind === "backup-verify") return this.verifyBackup(instance,job,input.backupId,phase);
+    throw new SupabaseOperationError("OPERATION_FAILED");
+  }
+  async verifyBackup(instance:SupabaseInstance,job:SupabaseJob,backupId:string | undefined,phase:(value:string)=>unknown) {
       const backup = this.store
         .backups(instance.id)
-        .find((b) => b.id === input.backupId && b.status === "ready");
+        .find((b) => b.id === backupId && b.status === "ready");
       if (!backup || backup.version !== instance.version)
         throw new SupabaseOperationError("BACKUP_INVALID");
       const file = path.join(
@@ -259,63 +289,79 @@ export class SupabaseOperations {
         encrypted_secrets: backup.encrypted_secrets,
         settings_json: backup.settings_json ?? instance.settings_json,
       };
+      if (candidate.id === instance.id || !/^sb_[a-f0-9]{32}$/.test(candidate.id) || !/^sbb_[a-f0-9]{32}$/.test(backup.id) ||
+        this.db.sqlite.prepare("SELECT 1 FROM supabase_instances WHERE id=?").get(candidate.id))
+        throw new SupabaseOperationError("BACKUP_INVALID");
+      const cleanup = async () => {
+        await this.runtime.stop(candidate, true);
+        await this.runtime.discardVolumes(candidate);
+        await this.runtime.discardNetworks(candidate);
+        this.db.sqlite.prepare("DELETE FROM supabase_verification_cleanup WHERE job_id=?").run(job.id);
+      };
       let created = false;
+      fs.rmSync(temporary,{force:true});
       try {
         phase("verifying");
         if ((await supabaseBackupHash(file)) !== backup.sha256)
           throw new Error("Invalid checksum");
-        await this.runtime.diskBudget(
-          Math.max(20 * 1024 ** 3, (backup.size_bytes ?? 0) * 4),
-        );
+        try {
+          await this.runtime.diskBudget(Math.max(20 * 1024 ** 3, (backup.size_bytes ?? 0) * 4));
+          await this.runtime.preflight(candidate, runningSupabaseCount(this.db) + 1);
+        } catch (error) {
+          // A blocked test says nothing about the health of the last verified archive.
+          throw new SupabaseOperationError(error instanceof SupabaseServiceError ? error.code : "CAPACITY_CHECK_FAILED");
+        }
         await decryptSupabaseBackup(
           file,
           temporary,
           this.config.APP_SECRET,
           `${instance.id}:${instance.version}:${backup.id}`,
         );
-        await this.runtime.preflight(
-          candidate,
-          new SupabaseStore(this.db)
-            .list()
-            .filter((i) => i.status !== "archived").length + 1,
-        );
         phase("test-restore");
-        // This deterministic generation belongs only to this verification job.
+        // Record ownership before creating even the first temporary network.
+        this.db.sqlite.prepare("INSERT OR IGNORE INTO supabase_verification_cleanup(job_id) VALUES(?)").run(job.id);
+        created = true;
         await this.runtime.stop(candidate, true);
         await this.runtime.discardVolumes(candidate);
-        created = true;
         // Restored cron jobs and webhooks must never call the live app or external services.
         await this.runtime.ensureTestNetworks(candidate);
         await this.runtime.snapshot(candidate, temporary, true);
-        await this.runtime.startIsolated(candidate, this.secrets(candidate));
+        await this.runtime.startIsolated(candidate, this.secrets(candidate), instance.id);
         const response = await this.runtime.request(candidate, {
           url: "http://auth:9999/health",
           token: this.secrets(candidate).anonKey,
         });
         if (response.status !== 200) throw new Error("Restore probe failed");
+        phase("testing-data");
+        const checks = await this.runtime.verifyIsolatedData(candidate, this.secrets(candidate));
+        await cleanup();
+        created = false;
         const now = new Date().toISOString();
+        this.db.sqlite.transaction(() => {
         this.db.sqlite
           .prepare(
-            "INSERT INTO supabase_backup_checks(backup_id,checked_at,restored_at) VALUES(?,?,?) ON CONFLICT(backup_id) DO UPDATE SET checked_at=excluded.checked_at,restored_at=excluded.restored_at,error=NULL",
+            "INSERT INTO supabase_backup_checks(backup_id,checked_at,restored_at) VALUES(?,?,?) ON CONFLICT(backup_id) DO UPDATE SET checked_at=excluded.checked_at,restored_at=excluded.restored_at,error=CASE WHEN error='BACKUP_VERIFY_FAILED' THEN NULL ELSE error END",
           )
           .run(backup.id, now, now);
-        return { ok: true, restoredAt: now };
-      } catch {
+        this.db.sqlite.prepare(`INSERT INTO supabase_backup_evidence(backup_id,verified_sha,sampled_file) VALUES(?,?,?)
+          ON CONFLICT(backup_id) DO UPDATE SET verified_sha=excluded.verified_sha,sampled_file=excluded.sampled_file,restore_error=NULL`)
+          .run(backup.id,backup.sha256,Number(checks.restoredFile));
+        }).immediate();
+        return { ok: true, restoredAt: now, checks };
+      } catch (error) {
+        if (error instanceof SupabaseOperationError) throw error;
+        if (error instanceof SupabaseNetworkCapacityError) throw new SupabaseOperationError("SUPABASE_NETWORK_CAPACITY");
         this.db.sqlite
           .prepare(
             "INSERT INTO supabase_backup_checks(backup_id,error) VALUES(?,'BACKUP_VERIFY_FAILED') ON CONFLICT(backup_id) DO UPDATE SET error=excluded.error",
           )
           .run(backup.id);
+        this.db.sqlite.prepare("INSERT INTO supabase_backup_evidence(backup_id,restore_error) VALUES(?,'BACKUP_VERIFY_FAILED') ON CONFLICT(backup_id) DO UPDATE SET restore_error=excluded.restore_error")
+          .run(backup.id);
         throw new SupabaseOperationError("BACKUP_VERIFY_FAILED");
       } finally {
         fs.rmSync(temporary, { force: true });
-        if (created) {
-          await this.runtime.stop(candidate, true);
-          await this.runtime.discardVolumes(candidate);
-          await this.runtime.discardNetworks(candidate);
-        }
+        if (created) await cleanup();
       }
-    }
-    throw new SupabaseOperationError("OPERATION_FAILED");
   }
 }

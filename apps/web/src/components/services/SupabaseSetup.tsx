@@ -1,22 +1,27 @@
-import { useState, type FormEvent } from "react";
+import { useExpertMode } from '@/components/ExpertMode';
+import { WithHelp } from '@/components/Help';
+import { WorkspaceIcon } from "@/components/WorkspaceIcon";
+import { SupabaseReview, useConnectionReview } from "./SupabaseReview";
+import { useEffect, useState, type FormEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import {
   ArrowRight,
   ChevronDown,
+  CircleHelp,
   CheckCircle2,
-  Database,
   Mail,
   Settings2,
 } from "lucide-react";
 import { api } from "@/api/client";
 import type { SupabaseCreateInput } from "@/api/supabase-types";
 import { useI18n } from "@/i18n";
+import { formatBytes } from "@/utils/server-metrics";
 import { suggestSupabaseAddresses } from "@/utils/supabase-setup";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { Checkbox } from "@/components/ui/checkbox";
+import { PublicationChoice } from "./SupabaseReview";
 import {
   Field,
   FieldGroup,
@@ -43,27 +48,47 @@ import {
 import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert";
 import { Spinner } from "@/components/ui/spinner";
 
+function useAddressCheck(hostname: string, zoneId: string | undefined) {
+  const [delayed,setDelayed] = useState("");
+  useEffect(()=>{
+    const timer = setTimeout(()=>setDelayed(hostname),500);
+    return ()=>clearTimeout(timer);
+  },[hostname]);
+  const result = useQuery({
+    queryKey:["cloudflare-hostname-availability",delayed,zoneId],
+    queryFn:({signal})=>api.checkCloudflareHostname(delayed,zoneId!,signal),
+    enabled:!!zoneId && !!delayed && delayed === hostname,
+    retry:false, staleTime:30000,
+  });
+  return delayed === hostname ? result.data : undefined;
+}
+
 export function SupabaseSetup({
+  initialProject,
   pending,
   onSubmit,
 }: {
+  initialProject?: {id:string; name:string; website:string|null} | undefined;
   pending: boolean;
   onSubmit: (input: SupabaseCreateInput) => void;
 }) {
-  const { t } = useI18n();
-  const [name, setName] = useState(""),
-    [projectId, setProjectId] = useState("");
+  const { t, locale } = useI18n();
+  const { expert } = useExpertMode();
+  const [name, setName] = useState(initialProject?.name ?? ""),
+    [projectId, setProjectId] = useState(initialProject?.id ?? "");
   const [domain, setDomain] = useState(""),
-    [siteUrl, setSiteUrl] = useState("");
+    [siteUrl, setSiteUrl] = useState(initialProject?.website ?? "");
   const [redirects, setRedirects] = useState(""),
-    [replace, setReplace] = useState(false);
+    [consent, setConsent] = useState(""),
+    [publish,setPublish] = useState(false);
   const [overrides, setOverrides] = useState<{ api?: string; studio?: string }>(
     {},
   );
+  const [showMail,setShowMail] = useState(false);
   const [mail, setMail] = useState<"global" | "custom" | "disabled">("global");
   const catalog = useQuery({
     queryKey: ["supabase-connections"],
-    queryFn: api.supabaseConnections,
+    queryFn: ({ signal }) => api.supabaseConnections(signal),
   });
   const zones = useQuery({
     queryKey: ["cloudflare-zones"],
@@ -97,6 +122,12 @@ export function SupabaseSetup({
     api: overrides.api ?? suggested.api,
     studio: overrides.studio ?? suggested.studio,
   };
+  const zoneFor = (host:string) => zones.data?.filter(z => host.endsWith("."+z.name)).sort((a,b)=>b.name.length-a.name.length)[0]?.id;
+  const apiAddress = useAddressCheck(addresses.api,zoneFor(addresses.api));
+  const studioAddress = useAddressCheck(addresses.studio,zoneFor(addresses.studio));
+  const occupied = [apiAddress,studioAddress].filter(a=>a?.availability===false).map(a=>a?.hostname);
+  const review = useConnectionReview({projectId,siteUrl:siteUrl.trim()}, !!projectId && !!siteUrl.trim());
+  const replace = review.data?.replacement === true && consent === review.data.revision;
   const mailBlocked =
     mail === "global" &&
     (smtp.isPending ||
@@ -114,13 +145,18 @@ export function SupabaseSetup({
     addresses.studio &&
     siteUrl.trim() &&
     !mailBlocked &&
+    !occupied.length && addresses.api !== addresses.studio &&
+    (!projectId || (review.data && !review.isError && !review.isFetching && (!review.data.replacement || replace) && (!publish || !review.data.busy))) &&
     capacity.data?.status !== "blocked";
   const capacityLabels = {
     worker: t(
-      "The deployment worker is offline",
-      "Der Deployment-Worker ist offline",
+      "The build service is offline",
+      "Der Build-Dienst ist offline",
     ),
-    memory: t("More memory is needed", "Mehr Arbeitsspeicher benötigt"),
+    memory: capacity.data?.requiredMemory && capacity.data.available?.totalMemoryBytes &&
+      capacity.data.available.totalMemoryBytes < capacity.data.requiredMemory
+      ? t("Total memory needed", "Arbeitsspeicher insgesamt benötigt") + " · " + formatBytes(capacity.data.requiredMemory, locale)
+      : t("More memory is needed", "Mehr Arbeitsspeicher benötigt"),
     storage: t("More free storage is needed", "Mehr freier Speicher benötigt"),
     cpu: t("More CPU capacity is needed", "Mehr CPU-Kapazität benötigt"),
     docker: t("Docker is not available", "Docker ist nicht verfügbar"),
@@ -141,7 +177,7 @@ export function SupabaseSetup({
         .map((value) => value.trim())
         .filter(Boolean),
       smtpSource: mail,
-      ...(projectId ? { connection: { projectId, replace } } : {}),
+      ...(projectId && review.data ? { connection: { projectId, replace, revision:review.data.revision, publish } } : {}),
       ...(mail === "custom"
         ? {
             smtp: {
@@ -160,7 +196,7 @@ export function SupabaseSetup({
     <form
       onSubmit={submit}
       aria-busy={pending}
-      className="grid items-start gap-6 pb-28 xl:grid-cols-[minmax(0,1fr)_20rem] xl:pb-0"
+      className="grid items-start gap-6 lg:pb-32 [&_input]:scroll-mb-32 [&_select]:scroll-mb-32 [&_textarea]:scroll-mb-32 xl:grid-cols-[minmax(0,1fr)_20rem] xl:pb-0"
     >
       <fieldset disabled={pending} className="flex min-w-0 flex-col gap-6">
         <Card>
@@ -189,10 +225,13 @@ export function SupabaseSetup({
                         (option) => option.id === id,
                       );
                     setProjectId(id);
-                    setReplace(false);
+                    setConsent("");
+                    setPublish(false);
                     if (selected) {
-                      if (!name.trim()) setName(selected.name);
+                      if (!name.trim() || name === project?.name) setName(selected.name);
                       setSiteUrl(selected.website ?? "");
+                    } else if (siteUrl === project?.website) {
+                      setSiteUrl("");
                     }
                   }}
                 >
@@ -227,7 +266,9 @@ export function SupabaseSetup({
               </Field>
               <div className="grid gap-5 sm:grid-cols-2">
                 <Field className={zones.data?.length === 1 ? "sm:col-span-2" : undefined}>
-                  <FieldLabel htmlFor="sb-name">{t("Database name", "Name der Datenbank")}</FieldLabel>
+                  <WithHelp topic={t("Database name", "Name der Datenbank")} text={t("Use a name you will recognize later. Check the suggested web addresses in the summary.", "Wähle einen Namen, den du später wiedererkennst. Prüfe die vorgeschlagenen Webadressen in der Übersicht.")}>
+                    <FieldLabel htmlFor="sb-name">{t("Database name", "Name der Datenbank")}</FieldLabel>
+                  </WithHelp>
                   <Input
                     id="sb-name"
                     value={name}
@@ -281,7 +322,7 @@ export function SupabaseSetup({
                   )}
                 </Field>}
               </div>
-              {(!project?.website || !siteUrl) && (
+              {!project?.website && (
                 <Field>
                   <FieldLabel htmlFor="sb-site">
                     {t("Your app’s website", "Website deiner App")}
@@ -304,7 +345,7 @@ export function SupabaseSetup({
                 </Field>
               )}
               {project?.website && siteUrl && (
-                <p className="flex items-center gap-2 break-all text-sm text-muted-foreground">
+                <p className="flex items-center gap-2 text-sm text-muted-foreground [overflow-wrap:anywhere]">
                   <CheckCircle2
                     className="size-4 shrink-0 text-success"
                     aria-hidden="true"
@@ -317,7 +358,7 @@ export function SupabaseSetup({
             </FieldGroup>
           </CardContent>
         </Card>
-        <Card>
+        {(showMail || smtp.data?.configuration?.enabled || smtp.isError) && <Card>
           <CardHeader>
             <CardTitle>
               {t("Sign-in emails", "E-Mails zur Anmeldung")}
@@ -430,8 +471,8 @@ export function SupabaseSetup({
               )}
             </FieldGroup>
           </CardContent>
-        </Card>
-        <Collapsible>
+        </Card>}
+        <Collapsible defaultOpen={expert}>
           <Card>
             <CardHeader>
               <CollapsibleTrigger asChild>
@@ -449,39 +490,19 @@ export function SupabaseSetup({
               </CollapsibleTrigger>
               <CardDescription>
                 {t(
-                  "Custom addresses and additional sign-in destinations.",
-                  "Eigene Adressen und zusätzliche Anmelde-Ziele.",
+                  "Custom addresses, sign-in destinations and email.",
+                  "Eigene Adressen, Anmeldeziele und E-Mail.",
                 )}
               </CardDescription>
             </CardHeader>
             <CollapsibleContent>
               <CardContent>
                 <FieldGroup>
-              {project && (
-                <Field orientation="horizontal">
-                  <Checkbox
-                    id="sb-replace"
-                    checked={replace}
-                    onCheckedChange={(value) => setReplace(value === true)}
-                  />
-                  <div>
-                    <FieldLabel htmlFor="sb-replace">
-                      {t(
-                        "Replace this app’s existing connection settings",
-                        "Vorhandene Verbindungseinstellungen dieser App ersetzen",
-                      )}
-                    </FieldLabel>
-                    <FieldDescription>
-                      {t(
-                        "Your current app stays online until you deploy the new settings.",
-                        "Deine App bleibt bis zur Bereitstellung der neuen Einstellungen unverändert online.",
-                      )}
-                    </FieldDescription>
-                  </div>
-                </Field>
-              )}
                   {(["api", "studio"] as const).map((kind) => (
                     <Field key={kind}>
+                      <WithHelp topic={kind === "api" ? "API" : "Studio"} text={kind === "api"
+                        ? t("Your app uses this address to send requests to Supabase.", "Über diese Adresse stellt deine App Anfragen an Supabase.")
+                        : t("This address opens the administration interface for your database.", "Über diese Adresse öffnest du die Verwaltung deiner Datenbank.")}>
                       <FieldLabel htmlFor={`sb-${kind}`}>
                         {kind === "api"
                           ? t(
@@ -490,6 +511,7 @@ export function SupabaseSetup({
                             )
                           : t("Studio address", "Studio-Adresse")}
                       </FieldLabel>
+                      </WithHelp>
                       <Input
                         id={`sb-${kind}`}
                         value={addresses[kind]}
@@ -510,7 +532,7 @@ export function SupabaseSetup({
                       </FieldDescription>
                     </Field>
                   ))}
-                  {project?.website && siteUrl && (
+                  {project?.website && (
                     <Field>
                       <FieldLabel htmlFor="sb-site-override">
                         {t("Your app’s website", "Website deiner App")}
@@ -544,6 +566,9 @@ export function SupabaseSetup({
                       )}
                     </FieldDescription>
                   </Field>
+        {!showMail && !smtp.data?.configuration?.enabled && !smtp.isError && <Button className="w-fit" type="button" variant="outline" size="sm" onClick={()=>{setShowMail(true);requestAnimationFrame(()=>document.getElementById("sb-mail")?.focus())}}>
+          <Mail data-icon="inline-start"/>{t("Set up sign-in emails","Anmelde-E-Mails einrichten")}
+        </Button>}
                 </FieldGroup>
               </CardContent>
             </CollapsibleContent>
@@ -553,8 +578,8 @@ export function SupabaseSetup({
       <aside className="min-w-0 xl:sticky xl:top-6">
         <Card>
           <CardHeader>
-            <Database className="mb-2 size-6 text-primary" aria-hidden="true" />
-            <CardTitle>
+            <WorkspaceIcon name="database" className="mb-2 size-9" />
+            <CardTitle className="[overflow-wrap:anywhere]">
               {name.trim() || t("Your database", "Deine Datenbank")}
             </CardTitle>
             <CardDescription>
@@ -570,7 +595,7 @@ export function SupabaseSetup({
                 <dt className="text-muted-foreground">
                   {t("Connected app", "Verbundene App")}
                 </dt>
-                <dd className="mt-1 font-medium">
+                <dd className="mt-1 font-medium [overflow-wrap:anywhere]">
                   {project?.name ?? t("Connect later", "Später verbinden")}
                 </dd>
               </div>
@@ -615,10 +640,9 @@ export function SupabaseSetup({
               </Alert>
             ) : (
               <p className="flex items-start gap-2 text-sm text-muted-foreground">
-                <CheckCircle2
-                  className="mt-0.5 size-4 shrink-0"
-                  aria-hidden="true"
-                />
+                {capacity.data?.status === "ready"
+                  ? <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-success" aria-hidden="true" />
+                  : <CircleHelp className="mt-0.5 size-4 shrink-0" aria-hidden="true" />}
                 {capacity.data?.status === "ready"
                   ? t(
                       "Your server has enough capacity.",
@@ -630,17 +654,23 @@ export function SupabaseSetup({
                     )}
               </p>
             )}
-            {project && (
-              <p className="text-sm text-muted-foreground">
-                {t(
-                  "Next step after setup: update your app.",
-                  "Danach: App aktualisieren und Verbindung aktivieren.",
-                )}
-              </p>
-            )}
+            {addresses.api && addresses.api===addresses.studio && <p role="alert" className="text-sm text-destructive">{t("Choose two different addresses in Advanced settings.","Wähle zwei unterschiedliche Adressen in den erweiterten Einstellungen.")}</p>}
+            {occupied.length > 0 && <p role="alert" className="break-all text-sm text-destructive">{t("Address unavailable. Change the name or address.","Adresse nicht verfügbar. Ändere den Namen oder die Adresse.")} {occupied.join(", ")}</p>}
+            {apiAddress?.availability && studioAddress?.availability && addresses.api !== addresses.studio &&
+              <p className="flex items-center gap-2 text-sm text-muted-foreground"><CheckCircle2 className="size-4 shrink-0 text-success"/>{t("Both addresses are available.","Beide Adressen sind verfügbar.")}</p>}
+            {project && siteUrl.trim() && <>
+              <PublicationChoice id="sb" publish={publish} onChange={setPublish} disabled={pending} />
+              <SupabaseReview review={review} consent={consent} onConsent={setConsent} id="sb" publish={publish}/>
+            </>}
           </CardContent>
-          <CardFooter className="fixed inset-x-0 bottom-0 z-30 flex-col items-stretch rounded-none border-t bg-background/95 p-4 backdrop-blur-sm sm:flex-row sm:items-center sm:justify-between lg:left-60 xl:static xl:rounded-b-lg xl:bg-muted/20 xl:backdrop-blur-none">
-            <p role="status" className="text-xs text-muted-foreground xl:hidden">{missing[0] ?? t("Your app stays online during setup.", "Deine App bleibt während der Einrichtung online.")}</p>
+          <CardFooter data-mobile-actions="" className="inset-x-0 bottom-0 z-30 flex-col items-stretch rounded-none border-t bg-background/95 p-4 pb-[max(1rem,env(safe-area-inset-bottom))] backdrop-blur-sm sm:flex-row sm:items-center sm:justify-between lg:left-60 xl:static xl:rounded-b-lg xl:bg-muted/20 xl:backdrop-blur-none">
+            <p role="status" className="text-xs text-muted-foreground xl:hidden">
+              {capacity.data?.status === "blocked"
+                ? t("Check server requirements.", "Prüfe die Serveranforderungen.")
+                : missing[0] ?? (publish && project
+                  ? t("Includes a live publication", "Mit Veröffentlichung der Live-App")
+                  : t("No app will be published now.", "Jetzt wird keine App veröffentlicht."))}
+            </p>
             <Button
               type="submit"
               disabled={!ready || pending}
@@ -649,7 +679,7 @@ export function SupabaseSetup({
               {pending ? <Spinner /> : <ArrowRight data-icon="inline-end" />}
               {pending
                 ? t("Creating…", "Wird erstellt…")
-                : t("Create database", "Datenbank erstellen")}
+                : publish && project ? t("Create and update app","Erstellen und App aktualisieren") : t("Create database", "Datenbank erstellen")}
             </Button>
           </CardFooter>
         </Card>

@@ -97,8 +97,8 @@ export function GitHubPreviewCapabilityNotice({
     return (
       <Alert variant="destructive">
         <AlertTriangle aria-hidden="true" />
-        <AlertTitle>{t('GitHub readiness could not be verified', 'GitHub-Bereitschaft konnte nicht verifiziert werden')}</AlertTitle>
-        <AlertDescription>{t('Preview deployments stay disabled until Shelter can verify the required permission and webhook event.', 'Preview-Deployments bleiben deaktiviert, bis Shelter die erforderliche Berechtigung und das Webhook-Event verifizieren kann.')}</AlertDescription>
+        <AlertTitle>{t('GitHub readiness could not be verified', 'GitHub-Zugriff konnte nicht geprüft werden')}</AlertTitle>
+        <AlertDescription>{t('Preview deployments stay disabled until Shelter can verify the required permission and webhook event.', 'Vorschauen bleiben aus, bis Shelter prüfen kann, ob GitHub Änderungen melden darf und der nötige Zugriff besteht.')}</AlertDescription>
         <Button variant="outline" size="sm" className="col-start-2 mt-2 w-fit" onClick={onRetry} loading={refreshing}>
           {!refreshing && <RefreshCw aria-hidden="true" />} {t('Check again', 'Erneut prüfen')}
         </Button>

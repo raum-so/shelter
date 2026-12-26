@@ -42,6 +42,7 @@ export function SupabaseSmtpSettings({
   const [password, setPassword] = useState("");
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    const testOnly = (event.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "test";
     const data = new FormData(event.currentTarget);
     const input: SupabaseSmtpInput =
       source === "custom"
@@ -61,9 +62,14 @@ export function SupabaseSmtpSettings({
     setError(null);
     setNotice("");
     try {
+      if (testOnly) {
+        await api.testSupabaseSender(instance.id,input);
+        setNotice(t("The sender accepted the test. Check your admin inbox before saving.","Der Absender hat die Testmail angenommen. Prüfe vor dem Speichern dein Admin-Postfach."));
+        return;
+      }
       await api.selectSupabaseSmtp(instance.id, input);
       setEditing(false);
-      setNotice(t("SMTP update queued.", "SMTP-Aktualisierung eingereiht."));
+      setNotice(t("Your email settings will be updated shortly.", "Die E-Mail-Einstellungen werden in Kürze übernommen."));
       await Promise.all([
         client.invalidateQueries({ queryKey: ["supabase"] }),
         client.invalidateQueries({ queryKey: ["smtp"] }),
@@ -71,7 +77,7 @@ export function SupabaseSmtpSettings({
     } catch (failure) {
       setError(failure);
     } finally {
-      setPassword("");
+      if (!testOnly) setPassword("");
       setSaving(false);
     }
   }
@@ -81,9 +87,9 @@ export function SupabaseSmtpSettings({
       <p className="text-sm font-medium">
         {t("Mail server", "Mailserver")}:{" "}
         {current === "global"
-          ? t("Global SMTP", "Globales SMTP")
+          ? t("Shared mail server", "Gemeinsamer Mailserver")
           : current === "custom"
-            ? t("Own SMTP settings", "Eigene SMTP-Einstellungen")
+            ? t("Separate mail server", "Eigener Mailserver")
             : t("Disabled", "Deaktiviert")}
         {instance.settings.smtpPending
           ? ` · ${t("Update pending", "Aktualisierung ausstehend")}`
@@ -105,13 +111,13 @@ export function SupabaseSmtpSettings({
           </Button>
           <Button asChild variant="ghost">
             <Link to="/settings/smtp">
-              {t("Global SMTP settings", "Globale SMTP-Einstellungen")}
+              {t("Shared email settings", "Gemeinsamer Mailserver")}
             </Link>
           </Button>
         </div>
       )}
       {editing && (
-        <form onSubmit={save} className="flex max-w-2xl flex-col gap-5">
+        <form onChange={()=>setNotice("")} onSubmit={save} className="flex max-w-2xl flex-col gap-5">
           <fieldset disabled={busy || saving} className="flex flex-col gap-4">
             <FieldGroup className="grid sm:grid-cols-2">
               <Field className="sm:col-span-2">
@@ -127,10 +133,10 @@ export function SupabaseSmtpSettings({
                   }}
                 >
                   <NativeSelectOption value="global">
-                    {t("Use global SMTP", "Globales SMTP verwenden")}
+                    {t("Use shared mail server", "Gemeinsamer Mailserver")}
                   </NativeSelectOption>
                   <NativeSelectOption value="custom">
-                    {t("Own SMTP settings", "Eigene SMTP-Einstellungen")}
+                    {t("Separate mail server", "Eigener Mailserver")}
                   </NativeSelectOption>
                   <NativeSelectOption value="disabled">
                     {t("Disable email", "E-Mail deaktivieren")}
@@ -139,7 +145,7 @@ export function SupabaseSmtpSettings({
                 <FieldDescription>
                   {t(
                     "Own settings apply only to this instance. Saving verifies the connection and briefly restarts its Auth service. Stopped instances stay stopped.",
-                    "Eigene Einstellungen gelten nur für diese Instanz. Beim Speichern wird die Verbindung geprüft und ihr Auth-Dienst kurz neu gestartet. Gestoppte Instanzen bleiben gestoppt.",
+                    "Ein eigener Mailserver gilt nur für diese Datenbank. Beim Speichern prüft Shelter die Verbindung und startet den Anmeldedienst kurz neu. Gestoppte Datenbanken bleiben gestoppt.",
                   )}
                 </FieldDescription>
               </Field>
@@ -147,7 +153,7 @@ export function SupabaseSmtpSettings({
                 <>
                   {(
                     [
-                      ["host", t("SMTP host", "SMTP-Host"), "text", smtp?.host],
+                      ["host", t("Mail server address (SMTP)", "Adresse des Mailservers (SMTP)"), "text", smtp?.host],
                       [
                         "user",
                         t("SMTP username", "SMTP-Benutzername"),
@@ -219,6 +225,9 @@ export function SupabaseSmtpSettings({
                 {saving && <Spinner />}
                 {t("Save email settings", "E-Mail-Einstellungen speichern")}
               </Button>
+              {source!=="disabled" && <Button variant="outline" type="submit" value="test">
+                {t("Send test to my inbox","Testmail an mich senden")}
+              </Button>}
               <Button
                 type="button"
                 variant="ghost"

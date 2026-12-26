@@ -127,7 +127,7 @@ export function redactRuntimeLog(message: string, secretValues: string[]): strin
     fragments.add(value);
     for (const line of value.split(/\r?\n/)) if (line) fragments.add(line);
   }
-  let redacted = message;
+  let redacted = message.replace(/shelter_ai_[a-f0-9]{12,}/gi,"[REDACTED]");
   for (const secret of [...fragments].sort((left, right) => right.length - left.length)) {
     if (secret.length >= 4) {
       redacted = redacted.replace(escapedExpression(secret), "[REDACTED]");

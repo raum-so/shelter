@@ -46,11 +46,11 @@ export function deploymentAutomaticRecovery(deployment: Deployment): {
   deploymentId: string | null;
 } {
   const deploymentId = deployment.recoveryDeploymentId ?? deployment.rollbackDeploymentId ?? null;
-  if (deployment.rollbackStatus === 'automatic_succeeded' || deployment.automaticRollback === true) {
-    return { status: 'succeeded', deploymentId };
-  }
   if (deployment.rollbackStatus === 'automatic_failed') {
     return { status: 'failed', deploymentId };
+  }
+  if (deployment.rollbackStatus === 'automatic_succeeded' || deployment.automaticRollback === true) {
+    return { status: 'succeeded', deploymentId };
   }
   return { status: null, deploymentId };
 }

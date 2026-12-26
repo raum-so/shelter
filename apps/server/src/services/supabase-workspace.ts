@@ -28,10 +28,45 @@ CREATE TABLE IF NOT EXISTS supabase_backup_policies (
  hour_utc INTEGER NOT NULL DEFAULT 3, next_at TEXT, encrypted_destination TEXT,
  updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS supabase_verification_cleanup (
+ job_id TEXT PRIMARY KEY REFERENCES supabase_jobs(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS supabase_backup_intents (
+ job_id TEXT PRIMARY KEY REFERENCES supabase_jobs(id) ON DELETE CASCADE,
+ storage_revision TEXT
+);
+CREATE TABLE IF NOT EXISTS supabase_backup_copies (
+ backup_id TEXT PRIMARY KEY REFERENCES supabase_backups(id) ON DELETE CASCADE,
+ storage_revision TEXT NOT NULL, sha256 TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS supabase_backup_evidence (
+ backup_id TEXT PRIMARY KEY REFERENCES supabase_backups(id),
+ verified_sha TEXT, sampled_file INTEGER NOT NULL DEFAULT 0,
+ restore_error TEXT, upload_error TEXT
+);
+CREATE TABLE IF NOT EXISTS supabase_schedule_windows (
+ job_id TEXT PRIMARY KEY REFERENCES supabase_jobs(id) ON DELETE CASCADE,
+ ends_at INTEGER NOT NULL, started_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS supabase_maintenance (
+ job_id TEXT PRIMARY KEY REFERENCES supabase_jobs(id), started_at INTEGER NOT NULL,
+ finished_at INTEGER
+);
 CREATE TABLE IF NOT EXISTS supabase_backup_checks (
  backup_id TEXT PRIMARY KEY REFERENCES supabase_backups(id), checked_at TEXT,
  restored_at TEXT, offsite_at TEXT, error TEXT
 );
+CREATE TABLE IF NOT EXISTS supabase_deliveries (
+ id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+ instance_id TEXT NOT NULL REFERENCES supabase_instances(id), token_id TEXT,
+ publish INTEGER NOT NULL, revision TEXT NOT NULL, previous_deployment_id TEXT,
+ phase TEXT NOT NULL CHECK(phase IN ('preparing','configured','deploying','checking','verified','failed')),
+ deployment_id TEXT, job_id TEXT, error_code TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS supabase_delivery_active ON supabase_deliveries(project_id)
+ WHERE phase IN ('preparing','deploying','checking');
+CREATE UNIQUE INDEX IF NOT EXISTS supabase_delivery_deploy ON supabase_deliveries(deployment_id) WHERE deployment_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS supabase_delivery_history ON supabase_deliveries(project_id, instance_id, created_at);
 CREATE TABLE IF NOT EXISTS supabase_connection_checks (
  project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
  instance_id TEXT NOT NULL REFERENCES supabase_instances(id), deployment_id TEXT NOT NULL,
@@ -40,6 +75,7 @@ CREATE TABLE IF NOT EXISTS supabase_connection_checks (
 `;
 
 export type WorkspaceKind =
+  | "import-review"
   | "functions-sync"
   | "function-deploy"
   | "function-delete"
@@ -49,6 +85,7 @@ export type WorkspaceKind =
   | "backup-destination-check"
   | "backup-upload";
 export interface WorkspaceInput {
+  inventory?: unknown;
   name?: string | undefined;
   source?: string | undefined;
   expectedHash?: string | null | undefined;
@@ -57,7 +94,11 @@ export interface WorkspaceInput {
   query?: string | undefined;
   auth?: "anon" | "none" | undefined;
   projectId?: string | undefined;
+  checkRevision?: string | undefined;
+  deliveryId?: string | undefined;
+  tokenId?: string | undefined;
   backupId?: string | undefined;
+  storageRevision?: string | undefined;
 }
 export interface WorkspaceOperation {
   job_id: string;
@@ -109,6 +150,23 @@ export class SupabaseWorkspace {
         ].includes(kind)
       )
         throw conflict("Start this instance first", "INSTANCE_NOT_RUNNING");
+      if (kind === "backup-upload" || kind === "backup-destination-check") {
+        const storageRevision = this.store.storageRevision(instanceId);
+        if (!storageRevision) throw conflict("Configure external storage first", "BACKUP_DESTINATION_REQUIRED");
+        if (input.storageRevision && storageRevision !== input.storageRevision)
+          throw conflict("The storage settings changed", "BACKUP_DESTINATION_CHANGED");
+        input = { ...input, storageRevision };
+        if (kind === "backup-upload") {
+          const archive = this.store.backups(instanceId).find(backup =>
+            backup.id === input.backupId && backup.status === "ready"
+          );
+          if (!archive?.sha256) throw conflict("Choose an available backup", "INVALID_BACKUP");
+          input.expectedHash = archive.sha256;
+        }
+      }
+      if (kind === "backup-verify" && !this.store.backups(instanceId).some(backup =>
+        backup.id === input.backupId && backup.status === "ready" && backup.version === instance.version
+      )) throw conflict("A completed backup of this instance and version is required", "INVALID_BACKUP");
       const job = this.store.enqueue(instanceId, "start");
       this.db.sqlite
         .prepare(
@@ -140,7 +198,7 @@ export class SupabaseWorkspace {
       );
   }
   readResult(instanceId: string, jobId: string) {
-    if (!this.store.jobs(instanceId).some((j) => j.id === jobId))
+    if (!this.db.sqlite.prepare("SELECT 1 FROM supabase_jobs WHERE id=? AND instance_id=?").get(jobId,instanceId))
       throw notFound("Operation not found");
     const op = this.operation(jobId);
     return op?.encrypted_result

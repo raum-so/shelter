@@ -1,3 +1,4 @@
+import { useExpertMode } from '@/components/ExpertMode';
 import { MfaSettings } from "@/components/settings/MfaSettings";
 import { SecurityEvents } from "@/components/settings/SecurityEvents";
 import { ExternalDomainSettingsCard } from "../components/ExternalDomains";
@@ -192,8 +193,11 @@ function InlineNotice({
   );
 }
 
-export function SettingsPage({ section }: { section: SettingsSection }) {
+export function SettingsPage({ section, protectionOnly = false }: { section: SettingsSection; protectionOnly?: boolean }) {
   const { t } = useI18n();
+  const { expert } = useExpertMode();
+  const panelHelp = t('Use a free address such as panel.example.com for the place where you sign in to Shelter. Your websites get separate addresses.', 'Wähle eine freie Adresse wie panel.beispiel.de für deine Anmeldung bei Shelter. Deine Websites bekommen eigene Adressen.');
+  const tunnelHelp = t('The tunnel connects Cloudflare to this server. Keep the suggested name unless you have already set up a different tunnel.', 'Der Tunnel verbindet Cloudflare mit diesem Server. Behalte den vorgeschlagenen Namen, außer du hast bereits einen anderen Tunnel eingerichtet.');
   const queryClient = useQueryClient();
   const githubUpgrade = useGitHubUpgradeManifest();
   const accessProtectionErrorMessage = (error: unknown) => {
@@ -201,10 +205,10 @@ export function SettingsPage({ section }: { section: SettingsSection }) {
       ? (error.details as { code?: unknown }).code
       : undefined;
     if (code === 'PANEL_DOMAIN_CHANGED') {
-      return t('The panel hostname changed. Review the current hostname before confirming it.', 'Der Panel-Hostname wurde geändert. Prüfe den aktuellen Hostnamen, bevor du ihn bestätigst.');
+      return t('The panel hostname changed. Review the current hostname before confirming it.', 'Die Adresse des Panels hat sich geändert. Prüfe die neue Adresse, bevor du sie bestätigst.');
     }
     if (code === 'PANEL_DOMAIN_REQUIRED') {
-      return t('Set up a panel hostname before confirming Cloudflare Access.', 'Richte einen Panel-Hostnamen ein, bevor du Cloudflare Access bestätigst.');
+      return t('Set up a panel hostname before confirming Cloudflare Access.', 'Richte zuerst eine Webadresse für das Panel ein.');
     }
     return t('Shelter could not update the administrator confirmation. Refresh the settings and try again.', 'Shelter konnte die Administrator-Bestätigung nicht aktualisieren. Lade die Einstellungen neu und versuche es erneut.');
   };
@@ -220,6 +224,7 @@ export function SettingsPage({ section }: { section: SettingsSection }) {
   const [form, setForm] = useState<FormState>(emptyForm);
   const [cloudflareTouched, setCloudflareTouched] = useState<Partial<Record<CloudflareConfigField, boolean>>>({});
   const [passwordForm, setPasswordForm] = useState<PasswordFormState>(emptyPasswordForm);
+  const [recoveryPendingOrVisible, setRecoveryPendingOrVisible] = useState(false);
   const [hydrated, setHydrated] = useState(false);
   const [connectionNotice, setConnectionNotice] = useState<ConnectionNotice | null>(null);
   const [redirectCopied, setRedirectCopied] = useState(false);
@@ -464,7 +469,7 @@ export function SettingsPage({ section }: { section: SettingsSection }) {
       void queryClient.invalidateQueries({ queryKey: ['cloudflare-settings'] });
       void queryClient.invalidateQueries({ queryKey: ['overview'] });
       toast.success(t('Administrator confirmation saved', 'Administrator-Bestätigung gespeichert'), {
-        description: t('It is tied to this exact panel hostname.', 'Sie ist an diesen exakten Panel-Hostnamen gebunden.'),
+        description: t('It is tied to this exact panel hostname.', 'Sie gilt nur für diese Adresse des Panels.'),
         id: 'cloudflare-access-confirm',
       });
     },
@@ -529,6 +534,7 @@ export function SettingsPage({ section }: { section: SettingsSection }) {
     onSuccess: (result) => {
       setPasswordForm(emptyPasswordForm);
       void queryClient.invalidateQueries({ queryKey: ['api-tokens'] });
+      void queryClient.invalidateQueries({ queryKey: ['security-events'] });
       toast.success(t('Password changed', 'Passwort geändert'), {
         description: passwordInvalidationSummary(result),
         id: 'password-change',
@@ -659,7 +665,7 @@ export function SettingsPage({ section }: { section: SettingsSection }) {
     && (cloudflareConfigDirty || Boolean(form.apiToken));
   const hasUnsavedPasswordChanges = section === 'security'
     && Object.values(passwordForm).some(Boolean);
-  const hasUnsavedChanges = hasUnsavedCloudflareChanges || hasUnsavedPasswordChanges;
+  const hasUnsavedChanges = hasUnsavedCloudflareChanges || hasUnsavedPasswordChanges || recoveryPendingOrVisible;
 
   useEffect(() => {
     if (!hasUnsavedChanges) return;
@@ -675,8 +681,11 @@ export function SettingsPage({ section }: { section: SettingsSection }) {
   const unsavedChangesGuard = (
     <NavigationGuard
       when={hasUnsavedChanges && !oauthRedirecting.current}
-      title={t('Discard unsaved changes?', 'Ungespeicherte Änderungen verwerfen?')}
-      description={hasUnsavedCloudflareChanges
+      locked={recoveryPendingOrVisible}
+      title={recoveryPendingOrVisible ? t('Save your recovery codes first', 'Sichere zuerst deine Wiederherstellungscodes') : t('Discard unsaved changes?', 'Ungespeicherte Änderungen verwerfen?')}
+      description={recoveryPendingOrVisible
+        ? t('These codes are shown only once. Store them before leaving this page.', 'Diese Codes werden nur einmal angezeigt. Sichere sie, bevor du diese Seite verlässt.')
+        : hasUnsavedCloudflareChanges
         ? t('Your Cloudflare configuration changes have not been saved.', 'Deine Änderungen an der Cloudflare-Konfiguration wurden noch nicht gespeichert.')
         : t('Your new administrator-password entries have not been saved.', 'Deine Eingaben für das neue Admin-Passwort wurden noch nicht gespeichert.')}
     />
@@ -685,7 +694,7 @@ export function SettingsPage({ section }: { section: SettingsSection }) {
   if (section === 'github') {
     const github = githubSettings.data;
     const installations = github?.installations ?? [];
-    const connected = Boolean(github?.connected && installations.length > 0);
+    const connected = Boolean(github?.connected && installations.some((installation) => !installation.suspendedAt));
     const githubAppUrl = trustedGitHubAppUrl(github?.appUrl);
     const githubInstallUrl = trustedGitHubAppUrl(github?.installUrl);
     const previewCapabilityStatus = githubPreviewCapabilityStatus(github?.previewCapability);
@@ -697,7 +706,7 @@ export function SettingsPage({ section }: { section: SettingsSection }) {
       <div className="flex min-w-0 flex-col gap-6">
         <SettingsHeader
           section="github"
-          status={<StatusBadge status={githubSettings.isLoading ? 'pending' : connected ? 'connected' : github?.configured ? 'ready' : 'offline'} />}
+          status={<StatusBadge status={githubSettings.isLoading ? 'pending' : connected ? 'connected' : github?.configured && !installations.length ? 'ready' : 'offline'} />}
         />
 
         {githubSettings.isLoading ? (
@@ -720,21 +729,21 @@ export function SettingsPage({ section }: { section: SettingsSection }) {
             )}
 
             {!github?.configured ? (
-              <section className="grid max-w-5xl items-start gap-6 xl:grid-cols-[minmax(0,1fr)_20rem]" aria-label={t('Register GitHub App', 'GitHub App registrieren')}>
+              <section className="grid max-w-6xl items-start gap-6 lg:grid-cols-[minmax(0,1fr)_18rem] xl:grid-cols-[minmax(0,1fr)_20rem]" aria-label={t('Register GitHub App', 'GitHub App registrieren')}>
                 <Card>
                   <CardHeader className="border-b">
                     <SectionHeading
                       eyebrow={t('One-time setup', 'Einmalige Einrichtung')}
                       title={t('Register GitHub App', 'GitHub App registrieren')}
-                      description={t('Shelter creates a dedicated app for this server through the official GitHub App Manifest. No passwords or personal tokens are needed.', 'Shelter erstellt über das offizielle GitHub-App-Manifest eine eigene App für diesen Server. Passwörter oder persönliche Tokens werden nicht benötigt.')}
+                      description={t('GitHub asks which projects Shelter may see. You do not need to enter your GitHub password or a personal access token in Shelter.', 'GitHub fragt dich, welche Projekte Shelter sehen darf. Du brauchst dafür weder ein Passwort noch einen persönlichen Schlüssel in Shelter einzutragen.')}
                     />
                   </CardHeader>
                   <CardContent className="grid gap-6">
                     <ul className="grid gap-3 text-sm" aria-label={t('GitHub App permissions', 'Berechtigungen der GitHub App')}>
                       {[
-                        [t('Read repositories', 'Repositories lesen'), t('Fetch source code and branches for deployments', 'Quellcode und Branches für Deployments abrufen')],
-                        [t('Report deployments', 'Deployments melden'), t('Show commit status directly on GitHub', 'Commit-Status direkt auf GitHub anzeigen')],
-                        [t('Receive webhooks', 'Webhooks empfangen'), t('Deploy new commits automatically', 'Neue Commits automatisch bereitstellen')],
+                        [t('Read repositories', 'Projektdateien lesen'), t('Fetch source code and branches for deployments', 'Code für neue Versionen herunterladen')],
+                        [t('Report deployments', 'Ergebnis melden'), t('Show commit status directly on GitHub', 'Auf GitHub anzeigen, ob die Veröffentlichung geklappt hat')],
+                        [t('Receive webhooks', 'Änderungen empfangen'), t('Deploy new commits automatically', 'Bei Änderungen auf GitHub automatisch veröffentlichen')],
                       ].map(([title, description]) => (
                         <li key={title} className="grid grid-cols-[1.75rem_minmax(0,1fr)] gap-3">
                           <span className="mt-0.5 grid size-7 place-items-center rounded-md border bg-muted/30 text-muted-foreground">
@@ -768,7 +777,7 @@ export function SettingsPage({ section }: { section: SettingsSection }) {
                   </CardContent>
                 </Card>
 
-                <aside className="border-t pt-6 xl:border-t-0 xl:border-l xl:pt-0 xl:pl-6" aria-labelledby="github-security-title">
+                <aside className="border-t pt-6 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-6" aria-labelledby="github-security-title">
                   <h2 id="github-security-title" className="text-base font-semibold">{t('Secure from the start', 'Sicher von Anfang an')}</h2>
                   <p className="mt-2 text-sm leading-6 text-muted-foreground">
                     {t('A GitHub App can access only the organizations and repositories you explicitly select on GitHub.', 'Eine GitHub App erhält nur Zugriff auf die Organisationen und Repositories, die du bei GitHub ausdrücklich auswählst.')}
@@ -845,7 +854,7 @@ export function SettingsPage({ section }: { section: SettingsSection }) {
                       </CardTitle>
                       <CardDescription className="mt-1">{t('Dedicated GitHub App for this Shelter server', 'Eigene GitHub App für diesen Shelter-Server')}</CardDescription>
                     </div>
-                    <StatusBadge status={connected ? 'connected' : 'ready'} />
+                    <StatusBadge status={connected ? 'connected' : installations.length ? 'offline' : 'ready'} />
                   </CardHeader>
                   <CardContent className="grid gap-5">
                     <dl className="grid gap-5 sm:grid-cols-3">
@@ -985,83 +994,84 @@ export function SettingsPage({ section }: { section: SettingsSection }) {
         <div className="flex min-w-0 flex-col gap-6">
           <SettingsHeader section="security" />
           <div className="grid max-w-6xl items-start gap-6 lg:grid-cols-2">
-            <div className="flex min-w-0 flex-col gap-6"><MfaSettings /><SecurityEvents /></div>
-          <section aria-labelledby="password-settings-title" className="min-w-0">
-            <Card>
-            <CardHeader className="border-b">
-              <CardTitle id="password-settings-title">{t('Change administrator password', 'Admin-Passwort ändern')}</CardTitle>
-              <CardDescription>
-                {t('Choose a long, unique password. All other active sessions are signed out after the change.', 'Wähle ein langes, einzigartiges Passwort. Nach der Änderung werden alle anderen aktiven Sitzungen automatisch abgemeldet.')}
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <form className="grid gap-5" onSubmit={submitPassword}>
-                <div className="grid gap-4">
-                  <Field
-                    label={t('Current password', 'Aktuelles Passwort')}
-                    name="currentPassword"
-                    type="password"
-                    autoComplete="current-password"
-                    maxLength={1024}
-                    value={passwordForm.currentPassword}
-                    onChange={(event) => updatePassword('currentPassword', event.target.value)}
-                    disabled={changePassword.isPending}
-                    required
-                  />
-                  <Field
-                    label={t('New password', 'Neues Passwort')}
-                    name="newPassword"
-                    type="password"
-                    autoComplete="new-password"
-                    minLength={16}
-                    maxLength={1024}
-                    value={passwordForm.newPassword}
-                    onChange={(event) => updatePassword('newPassword', event.target.value)}
-                    hint={t('At least 16 characters; ideally a long passphrase used only here', 'Mindestens 16 Zeichen; am besten eine lange, nur hier verwendete Passphrase')}
-                    error={passwordForm.newPassword.length > 0 && passwordForm.newPassword.length < 16
-                      ? t('{count} more characters required', 'Noch {count} Zeichen erforderlich', { count: 16 - passwordForm.newPassword.length })
-                      : passwordIsUnchanged ? t('The new password must differ from the current password', 'Das neue Passwort muss sich vom aktuellen unterscheiden') : undefined}
-                    disabled={changePassword.isPending}
-                    required
-                  />
-                  <Field
-                    label={t('Confirm new password', 'Neues Passwort bestätigen')}
-                    name="passwordConfirmation"
-                    type="password"
-                    autoComplete="new-password"
-                    minLength={16}
-                    maxLength={1024}
-                    value={passwordForm.confirmation}
-                    onChange={(event) => updatePassword('confirmation', event.target.value)}
-                    error={confirmationDoesNotMatch ? t('The passwords do not match', 'Die Passwörter stimmen nicht überein') : undefined}
-                    disabled={changePassword.isPending}
-                    required
-                  />
-                </div>
+            <MfaSettings onRecoveryChange={setRecoveryPendingOrVisible} />
+            <section aria-labelledby="password-settings-title" className="min-w-0">
+              <Card>
+                <CardHeader className="border-b">
+                  <CardTitle id="password-settings-title">{t('Change administrator password', 'Admin-Passwort ändern')}</CardTitle>
+                  <CardDescription>
+                    {t('Use a long, unique passphrase to protect this installation.', 'Schütze diese Installation mit einer langen, nur hier verwendeten Passphrase.')}
+                  </CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <form className="grid gap-5" onSubmit={submitPassword}>
+                    <div className="grid gap-4">
+                      <Field
+                        label={t('Current password', 'Aktuelles Passwort')}
+                        name="currentPassword"
+                        type="password"
+                        autoComplete="current-password"
+                        maxLength={1024}
+                        value={passwordForm.currentPassword}
+                        onChange={(event) => updatePassword('currentPassword', event.target.value)}
+                        disabled={changePassword.isPending}
+                        required
+                      />
+                      <Field
+                        label={t('New password', 'Neues Passwort')}
+                        name="newPassword"
+                        type="password"
+                        autoComplete="new-password"
+                        minLength={16}
+                        maxLength={1024}
+                        value={passwordForm.newPassword}
+                        onChange={(event) => updatePassword('newPassword', event.target.value)}
+                        hint={t('At least 16 characters', 'Mindestens 16 Zeichen')}
+                        error={passwordForm.newPassword.length > 0 && passwordForm.newPassword.length < 16
+                          ? t('{count} more characters required', 'Noch {count} Zeichen erforderlich', { count: 16 - passwordForm.newPassword.length })
+                          : passwordIsUnchanged ? t('The new password must differ from the current password', 'Das neue Passwort muss sich vom aktuellen unterscheiden') : undefined}
+                        disabled={changePassword.isPending}
+                        required
+                      />
+                      <Field
+                        label={t('Confirm new password', 'Neues Passwort bestätigen')}
+                        name="passwordConfirmation"
+                        type="password"
+                        autoComplete="new-password"
+                        minLength={16}
+                        maxLength={1024}
+                        value={passwordForm.confirmation}
+                        onChange={(event) => updatePassword('confirmation', event.target.value)}
+                        error={confirmationDoesNotMatch ? t('The passwords do not match', 'Die Passwörter stimmen nicht überein') : undefined}
+                        disabled={changePassword.isPending}
+                        required
+                      />
+                    </div>
 
-                <p className="flex items-start gap-2 text-xs leading-5 text-muted-foreground">
-                  <ShieldCheck size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
-                  {t('Your current session remains active; all other devices are signed out and every API token is revoked.', 'Deine aktuelle Sitzung bleibt bestehen; alle anderen Geräte werden abgemeldet und alle API-Token widerrufen.')}
-                </p>
-                {changePassword.isError && (
-                  <InlineNotice tone="error" title={t('The password could not be changed', 'Das Passwort konnte nicht geändert werden')}>
-                    {changePassword.error instanceof Error ? changePassword.error.message : t('Check your entries and try again.', 'Bitte prüfe deine Eingaben und versuche es erneut.')}
-                  </InlineNotice>
-                )}
-                {changePassword.isSuccess && (
-                  <InlineNotice tone="success" title={t('Password changed', 'Passwort geändert')}>
-                    {passwordInvalidationSummary(changePassword.data)}
-                  </InlineNotice>
-                )}
-                <div className="flex justify-end">
-                  <Button type="submit" loading={changePassword.isPending} disabled={!canChangePassword || changePassword.isPending} className="w-full sm:w-auto">
-                    {changePassword.isPending ? t('Updating password …', 'Passwort wird aktualisiert …') : t('Update password', 'Passwort aktualisieren')} {!changePassword.isPending && <ArrowRight aria-hidden="true" />}
-                  </Button>
-                </div>
-              </form>
-            </CardContent>
-            </Card>
-          </section>
+                    <p className="flex items-start gap-2 text-xs leading-5 text-muted-foreground">
+                      <ShieldCheck size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
+                      {t('You stay signed in here. All other sessions end and all API tokens are revoked.', 'Du bleibst hier angemeldet. Alle anderen Sitzungen enden und alle API-Token werden widerrufen.')}
+                    </p>
+                    {changePassword.isError && (
+                      <InlineNotice tone="error" title={t('The password could not be changed', 'Das Passwort konnte nicht geändert werden')}>
+                        {changePassword.error instanceof Error ? changePassword.error.message : t('Check your entries and try again.', 'Bitte prüfe deine Eingaben und versuche es erneut.')}
+                      </InlineNotice>
+                    )}
+                    {changePassword.isSuccess && (
+                      <InlineNotice tone="success" title={t('Password changed', 'Passwort geändert')}>
+                        {passwordInvalidationSummary(changePassword.data)}
+                      </InlineNotice>
+                    )}
+                    <div className="flex justify-end">
+                      <Button type="submit" loading={changePassword.isPending} disabled={!canChangePassword || changePassword.isPending} className="w-full sm:w-auto">
+                        {changePassword.isPending ? t('Updating password …', 'Passwort wird aktualisiert …') : t('Update password', 'Passwort aktualisieren')} {!changePassword.isPending && <ArrowRight aria-hidden="true" />}
+                      </Button>
+                    </div>
+                  </form>
+                </CardContent>
+              </Card>
+            </section>
+            <div className="min-w-0 lg:col-span-2"><SecurityEvents /></div>
           </div>
         </div>
       </>
@@ -1090,6 +1100,48 @@ export function SettingsPage({ section }: { section: SettingsSection }) {
     );
   }
 
+  const protection = panelAccessProtection?.panelDomain && (
+    <CloudflareAccessProtectionCard
+      accessProtection={panelAccessProtection}
+      accountId={settings.data?.accountId}
+      pending={confirmAccessProtection.isPending || revokeAccessProtection.isPending}
+      error={confirmAccessProtection.error || revokeAccessProtection.error
+        ? accessProtectionErrorMessage(confirmAccessProtection.error ?? revokeAccessProtection.error)
+        : null}
+      success={confirmAccessProtection.isSuccess
+        ? 'confirmed'
+        : revokeAccessProtection.isSuccess
+          ? 'revoked'
+          : null}
+      onConfirm={() => {
+        revokeAccessProtection.reset();
+        confirmAccessProtection.mutate();
+      }}
+      onRevoke={() => {
+        confirmAccessProtection.reset();
+        revokeAccessProtection.mutate();
+      }}
+    />
+  );
+
+  if (protectionOnly) {
+    return (
+      <div className="flex min-w-0 max-w-4xl flex-col gap-6">
+        <SettingsHeader section="cloudflare" />
+        {protection || (
+          <Alert>
+            <Cloud aria-hidden="true" />
+            <AlertTitle>{t('Connect a panel domain first', 'Verbinde zuerst eine Panel-Domain')}</AlertTitle>
+            <AlertDescription>
+              {t('An exact hostname is required for the Access policy.', 'Für die Zugriffsregeln brauchst du die genaue Adresse des Panels.')}{' '}
+              <Link className="font-medium underline underline-offset-4" to="/setup/cloudflare">{t('Configure Cloudflare', 'Cloudflare einrichten')}</Link>
+            </AlertDescription>
+          </Alert>
+        )}
+      </div>
+    );
+  }
+
   return (
     <>
       {unsavedChangesGuard}
@@ -1100,7 +1152,7 @@ export function SettingsPage({ section }: { section: SettingsSection }) {
         />
 
       {!configured && (
-        <Alert role="note" className="items-start p-4">
+        <Alert role="note" className="max-w-6xl items-start p-4">
           <Cloud aria-hidden="true" />
           <AlertTitle>Cloudflare Tunnel</AlertTitle>
           <AlertDescription>
@@ -1109,7 +1161,7 @@ export function SettingsPage({ section }: { section: SettingsSection }) {
         </Alert>
       )}
 
-      <section className={configured ? 'grid max-w-4xl items-start gap-6' : 'grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_21rem]'}>
+      <section className={configured ? 'grid max-w-4xl items-start gap-6' : 'grid max-w-6xl items-start gap-6 lg:grid-cols-[minmax(0,1fr)_18rem] xl:grid-cols-[minmax(0,1fr)_21rem]'}>
         <div className="grid min-w-0 gap-5">
           {connectionNotice && (
             <InlineNotice tone={connectionNotice.tone} title={connectionNotice.title}>
@@ -1317,8 +1369,8 @@ export function SettingsPage({ section }: { section: SettingsSection }) {
                     </InlineNotice>
                   )}
                   <div className="grid gap-4 md:grid-cols-2">
-                    <Field label={t('Tunnel name', 'Tunnel-Name')} name="oauthTunnelName" value={form.tunnelName} onChange={(event) => update('tunnelName', event.target.value)} placeholder="shelter" hint={t('Created if it does not exist', 'Wird angelegt, falls er noch nicht existiert')} error={cloudflareTouched.tunnelName ? cloudflareErrors.tunnelName : undefined} disabled={cloudflareBusy} required />
-                    <Field label={t('Panel domain', 'Panel-Domain')} name="oauthPanelDomain" value={form.panelDomain} onChange={(event) => update('panelDomain', event.target.value)} placeholder="panel.example.com" hint={t('Unused subdomain for this dashboard', 'Freie Subdomain für dieses Dashboard')} error={cloudflareTouched.panelDomain ? cloudflareErrors.panelDomain : undefined} disabled={cloudflareBusy} required />
+                    <Field label={t('Tunnel name', 'Tunnel-Name')} help={tunnelHelp} name="oauthTunnelName" value={form.tunnelName} onChange={(event) => update('tunnelName', event.target.value)} placeholder="shelter" hint={t('Created if it does not exist', 'Wird angelegt, falls er noch nicht existiert')} error={cloudflareTouched.tunnelName ? cloudflareErrors.tunnelName : undefined} disabled={cloudflareBusy} required />
+                    <Field label={t('Panel domain', 'Panel-Adresse')} help={panelHelp} name="oauthPanelDomain" value={form.panelDomain} onChange={(event) => update('panelDomain', event.target.value)} placeholder="panel.example.com" hint={t('Unused subdomain for this dashboard', 'Freie Subdomain für dieses Dashboard')} error={cloudflareTouched.panelDomain ? cloudflareErrors.panelDomain : undefined} disabled={cloudflareBusy} required />
                   </div>
                   {save.isError && save.variables === 'oauth' && (
                     <InlineNotice tone="error" title={t('Tunnel could not be configured', 'Tunnel konnte nicht eingerichtet werden')}>
@@ -1339,20 +1391,20 @@ export function SettingsPage({ section }: { section: SettingsSection }) {
 
           {authorized && configured && !settings.data?.oauthPending && (
             <Card className="gap-0 py-0">
-              <Accordion type="single" collapsible>
+              <Accordion type="single" collapsible defaultValue={expert ? 'routing' : undefined}>
                 <AccordionItem value="routing" className="border-0">
                   <AccordionTrigger className="px-5 py-4 hover:no-underline sm:px-6">
                     <span className="flex items-center gap-3 text-left">
                       <Network size={17} className="text-muted-foreground" aria-hidden="true" />
-                      <span><strong className="block text-sm">{t('Change routing settings', 'Routing-Einstellungen ändern')}</strong><small className="block text-xs font-normal text-muted-foreground">{t('Update tunnel name and panel domain', 'Tunnel-Name und Panel-Domain aktualisieren')}</small></span>
+                      <span><strong className="block text-sm">{t('Change routing settings', 'Verbindung ändern')}</strong><small className="block text-xs font-normal text-muted-foreground">{t('Update tunnel name and panel domain', 'Tunnel und Webadresse des Panels anpassen')}</small></span>
                     </span>
                   </AccordionTrigger>
                   <AccordionContent className="px-5 pb-5 sm:px-6 sm:pb-6">
                     <Separator className="mb-5" />
                     <form className="grid gap-5" onSubmit={submitRouting}>
                       <div className="grid gap-4 md:grid-cols-2">
-                        <Field label={t('Tunnel name', 'Tunnel-Name')} name="connectedTunnelName" value={form.tunnelName} onChange={(event) => update('tunnelName', event.target.value)} placeholder="shelter" error={cloudflareTouched.tunnelName ? cloudflareErrors.tunnelName : undefined} disabled={cloudflareBusy} required />
-                        <Field label={t('Panel domain', 'Panel-Domain')} name="connectedPanelDomain" value={form.panelDomain} onChange={(event) => update('panelDomain', event.target.value)} placeholder="panel.example.com" error={cloudflareTouched.panelDomain ? cloudflareErrors.panelDomain : undefined} disabled={cloudflareBusy} required />
+                        <Field label={t('Tunnel name', 'Tunnel-Name')} help={tunnelHelp} name="connectedTunnelName" value={form.tunnelName} onChange={(event) => update('tunnelName', event.target.value)} placeholder="shelter" error={cloudflareTouched.tunnelName ? cloudflareErrors.tunnelName : undefined} disabled={cloudflareBusy} required />
+                        <Field label={t('Panel domain', 'Panel-Adresse')} help={panelHelp} name="connectedPanelDomain" value={form.panelDomain} onChange={(event) => update('panelDomain', event.target.value)} placeholder="panel.example.com" error={cloudflareTouched.panelDomain ? cloudflareErrors.panelDomain : undefined} disabled={cloudflareBusy} required />
                       </div>
                       {save.isSuccess && save.variables === 'routing' && (
                         <InlineNotice tone="success" title={t('Routing updated', 'Routing aktualisiert')}>
@@ -1376,29 +1428,7 @@ export function SettingsPage({ section }: { section: SettingsSection }) {
             </Card>
           )}
 
-          {panelAccessProtection?.panelDomain && (
-            <CloudflareAccessProtectionCard
-              accessProtection={panelAccessProtection}
-              accountId={settings.data?.accountId}
-              pending={confirmAccessProtection.isPending || revokeAccessProtection.isPending}
-              error={confirmAccessProtection.error || revokeAccessProtection.error
-                ? accessProtectionErrorMessage(confirmAccessProtection.error ?? revokeAccessProtection.error)
-                : null}
-              success={confirmAccessProtection.isSuccess
-                ? 'confirmed'
-                : revokeAccessProtection.isSuccess
-                  ? 'revoked'
-                  : null}
-              onConfirm={() => {
-                revokeAccessProtection.reset();
-                confirmAccessProtection.mutate();
-              }}
-              onRevoke={() => {
-                confirmAccessProtection.reset();
-                revokeAccessProtection.mutate();
-              }}
-            />
-          )}
+          {protection}
 
           {(!configured || settings.data?.authMethod === 'api_token') && (
             <Card className="gap-0 py-0">
@@ -1419,7 +1449,9 @@ export function SettingsPage({ section }: { section: SettingsSection }) {
                     <Button variant="outline" asChild className="w-fit"><a href={cloudflareTokenTemplateUrl(form.accountId)} target="_blank" rel="noreferrer">{t('1. Create Cloudflare token', '1. Cloudflare-Token erstellen')} <ExternalLink aria-hidden="true" /></a></Button>
                     <div className="grid gap-4 md:grid-cols-2">
                       <Field
+                        className="md:col-span-2"
                         label={t('API token', 'API-Token')}
+                        help={t('A private key from Cloudflare that gives Shelter access to your account. Only use this option if you cannot connect through sign-in.', 'Ein geheimer Schlüssel von Cloudflare, der Shelter Zugriff auf dein Konto gibt. Nutze ihn, wenn die normale Anmeldung nicht möglich ist.')}
                         name="apiToken"
                         type="password"
                         autoComplete="new-password"
@@ -1441,6 +1473,7 @@ export function SettingsPage({ section }: { section: SettingsSection }) {
                       </div>
                       <Field
                         label={t('Account ID', 'Konto-ID')}
+                        help={t('You can find this identifier in the overview of your Cloudflare account. It is different from the zone ID of a domain.', 'Diese Kennung findest du in der Kontoübersicht bei Cloudflare. Jede Domain hat zusätzlich eine eigene Zonen-ID.')}
                         name="tokenAccountId"
                         value={form.accountId}
                         onChange={(event) => update('accountId', event.target.value)}
@@ -1449,8 +1482,8 @@ export function SettingsPage({ section }: { section: SettingsSection }) {
                         disabled={cloudflareBusy}
                         required
                       />
-                      <details className="md:col-span-2"><summary className="cursor-pointer text-sm">{t('Advanced: tunnel name', 'Erweitert: Tunnelname')}</summary><div className="pt-3"><Field label={t('Tunnel name', 'Tunnel-Name')} name="tokenTunnelName" value={form.tunnelName} onChange={(event) => update('tunnelName', event.target.value)} placeholder="shelter" error={cloudflareTouched.tunnelName ? cloudflareErrors.tunnelName : undefined} disabled={cloudflareBusy} required /></div></details>
-                      <Field label={t('Panel domain', 'Panel-Domain')} name="tokenPanelDomain" value={form.panelDomain} onChange={(event) => update('panelDomain', event.target.value)} placeholder="panel.example.com" error={cloudflareTouched.panelDomain ? cloudflareErrors.panelDomain : undefined} disabled={cloudflareBusy} required />
+                      <Field label={t('Panel domain', 'Panel-Adresse')} help={panelHelp} name="tokenPanelDomain" value={form.panelDomain} onChange={(event) => update('panelDomain', event.target.value)} placeholder="panel.example.com" error={cloudflareTouched.panelDomain ? cloudflareErrors.panelDomain : undefined} disabled={cloudflareBusy} required />
+                      <details open={expert} className="md:col-span-2"><summary className="cursor-pointer text-sm">{t('Advanced: tunnel name', 'Erweitert: Tunnelname')}</summary><div className="pt-3"><Field label={t('Tunnel name', 'Tunnel-Name')} help={tunnelHelp} name="tokenTunnelName" value={form.tunnelName} onChange={(event) => update('tunnelName', event.target.value)} placeholder="shelter" error={cloudflareTouched.tunnelName ? cloudflareErrors.tunnelName : undefined} disabled={cloudflareBusy} required /></div></details>
                     </div>
                     <div className="flex items-start gap-2 text-xs leading-relaxed text-muted-foreground">
                       <LockKeyhole size={15} className="mt-0.5 shrink-0" aria-hidden="true" />
@@ -1467,7 +1500,7 @@ export function SettingsPage({ section }: { section: SettingsSection }) {
                       </InlineNotice>
                     )}
                     <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between">
-                      <Button type="submit" loading={save.isPending && save.variables === 'api_token'} disabled={!canSaveToken || cloudflareBusy} className="w-full sm:w-auto">
+                      <Button type="submit" loading={save.isPending && save.variables === 'api_token'} disabled={!canSaveToken || cloudflareBusy} className="h-auto min-h-9 w-full whitespace-normal sm:w-auto">
                         {save.isPending && save.variables === 'api_token' ? t('Saving token …', 'Token wird gespeichert …') : t('3. Connect and create routing', '3. Verbinden und Routing einrichten')}
                       </Button>
                     </div>
@@ -1480,14 +1513,14 @@ export function SettingsPage({ section }: { section: SettingsSection }) {
         </div>
 
         {configured && <div className="xl:col-span-full"><ExternalDomainSettingsCard tunnelId={settings.data?.tunnelId} authMethod={settings.data?.authMethod} oauthAvailable={settings.data?.oauthAvailable} /></div>}
-        {!configured && <aside className="border-t pt-6 xl:sticky xl:top-8 xl:border-t-0 xl:border-l xl:pt-0 xl:pl-6" aria-labelledby="cloudflare-help-title">
+        {!configured && <aside className="border-t pt-6 lg:sticky lg:top-8 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-6" aria-labelledby="cloudflare-help-title">
           <h2 id="cloudflare-help-title" className="text-base font-semibold">{t('How it works', 'So funktioniert es')}</h2>
           <ol className="mt-4 grid gap-4">
             {[
-              ['1.', t('Connect Cloudflare', 'Cloudflare verbinden'), t('Create a scoped token using the template, or use an already configured OAuth connection.', 'Erstelle über die Vorlage einen begrenzten Token oder nutze eine bereits konfigurierte OAuth-Verbindung.')],
-              ['2.', t('Choose account and hostname', 'Account und Hostname wählen'), t('Shelter lists available accounts and configures routing.', 'Shelter zeigt verfügbare Accounts an und richtet das Routing ein.')],
-              ['3.', t('Use the tunnel', 'Tunnel verwenden'), t('The panel and projects remain reachable without a public VPS port.', 'Panel und Projekte bleiben ohne öffentlich offenen VPS-Port erreichbar.')],
-              ['4.', t('Protect the panel with Access', 'Panel mit Access schützen'), t('Add a Self-hosted Access application for the panel hostname and confirm the checklist in Shelter.', 'Lege eine Self-hosted-Access-Anwendung für den Panel-Hostnamen an und bestätige anschließend die Checkliste in Shelter.')],
+              ['1.', t('Connect Cloudflare', 'Cloudflare verbinden'), t('Create a scoped token using the template, or use an already configured OAuth connection.', 'Melde dich über die vorhandene Cloudflare-Verbindung an oder erstelle mit der Vorlage einen Schlüssel mit begrenzten Rechten.')],
+              ['2.', t('Choose account and hostname', 'Konto und Webadresse wählen'), t('Choose which Cloudflare account and address to use for this panel.', 'Wähle, über welches Cloudflare-Konto und welche Adresse dein Panel erreichbar sein soll.')],
+              ['3.', t('Use the tunnel', 'Tunnel verwenden'), t('The panel and projects remain reachable without a public VPS port.', 'Der Tunnel leitet Anfragen an das Panel und deine Projekte weiter. Am Server musst du dafür keinen Port öffnen.')],
+              ['4.', t('Protect the panel with Access', 'Panel mit Access schützen'), t('Add a Self-hosted Access application for the panel hostname and confirm the checklist in Shelter.', 'Lege in Cloudflare Access fest, wer das Panel öffnen darf. Gehe dann die Checkliste in Shelter durch.')],
             ].map(([number, title, description]) => (
               <li key={number} className="grid grid-cols-[1.25rem_minmax(0,1fr)] gap-2 text-sm">
                 <span className="text-muted-foreground" aria-hidden="true">{number}</span>

@@ -1,4 +1,12 @@
 import fs from "node:fs";
+import {verifyLocalArchive} from "./agent-upload.js";
+import { startPlayground } from "./inference-playground.js";
+import {authorizeDeployment} from "./agent-worker.js";
+import {runtimeFingerprint} from "./rollback-review.js";
+import { deploymentCapacity } from "./worker-progress.js";
+import { ModelWorker } from "./inference-worker.js";
+import { ModelRuntime } from "./inference-runtime.js";
+import { SupabaseDeliveries } from "./supabase-delivery.js";
 import { SupabaseWorker } from "./supabase-worker.js";
 import os from "node:os";
 import path from "node:path";
@@ -16,6 +24,7 @@ import type { Database } from "../lib/database.js";
 import { decryptString, resolveWithin } from "../lib/security.js";
 import type { DeploymentFailureKind, DeploymentRollbackStatus, DeploymentRow, ProjectRow } from "../types/models.js";
 import { createBuildPlan } from "./build-plan.js";
+import { APPLIED_BUILD_MEMORY_SETTING, effectiveBuildMemory } from "./build-resources.js";
 import { prepareGitSource } from "./git-source.js";
 import { GitHubService } from "./github.js";
 import { ProjectDeletionWorker } from "./project-deletion.js";
@@ -24,6 +33,8 @@ import { probeProjectContainer } from "./project-runtime-helper.js";
 import { analyzeProjectDirectory, type ProjectAnalysis } from "./project-analysis.js";
 import { captureProjectPreview, projectPreviewState } from "./project-preview.js";
 import { reconcileRouting } from "./routing.js";
+import { startAnalyticsReceiver } from "./analytics-receiver.js";
+import { runAnalytics } from "./analytics-proxy.js";
 import { ServerMetricsCollector } from "./server-metrics.js";
 import { updateJob, updatePending } from "./control-plane-updates.js";
 import {
@@ -37,6 +48,7 @@ import {
   MANAGED_LABEL_NAMESPACES,
   stableContainerNames
 } from "./runtime-identity.js";
+import { inspectRuntime } from "./runtime-inspect.js";
 
 const activeStatuses = new Set(["queued", "preparing", "building", "checking", "switching"]);
 const BUILDX_BUILDER_NAME = "shelter-builder";
@@ -82,6 +94,7 @@ class DeploymentActivationError extends Error {
 }
 
 export function deploymentFailureKind(error: unknown, status?: DeploymentRow["status"]): DeploymentFailureKind {
+  if (error instanceof Error && /^DEPLOYMENT_CAPACITY_(MEMORY|DISK|DOCKER|MEASUREMENTS)$/.test(error.message)) return "capacity";
   if (error instanceof CommandTimeoutError) return "timeout";
   if (error instanceof DeploymentCancelledError) return "cancelled";
   if (error instanceof DeploymentHealthcheckError) return "healthcheck";
@@ -150,12 +163,17 @@ export class DeploymentWorker {
   private heartbeatTimer: NodeJS.Timeout | null = null;
   private activeDeploymentAbort: AbortController | null = null;
   private previewBackfillPending = true;
+  private readonly models:ModelWorker;
+  private modelRetryAt=0;
   private readonly supabase: SupabaseWorker;
   private readonly projectDeletion: ProjectDeletionWorker;
   private readonly github: GitHubService;
   private readonly metrics: ServerMetricsCollector;
   private readonly projectNetworks: ProjectNetworkReconciler;
   private buildResourceLimitsSupported = false;
+  private buildMemory: string;
+  private builderRetryAt = 0;
+  private cleanupRetryAt = Infinity;
   private lastProjectNetworkReconcile = 0;
   private networkCapacityWarning = "";
 
@@ -165,8 +183,13 @@ export class DeploymentWorker {
     private readonly command: WorkerCommandRunner = runCommand,
     private readonly diskStat: WorkerDiskStatProvider = async (target) => fs.promises.statfs(target, { bigint: true })
   ) {
+    this.models=new ModelWorker(config,database,new ModelRuntime(config,command,{
+      name:BUILDX_BUILDER_NAME,
+      ready:async()=>{await this.refreshBuildMemory();return this.buildxEnvironment();}
+    }));
     this.supabase = new SupabaseWorker(config, database, command);
-    this.projectDeletion = new ProjectDeletionWorker(config, database);
+    this.buildMemory = effectiveBuildMemory(config, database);
+    this.projectDeletion = new ProjectDeletionWorker(config, database, command);
     this.github = new GitHubService(config, database);
     this.metrics = new ServerMetricsCollector(config, database);
     this.projectNetworks = new ProjectNetworkReconciler(config, database, command);
@@ -184,10 +207,17 @@ export class DeploymentWorker {
     reconcileRouting(this.config, this.database);
     this.heartbeatTimer = startWorkerHeartbeat(this.database);
     this.metrics.start();
+    try {await this.models.recover();}catch {this.modelRetryAt=Date.now()+15_000;}
+    let playground: Awaited<ReturnType<typeof startPlayground>> | null = null;
+    let playgroundRetryAt = 0;
+    const analyticsAbort = new AbortController();
+    const receiver = startAnalyticsReceiver(this.config, this.database);
+    const analytics = runAnalytics(this.config, this.database, analyticsAbort.signal);
 
     try {
       while (!this.stopping) {
         if (updatePending(this.config)) {
+          await this.models.drain();
           // Acknowledge only between iterations, after all earlier work has drained.
           // The host waits for this exact request before replacing the control plane.
           try {
@@ -197,16 +227,37 @@ export class DeploymentWorker {
           await wait(750);
           continue;
         }
+        if (!playground?.listening && Date.now() >= playgroundRetryAt) {
+          playgroundRetryAt = Date.now() + 15_000;
+          const runtime = new ModelRuntime(this.config, this.command);
+          playground = await startPlayground(this.config, this.database, runtime).catch(() => null);
+        }
+        // A failed idle resize must not stop backups, routing or deletion.
+        // Each build still requires a validated builder before it starts.
+        if (Date.now() >= this.builderRetryAt) {
+          try {
+            await this.refreshBuildMemory();
+          } catch {
+            this.builderRetryAt = Date.now() + 30_000;
+          }
+        }
         await this.reconcileProjectNetworks();
         await this.reconcileCloudflaredRestart();
         if (await this.cleanupNextPullRequestPreview()) continue;
+        if(Date.now()>=this.modelRetryAt) {
+          try {await this.models.reconcileApps();}catch{this.modelRetryAt=Date.now()+15_000;}
+        }
         if (await this.supabase.processNext()) continue;
         if (await this.projectDeletion.processNext()) continue;
         if (await this.github.processNextWebhookJob()) continue;
         if (await this.github.processNextCommitStatus()) continue;
         this.database.materializePendingGithubPush();
-        const deployment = this.database.claimNextQueuedDeployment();
+        const deployment = this.database.claimNextQueuedDeployment(row=>deploymentCapacity(this.config,this.database,row));
         if (!deployment) {
+          if (Date.now() >= this.cleanupRetryAt) await this.cleanupInactiveRuntimeContainers();
+          if(Date.now()>=this.modelRetryAt) {
+            try {if(await this.models.processNext(true))continue;}catch{this.modelRetryAt=Date.now()+15_000;}
+          }
           if (this.previewBackfillPending) {
             this.previewBackfillPending = false;
             await this.backfillProjectPreviews();
@@ -275,13 +326,20 @@ export class DeploymentWorker {
         await this.maintainDockerStorage(deployment.id);
       }
     } finally {
-      await this.metrics.stop();
+      if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
+      this.database.setSetting("worker.heartbeat", new Date(0).toISOString());
+      playground?.close();
+      await this.models.drain();
+      receiver?.close();
+      analyticsAbort.abort();
+      await Promise.all([this.metrics.stop(), analytics]);
     }
   }
 
   stop(): void {
     this.stopping = true;
     this.activeDeploymentAbort?.abort();
+    this.models.stop();
     if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
     void this.metrics.stop();
   }
@@ -326,7 +384,7 @@ export class DeploymentWorker {
   private buildxFingerprint(): string {
     return createHash("sha256").update(JSON.stringify({
       version: 1,
-      memory: this.config.BUILD_MEMORY,
+      memory: this.buildMemory,
       memorySwap: this.config.BUILD_MEMORY_SWAP,
       cpus: this.config.BUILD_CPUS,
       pidsLimit: this.config.BUILD_PIDS_LIMIT,
@@ -395,7 +453,7 @@ export class DeploymentWorker {
     return {
       owned,
       matches: marker === `${markerPrefix}${fingerprint}`
-        && Number(memory) === parseDockerMemoryBytes(this.config.BUILD_MEMORY)
+        && Number(memory) === parseDockerMemoryBytes(this.buildMemory)
         && Number(memorySwap) === parseDockerMemoryBytes(this.config.BUILD_MEMORY_SWAP)
         && Number(cpuPeriod) === BUILD_CPU_PERIOD
         && Number(cpuQuota) === this.buildCpuQuota()
@@ -409,7 +467,7 @@ export class DeploymentWorker {
       "--name", BUILDX_BUILDER_NAME,
       "--node", BUILDX_BUILDER_NODE,
       "--driver", "docker-container",
-      "--driver-opt", `memory=${this.config.BUILD_MEMORY}`,
+      "--driver-opt", `memory=${this.buildMemory}`,
       "--driver-opt", `memory-swap=${this.config.BUILD_MEMORY_SWAP}`,
       "--driver-opt", `cpu-period=${BUILD_CPU_PERIOD}`,
       "--driver-opt", `cpu-quota=${this.buildCpuQuota()}`,
@@ -500,6 +558,25 @@ export class DeploymentWorker {
     });
     this.buildResourceLimitsSupported = help.exitCode === 0 && /(^|\s)--resource(?:\s|$)/m.test(`${help.stdout}\n${help.stderr}`);
     await this.reconcileBuildxBuilder();
+    this.database.setSetting(APPLIED_BUILD_MEMORY_SETTING, this.buildMemory);
+  }
+
+  private async refreshBuildMemory(): Promise<void> {
+    const desired = effectiveBuildMemory(this.config, this.database);
+    if (desired === this.buildMemory && !this.builderRetryAt) return;
+    const previous = this.buildMemory;
+    this.buildMemory = desired;
+    try {
+      await this.reconcileBuildxBuilder();
+      this.database.setSetting(APPLIED_BUILD_MEMORY_SETTING, desired);
+      this.builderRetryAt = 0;
+    } catch (error) {
+      this.buildMemory = previous;
+      // Buildx may have already removed the previous container.
+      this.builderRetryAt = Date.now() + 30_000;
+      this.database.deleteSetting(APPLIED_BUILD_MEMORY_SETTING);
+      throw error;
+    }
   }
 
   private async ensureDockerReady(): Promise<void> {
@@ -524,7 +601,7 @@ export class DeploymentWorker {
         "--filter", `label=${namespace}.managed=true`,
         ...(label ? ["--filter", `label=${namespace}.${label.name}=${label.value}`] : [])
       ], { allowFailure: true });
-      for (const id of result.stdout.split("\n").map((value) => value.trim()).filter(Boolean)) ids.add(id);
+      for (const id of result.stdout.split("\n").map((value) => value.trim())) if (/^[a-f0-9]{12,64}$/.test(id)) ids.add(id);
     }
     return [...ids];
   }
@@ -541,9 +618,41 @@ export class DeploymentWorker {
     this.lastProjectNetworkReconcile = now;
   }
 
+  // Docker metrics can briefly lag a busy build. Keep the image, but never
+  // start it without a fresh sample or keep other jobs waiting indefinitely.
+  private async waitForCandidateCapacity(deployment: DeploymentRow, signal: AbortSignal): Promise<void> {
+    const deadline = Date.now() + Math.min(120_000, this.config.METRICS_INTERVAL_SECONDS * 3_000);
+    let waiting: string | null = null;
+    const progress = (reason: string | null) => this.database.sqlite.prepare(
+      "UPDATE worker_progress SET reason=?,progress_at=? WHERE id=?"
+    ).run(reason, new Date().toISOString(), deployment.id);
+    try {
+      for (;;) {
+        this.throwIfDeploymentCancelled(deployment.id, signal);
+        const reason = deploymentCapacity(this.config, this.database, deployment, true);
+        if (!reason) return;
+        if (Date.now() >= deadline) throw new Error("DEPLOYMENT_CAPACITY_" + reason.toUpperCase());
+        if (reason !== waiting) {
+          progress(reason);
+          waiting = reason;
+        }
+        await wait(Math.min(1_000, deadline - Date.now()), signal);
+      }
+    } finally {
+      if (waiting) progress(null);
+    }
+  }
+
+  private checkDeploymentApproval(id: string): void {
+    new SupabaseDeliveries(this.database).beforeBuild(id);
+    this.models.beforeBuild(id);
+    authorizeDeployment(this.database, id);
+  }
+
   private async process(deployment: DeploymentRow, signal: AbortSignal): Promise<void> {
     const project = this.database.getProject(deployment.project_id);
     if (!project) throw new Error("Projekt wurde gelöscht");
+    this.checkDeploymentApproval(deployment.id);
     const isPreview = deployment.deployment_scope === "preview";
     if (isPreview) {
       if (!deployment.preview_id || !this.database.beginPullRequestPreviewBuild(deployment.preview_id, deployment.id)) {
@@ -640,6 +749,10 @@ export class DeploymentWorker {
     this.throwIfDeploymentCancelled(deployment.id, signal);
     if (!isPreview && this.cancelIfSuperseded(project, deployment.id, commitSha)) return;
 
+    await this.waitForCandidateCapacity(deployment, signal);
+    this.throwIfDeploymentCancelled(deployment.id, signal);
+    if (!isPreview && this.cancelIfSuperseded(project, deployment.id, commitSha)) return;
+    this.checkDeploymentApproval(deployment.id);
     const previousActiveDeploymentId = isPreview ? null : project.active_deployment_id;
     const previewState = isPreview && deployment.preview_id
       ? this.database.getPullRequestPreview(deployment.preview_id)
@@ -659,13 +772,13 @@ export class DeploymentWorker {
     });
     const preparedDeployment = this.database.getDeployment(deployment.id) ?? deployment;
     const healthcheckPath = healthcheckPathFor(project, preparedDeployment);
-    await this.removeContainer(runtimeName);
+    await this.removeContainer(runtimeName, project.id, deployment.id);
     this.log(deployment.id, "system", "Starte versionsgebundenen Candidate-Container; die aktive Version bleibt online.");
     try {
       await this.startContainer(runtimeName, imageTag, project, internalPort, true, deployment.id, signal);
       await this.waitForHealth(runtimeName, internalPort, healthcheckPath, deployment.id, signal);
     } catch (error) {
-      await this.removeContainer(runtimeName);
+      await this.removeContainer(runtimeName, project.id, deployment.id);
       const rollbackStatus: DeploymentRollbackStatus = previousActiveDeploymentId
         ? previousRuntime ? "automatic_succeeded" : "automatic_failed"
         : "not_required";
@@ -673,13 +786,14 @@ export class DeploymentWorker {
         rollback_status: rollbackStatus,
         rollback_deployment_id: previousActiveDeploymentId
       });
-      if (error instanceof CommandCancelledError || error instanceof DeploymentCancelledError || signal.aborted) throw error;
+      if (error instanceof CommandCancelledError || error instanceof CommandTimeoutError ||
+          error instanceof DeploymentCancelledError || signal.aborted) throw error;
       throw new DeploymentHealthcheckError(error instanceof Error ? error.message : "Candidate-Healthcheck fehlgeschlagen");
     }
 
     this.throwIfDeploymentCancelled(deployment.id, signal);
     if (!isPreview && this.cancelIfSuperseded(project, deployment.id, commitSha)) {
-      await this.removeContainer(runtimeName);
+      await this.removeContainer(runtimeName, project.id, deployment.id);
       return;
     }
 
@@ -688,13 +802,23 @@ export class DeploymentWorker {
       return;
     }
 
-    const activation = this.database.beginDeploymentActivation(deployment.id, project.id, commitSha);
-    if (activation === "superseded") {
-      await this.removeContainer(runtimeName);
+    const activation = this.database.sqlite.transaction(() => {
+      this.checkDeploymentApproval(deployment.id);
+      return this.database.beginDeploymentActivation(deployment.id, project.id, commitSha);
+    });
+    let outcome: ReturnType<typeof activation>;
+    try {
+      outcome = activation.immediate();
+    } catch (error) {
+      await this.removeContainer(runtimeName, project.id, deployment.id);
+      throw error;
+    }
+    if (outcome === "superseded") {
+      await this.removeContainer(runtimeName, project.id, deployment.id);
       this.safeLog(deployment.id, "system", "Ein neuerer GitHub-Push liegt bereit; diese Version wird nicht aktiviert.");
       return;
     }
-    if (activation !== "activation_started") {
+    if (outcome !== "activation_started") {
       this.throwIfDeploymentCancelled(deployment.id, signal);
       throw new DeploymentActivationError("Deployment-Status hat sich vor der Aktivierung unerwartet geändert");
     }
@@ -732,7 +856,7 @@ export class DeploymentWorker {
         rollback_deployment_id: previousActiveDeploymentId
       });
       if (rollbackStatus !== "automatic_failed") {
-        await this.removeContainer(runtimeName);
+        await this.removeContainer(runtimeName, project.id, deployment.id);
       }
       if (error instanceof DeploymentCancelledError || error instanceof CommandCancelledError) throw error;
       throw error instanceof DeploymentActivationError
@@ -807,7 +931,7 @@ export class DeploymentWorker {
     if (!deployment || !previewId) throw new DeploymentActivationError("Preview-Zuordnung fehlt");
     const preview = this.database.getPullRequestPreview(previewId);
     if (!preview || preview.deployment_id !== deploymentId || preview.status === "closing") {
-      await this.removeContainer(runtimeName);
+      await this.removeContainer(runtimeName, project.id, deployment.id);
       throw new DeploymentCancelledError();
     }
 
@@ -823,7 +947,7 @@ export class DeploymentWorker {
       this.safeLog(deploymentId, "system", `Preview ist unter https://${preview.hostname} bereit.`);
 
       if (previousDeployment?.runtime_container && previousDeployment.runtime_container !== runtimeName) {
-        await this.removeContainer(previousDeployment.runtime_container);
+        await this.removeContainer(previousDeployment.runtime_container, project.id, previousDeployment.id);
       }
       try {
         await this.pruneImages(project.id, imageTag);
@@ -847,7 +971,7 @@ export class DeploymentWorker {
           throw new DeploymentActivationError("Aktive Preview konnte nach dem Routing-Fehler nicht zurückgesetzt werden");
         }
       }
-      await this.removeContainer(runtimeName);
+      await this.removeContainer(runtimeName, project.id, deployment.id);
       if (this.database.getDeployment(deploymentId)?.status === "ready") {
         this.database.updateDeployment(deploymentId, {
           status: "failed",
@@ -878,7 +1002,7 @@ export class DeploymentWorker {
       return false;
     }
     for (const deployment of deployments) {
-      if (deployment.runtime_container) await this.removeContainer(deployment.runtime_container);
+      if (deployment.runtime_container) await this.removeContainer(deployment.runtime_container, deployment.project_id, deployment.id);
     }
     reconcileRouting(this.config, this.database);
     if (preview.status !== "closing") {
@@ -939,6 +1063,7 @@ export class DeploymentWorker {
 
     const archivePath = resolveUploadArchiveForDeployment(this.config, this.database, project, deployment);
     if (!fs.existsSync(archivePath)) throw new Error("Quellarchiv fehlt");
+    await verifyLocalArchive(this.database,deployment,archivePath);
     this.log(deployment.id, "system", "Entpacke geprüftes Quellarchiv.");
     await fs.promises.mkdir(sourceRoot, { recursive: true, mode: 0o700 });
     await extractZipArchive(archivePath, sourceRoot, Math.min(this.config.MAX_UPLOAD_MB * 5 * 1024 * 1024, 2 * 1024 * 1024 * 1024));
@@ -1009,6 +1134,9 @@ export class DeploymentWorker {
     fileStorage: boolean,
     signal: AbortSignal
   ): Promise<void> {
+    // Capture changes admitted immediately before this deployment was claimed.
+    // The API blocks changes after the claim, keeping this build's budget stable.
+    await this.refreshBuildMemory();
     const args = [
       "buildx", "build",
       "--builder", BUILDX_BUILDER_NAME,
@@ -1022,7 +1150,7 @@ export class DeploymentWorker {
     ];
     if (this.buildResourceLimitsSupported) {
       args.push(
-        "--resource", `memory=${this.config.BUILD_MEMORY}`,
+        "--resource", `memory=${this.buildMemory}`,
         "--resource", `memory-swap=${this.config.BUILD_MEMORY_SWAP}`,
         "--resource", `cpu-period=${BUILD_CPU_PERIOD}`,
         "--resource", `cpu-quota=${this.buildCpuQuota()}`
@@ -1118,8 +1246,14 @@ export class DeploymentWorker {
     ];
     if (deploymentId) args.push("--label", `shelter.deployment=${deploymentId}`);
     for (const [key, value] of environment) args.push("-e", `${key}=${value}`);
+    const ai=this.models.environment(deployment);
+    if(deployment && deployment.deployment_scope!=="preview" && deployment.status==="checking") {
+      this.database.sqlite.prepare("INSERT OR REPLACE INTO deployment_runtime_settings VALUES(?,?)")
+        .run(deployment.id,runtimeFingerprint(this.database,project.id,deployment.id));
+    }
+    if(ai)args.push("-e","SHELTER_AI_URL","-e","SHELTER_AI_TOKEN");
     args.push(imageTag);
-    await this.command("docker", args, signal ? { signal } : {});
+    await this.command("docker", args, {...(signal?{signal}:{}),...(ai?{env:{...process.env,...ai}}:{})});
   }
 
   private async waitForHealth(
@@ -1134,14 +1268,24 @@ export class DeploymentWorker {
     if (!deployment) throw new Error(`Deployment ${deploymentId} wurde vor dem Healthcheck entfernt`);
     const networkName = this.projectNetworks.networkName(deployment.project_id);
     let lastError = "keine Antwort";
+    let dockerTimeout: CommandTimeoutError | undefined;
     while (Date.now() < deadline) {
       if (signal) this.throwIfDeploymentCancelled(deploymentId, signal);
       const remaining = Math.max(250, deadline - Date.now());
       const inspect = await this.command(
         "docker",
         ["inspect", "-f", "{{.State.Running}} {{.State.ExitCode}}", containerName],
-        { allowFailure: true, timeoutMs: Math.min(2_500, remaining), ...(signal ? { signal } : {}) }
-      );
+        { allowFailure: true, timeoutMs: Math.min(5_000, remaining), ...(signal ? { signal } : {}) }
+      ).catch(error => {
+        if (!(error instanceof CommandTimeoutError)) throw error;
+        dockerTimeout = error;
+        return null;
+      });
+      if (!inspect) {
+        if (signal?.aborted) throw new DeploymentCancelledError();
+        if (Date.now() < deadline) await wait(Math.min(500, deadline - Date.now()), signal);
+        continue;
+      }
       if (inspect.exitCode !== 0 || !inspect.stdout.startsWith("true")) {
         const logs = await this.command("docker", ["logs", "--tail", "40", containerName], {
           allowFailure: true,
@@ -1153,7 +1297,10 @@ export class DeploymentWorker {
         throw new Error(`Container wurde vor dem Healthcheck beendet (${inspect.stdout || inspect.stderr})`);
       }
       try {
+        const remainingMs = deadline - Date.now();
+        if (remainingMs <= 0) break;
         const probe = await probeProjectContainer({
+          remainingMs,
           projectId: deployment.project_id,
           deploymentId,
           networkName,
@@ -1167,13 +1314,16 @@ export class DeploymentWorker {
           this.log(deploymentId, "system", `Healthcheck ${healthPath}: ${probe.detail}.`);
           return;
         }
+        dockerTimeout = undefined;
         lastError = probe.detail;
       } catch (error) {
         if (signal?.aborted) throw new DeploymentCancelledError();
+        dockerTimeout = error instanceof CommandTimeoutError ? error : undefined;
         lastError = error instanceof Error ? error.message : "Verbindung fehlgeschlagen";
       }
-      await wait(1_000, signal);
+      if (Date.now() < deadline) await wait(Math.min(1_000, deadline - Date.now()), signal);
     }
+    if (dockerTimeout) throw dockerTimeout;
     const logs = await this.command("docker", ["logs", "--tail", "80", containerName], { allowFailure: true, timeoutMs: 2_500 });
     if (logs.stdout) this.log(deploymentId, "stdout", logs.stdout);
     if (logs.stderr) this.log(deploymentId, "stderr", logs.stderr);
@@ -1191,46 +1341,30 @@ export class DeploymentWorker {
         ]
       : stableContainerNames(project.slug);
     for (const name of names) {
-      const result = await runCommand("docker", ["inspect", "-f", "{{.Config.Image}}", name], {
-        allowFailure: true,
-        ...(signal ? { signal } : {})
-      });
-      if (result.exitCode === 0 && result.stdout.trim()) {
+      const match = await inspectRuntime(this.command, name, signal);
+      if (match?.projectId === project.id && (!activeDeployment || !match.deploymentId || match.deploymentId === activeDeployment.id)) {
         if (isManagedVersionedRuntimeName(name) && !isDockerDnsLabel(name)) continue;
         if (
           activeDeployment &&
           isManagedVersionedRuntimeName(name) &&
           activeDeployment.runtime_container !== name
         ) this.database.updateDeployment(activeDeployment.id, { runtime_container: name });
-        return { name, image: result.stdout.trim() };
+        return { name, image: match.image };
       }
     }
     return null;
   }
 
-  private async containerExists(name: string): Promise<boolean> {
-    const result = await runCommand("docker", ["inspect", name], { allowFailure: true });
-    return result.exitCode === 0;
-  }
-
-  private async containerDeploymentId(name: string): Promise<string | null> {
-    return this.containerManagedLabel(name, "deployment");
-  }
-
-  private async containerManagedLabel(name: string, label: "deployment" | "project"): Promise<string | null> {
-    for (const namespace of MANAGED_LABEL_NAMESPACES) {
-      const result = await runCommand(
-        "docker",
-        ["inspect", "-f", `{{ index .Config.Labels \"${namespace}.${label}\" }}`, name],
-        { allowFailure: true }
-      );
-      if (result.exitCode === 0 && result.stdout.trim()) return result.stdout.trim();
+  private async removeContainer(name: string, projectId: string, deploymentId?: string): Promise<void> {
+    // Cleanup failure after an activation must never undo a committed route.
+    try {
+      const match = await inspectRuntime(this.command, name);
+      if (!match || match.projectId !== projectId) return;
+      if (deploymentId && match.deploymentId && match.deploymentId !== deploymentId) return;
+      await this.command("docker", ["rm", "-f", "-v", match.id], { timeoutMs: 30_000 });
+    } catch {
+      this.cleanupRetryAt = Math.min(this.cleanupRetryAt, Date.now() + 30_000);
     }
-    return null;
-  }
-
-  private async removeContainer(name: string): Promise<void> {
-    await runCommand("docker", ["rm", "-f", "-v", name], { allowFailure: true });
   }
 
   private async pruneImages(projectId: string, activeImage: string): Promise<void> {
@@ -1323,7 +1457,10 @@ export class DeploymentWorker {
 
   private async recoverInterruptedDeployments(): Promise<void> {
     for (const containerId of await this.managedContainerIds({ name: "candidate", value: "true" })) {
-      await this.removeContainer(containerId);
+      const match = await inspectRuntime(this.command, containerId);
+      if (match?.candidate && this.database.getProject(match.projectId)) {
+        await this.command("docker", ["rm", "-f", "-v", match.id], { allowFailure: true });
+      }
     }
 
     for (const deployment of this.database.listInterruptedDeployments()) {
@@ -1342,7 +1479,7 @@ export class DeploymentWorker {
           project.slug,
           deployment.id,
           deployment.runtime_container
-        )) await this.removeContainer(runtimeName);
+        )) await this.removeContainer(runtimeName, project.id, deployment.id);
         const message = "Preview-Deployment wurde durch einen Worker-Neustart unterbrochen";
         this.database.updateDeployment(deployment.id, {
           status: "failed",
@@ -1365,7 +1502,9 @@ export class DeploymentWorker {
       let runtimeName = runtimeNames[0] ?? deploymentContainerName(project.slug, deployment.id);
       let runtimeDeploymentId: string | null = null;
       for (const candidateName of new Set(runtimeNames)) {
-        const candidateDeploymentId = await this.containerDeploymentId(candidateName);
+        const match = await inspectRuntime(this.command, candidateName);
+        if (!match || match.projectId !== project.id || match.image !== deployment.image_tag) continue;
+        const candidateDeploymentId = match.deploymentId;
         if (candidateDeploymentId === deployment.id) {
           runtimeName = candidateName;
           runtimeDeploymentId = candidateDeploymentId;
@@ -1397,6 +1536,7 @@ export class DeploymentWorker {
             if (currentProject.active_deployment_id !== previousDeploymentId) {
               throw new DeploymentActivationError("Aktives Deployment hat sich während der Recovery geändert");
             }
+            this.checkDeploymentApproval(deployment.id);
             if (!this.database.activateDeploymentRuntime(deployment.id, project.id, previousDeploymentId)) {
               throw new DeploymentActivationError("Deployment konnte während der Recovery nicht aktiviert werden");
             }
@@ -1445,13 +1585,13 @@ export class DeploymentWorker {
             error: error instanceof Error ? error.message : "Recovery-Aktivierung fehlgeschlagen",
             finished_at: new Date().toISOString()
           });
-          if (rollbackStatus !== "automatic_failed") await this.removeContainer(runtimeName);
+          if (rollbackStatus !== "automatic_failed") await this.removeContainer(runtimeName, project.id, deployment.id);
           this.safeLog(deployment.id, "stderr", error instanceof Error ? error.message : "Recovery-Aktivierung fehlgeschlagen");
           continue;
         }
       }
 
-      if (runtimeDeploymentId === deployment.id) await this.removeContainer(runtimeName);
+      if (runtimeDeploymentId === deployment.id) await this.removeContainer(runtimeName, project.id, deployment.id);
       let interruptionRollbackStatus: DeploymentRollbackStatus = previousDeploymentId
         ? "automatic_failed"
         : "not_required";
@@ -1516,9 +1656,11 @@ export class DeploymentWorker {
       ...stableContainerNames(project.slug, deployment.image_tag)
     ];
     for (const name of new Set(names)) {
-      if (await this.containerExists(name)) {
+      const match = await inspectRuntime(this.command, name);
+      if (match?.projectId === project.id && match.image === deployment.image_tag &&
+        (!match.deploymentId || match.deploymentId === deployment.id)) {
         if (isManagedVersionedRuntimeName(name) && !isDockerDnsLabel(name)) {
-          await this.removeContainer(name);
+          await this.removeContainer(name, project.id, deployment.id);
           continue;
         }
         if (isManagedVersionedRuntimeName(name) && deployment.runtime_container !== name) {
@@ -1556,22 +1698,26 @@ export class DeploymentWorker {
       ...stableContainerNames(project.slug, previousDeployment?.image_tag ?? previousImage)
     ]);
     names.delete(activeRuntimeName);
-    for (const name of names) await this.removeContainer(name);
+    for (const name of names) await this.removeContainer(name, project.id, previousDeployment?.id);
   }
 
   private async cleanupInactiveRuntimeContainers(): Promise<void> {
-    for (const containerId of await this.managedContainerIds()) {
-      const [projectId, deploymentId] = await Promise.all([
-        this.containerManagedLabel(containerId, "project"),
-        this.containerManagedLabel(containerId, "deployment")
-      ]);
-      if (!projectId || !deploymentId) continue;
-      const project = this.database.getProject(projectId);
-      const preview = this.database.getPullRequestPreviewByDeployment(deploymentId);
-      const isActivePreview = preview?.active_deployment_id === deploymentId;
-      if (project && project.active_deployment_id !== deploymentId && !isActivePreview) {
-        await this.removeContainer(containerId);
+    this.cleanupRetryAt = Infinity;
+    try {
+      for (const containerId of await this.managedContainerIds()) {
+        const match = await inspectRuntime(this.command, containerId);
+        if (!match?.deploymentId) continue;
+        const { projectId, deploymentId } = match;
+        const project = this.database.getProject(projectId);
+        const preview = this.database.getPullRequestPreviewByDeployment(deploymentId);
+        const isActivePreview = preview?.active_deployment_id === deploymentId;
+        if (project && project.active_deployment_id !== deploymentId && !isActivePreview &&
+            this.database.getDeployment(deploymentId)?.project_id === projectId) {
+          await this.command("docker", ["rm", "-f", "-v", match.id], { timeoutMs: 30_000 });
+        }
       }
+    } catch {
+      this.cleanupRetryAt = Date.now() + 60_000;
     }
   }
 
