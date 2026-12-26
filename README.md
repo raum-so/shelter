@@ -129,7 +129,17 @@ See the [release guide](docs/RELEASES.md) for production updates and verificatio
 
 Open **Settings → API & CLI → AI agents** to download the self-contained Codex marketplace. The [setup and permissions guide](docs/CODEX.md) covers installation, pairing, existing tokens, other MCP clients and a private HTTP bridge.
 
-Start with read access to a single project. Ask Codex to identify the repository or diagnose the last failed deployment. The plugin can also manage deployments, previews, domains and Supabase through dedicated permissions and interactive confirmations. A Git deployment fetches the configured remote branch at build time. Keep credentials and variable values out of chat.
+Start with read access to a single project. Ask Codex to identify the repository or diagnose the last failed deployment. With separate grants it can publish a reviewed local folder, manage deployments, previews and primary domains, connect an app to Supabase, verify backups, read aggregate traffic and operate private models. The plugin requests approval before changes and follows the accepted operation. Git deployments fetch the configured remote branch at build time. Keep credentials and variable values out of chat.
+
+## Add a database
+
+Open your project and choose **Add database**. Choose a running Supabase instance or create a separate one. Review any existing variable names that would change. Connect only to stage the configuration, or approve an app update and a check together. Preview environments stay separate. The [Supabase guide](docs/SUPABASE.md) covers sign-in, redirects, import planning and isolated recovery tests.
+
+## Host an AI model (experimental)
+
+Under **Services**, add an AI model and choose a task. Try `Infin8-AI/laya` to classify text or `Qwen/Qwen3-0.6B-GGUF` to generate it. Paste the model page URL or repository name. Check the estimated RAM and disk space, review the license, then choose **Install and test**. Only a successful test makes a new model available. Connect a server app in a separate step. No public hostname or manual key exchange is needed.
+
+See the [model guide](docs/MODELS.md) for supported formats, private requests, capacity, verification and recovery. The [standalone classifier](apps/server/assets/inference/laya/README.md) remains available under the advanced classification options.
 
 ## API and CLI
 

@@ -210,6 +210,20 @@ test("an isolated stdio plugin pairs, matches, analyzes, deploys, cancels and ro
   assert.equal(cancelled.deployment.status, "cancelled");
   assert.equal(cancelled.servingProduction, false);
   assert.equal(cancelled.activeDeploymentId, deployment.id);
+  assert.equal(cancelled.deployment.progress.state, "finished");
+  const receipt = await invoke("wait_for_action", { planId: queued.id, seconds: 1 });
+  assert.equal(receipt.finished, true);
+  assert.equal(receipt.progress.phase, "cancelled");
+  assert.equal(receipt.progress.state, "finished");
+  await invoke("rollback", { projectId, deploymentId: deployment.id }, "INVALID_ROLLBACK");
+  // The cancelled build never replaced production. Complete a new deployment
+  // before requesting a rollback to the retained image.
+  const newer = (await invoke("deploy", { projectId })).result.deploymentId;
+  db.updateDeployment(newer, {status:"ready",internal_port:3000,image_tag:"local:next",commit_sha:randomBytes(20).toString("hex")});
+  db.updateProject(project.id, {active_deployment_id:newer});
+  const diagnosis = await invoke("diagnose_project", { projectId });
+  assert.equal(diagnosis.currentDeploymentId,newer);
+  assert.equal(diagnosis.progress.state,"finished");
   const rollback = await invoke("rollback", { projectId, deploymentId: deployment.id });
   assert.equal(db.getDeployment(rollback.result.deploymentId).source_ref, "rollback:" + deployment.id);
   const revoked = await app.inject({ method: "DELETE", url: "/api/settings/api-tokens/" + tokenId, headers });

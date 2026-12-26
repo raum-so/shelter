@@ -11,15 +11,22 @@ import { Database } from "../../apps/server/dist/lib/database.js";
 // device flow crosses into the MCP subprocess or the Codex test profile.
 export async function testPanel(t) {
   const temp = await realpath(await mkdtemp(join(tmpdir(), "shelter-e2e-")));
-  t.after(() => rm(temp, { recursive: true, force: true }));
+  let app;
+  t.after(async () => {
+    try {
+      await app?.close();
+    } finally {
+      // Codex can finish removing its temporary marketplace clone just after exit.
+      await rm(temp, { recursive: true, force: true, maxRetries: 6, retryDelay: 100 });
+    }
+  });
   const password = randomBytes(32).toString("base64url");
   const config = loadConfig({
     NODE_ENV: "test", WEB_DIST: join(temp, "empty"), DATA_DIR: join(temp, "data"), LOG_LEVEL: "silent",
     ADMIN_EMAIL: "test@example.org", ADMIN_PASSWORD: password, APP_SECRET: randomBytes(32).toString("hex")
   });
   const db = new Database(config);
-  const app = await createApp(config, db);
-  t.after(() => app.close());
+  app = await createApp(config, db);
   const serverUrl = await app.listen({ port: 0, host: "127.0.0.1" });
   const login = await app.inject({ method: "POST", url: "/api/auth/login", payload: { email: config.ADMIN_EMAIL, password } });
   assert.equal(login.statusCode, 200);

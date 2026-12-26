@@ -26,9 +26,11 @@ export async function localCredentials(): Promise<Credentials> {
 
 const identitySchema = z.object({
   authentication: z.object({ type: z.literal("api_token"), token: z.object({
+    features:z.array(z.string().regex(/^[a-z0-9-]{1,48}$/)).max(32).optional(),
     allProjects: z.boolean().optional(), allInstances: z.boolean().optional(),
     scopes: z.array(z.string().max(64)).max(32),
     projectIds: z.array(z.string().regex(/^prj_[A-Za-z0-9_-]{1,100}$/)).optional(),
+    modelIds:z.array(z.string().regex(/^mdl_[a-f0-9]{32}$/)).max(50).optional(),
     instanceIds: z.array(z.string().regex(/^sb_[a-f0-9]{32}$/)).optional()
   }) })
 });

@@ -25,7 +25,7 @@ for (const [file, { bytesInOutput }] of Object.entries(metafile.outputs["dist/in
 }
 const notices = await Promise.all([...packages].map(async directory => {
   const manifest = JSON.parse(await readFile(join(directory, "package.json"), "utf8"));
-  const license = await readFile(join(directory, "LICENSE"), "utf8");
+  const license = await readFile(join(directory, manifest.name === "ignore" ? "LICENSE-MIT" : "LICENSE"), "utf8");
   return `${manifest.name} ${manifest.version}\n${license.trim()}\n`;
 }));
 if (!notices.length) throw new Error("Missing bundled dependency licenses.");
