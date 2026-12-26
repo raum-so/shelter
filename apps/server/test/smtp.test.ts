@@ -14,7 +14,7 @@ import {
   type SupabaseSettings,
 } from "../src/services/supabase-store.js";
 import { SupabaseWorker } from "../src/services/supabase-worker.js";
-import { createSupabaseSecrets } from "../src/services/supabase-template.js";
+import { createSupabaseSecrets, supabaseNames } from "../src/services/supabase-template.js";
 
 const apps: Awaited<ReturnType<typeof createApp>>[] = [];
 const directories: string[] = [];
@@ -333,8 +333,14 @@ it("applies global settings atomically, preserves custom SMTP and updates stoppe
     ).statusCode,
   ).toBe(409);
   const calls: string[][] = [];
+  const volumes = ["db", "db-config", "storage", "snippets"].map(volume => ({
+    Name: supabaseNames(desired).volume(volume),
+    Labels: { "shelter.supabase": stopped, "shelter.purpose": "supabase-volume-" + volume },
+  }));
   const worker = new SupabaseWorker(config, db, async (_command, args) => {
     calls.push(args);
+    if (args[0] === "volume" && args[1] === "inspect")
+      return { stdout: JSON.stringify(volumes), stderr: "", exitCode: 0 };
     return {
       stdout: "",
       stderr: "Error response from daemon: No such container",
@@ -348,8 +354,9 @@ it("applies global settings atomically, preserves custom SMTP and updates stoppe
     smtpAppliedRevision: revision,
   });
   expect(
-    calls.every((args) => args[0] === "container" && args[1] === "inspect"),
+    calls.every((args) => ["container", "volume"].includes(args[0]!) && args[1] === "inspect"),
   ).toBe(true);
+  expect(calls[0]).toEqual(["volume", "inspect", ...volumes.map(v => v.Name)]);
   const disabled = await app.inject({
     method: "PUT",
     url: "/api/settings/smtp",
@@ -626,4 +633,18 @@ it("upgrades legacy backup metadata additively and remains repeatable", async ()
       upgraded.close();
     }
   }
+});
+
+it("tests a proposed sender only to the session owner and leaves the instance untouched", async()=>{
+  const {app,headers,transport,id,store} = await instanceFixture();
+  const url = `/api/supabase/${id}/smtp/test-email`;
+  const {enabled,expectedRevision,provider,...smtp} = input;
+  const before = store.get(id);
+  const result = await app.inject({method:"POST",url,headers,payload:{source:"custom",smtp}});
+  expect(result.json()).toEqual({accepted:true});
+  expect(transport.sendMail).toHaveBeenCalledWith(expect.objectContaining({to:"admin@example.com"}));
+  expect((await app.inject({method:"POST",url,headers,payload:{source:"custom",smtp,to:"someone@example.com"}})).statusCode).toBe(400);
+  expect(transport.sendMail).toHaveBeenCalledTimes(1);
+  expect(store.get(id)).toEqual(before);
+  expect(store.claim()).toBeFalsy();
 });

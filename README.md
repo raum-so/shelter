@@ -680,7 +680,7 @@ Do not change `APP_SECRET` without a data migration. Existing Cloudflare tokens,
 
 ## Backup and restore
 
-A complete backup must keep these items together:
+Keep these control-plane items together for each backup
 
 - `.env`, especially the unchanged `APP_SECRET`,
 - the volume mounted at `/data`,
@@ -689,9 +689,17 @@ A complete backup must keep these items together:
 
 Together they contain control-plane credentials, source archives, project variables, previews, routes, and the connector token. Encrypt backups, restrict access, define retention, and test restores on an isolated host.
 
+Managed services also use separate Docker volumes. Before the control-plane
+backup, [create and verify a recovery point for each Supabase instance](docs/SUPABASE.md#backup-restore-and-archival).
+Its encrypted archive is included in the data volume. A consistent copy of the
+database files, Auth, functions and Storage objects requires this separate step.
+Stop writes until the final backup and cutover if you cannot tolerate data loss.
+Keep an independent copy of the recovery material. For [AI models](docs/MODELS.md#updates-and-recovery),
+keep the pinned files available or plan for a new download and test.
+
 ### Consistent backup
 
-Run only when no deployment is active:
+Wait for deployments, service changes and maintenance to finish first.
 
 ```sh
 docker pull alpine:3.22
@@ -736,7 +744,11 @@ docker compose up -d
 curl --fail http://127.0.0.1:7080/api/healthz
 ```
 
-Redeploy every project on a new VPS so application images and stable containers are recreated.
+On a new VPS, first verify the worker, routes and saved settings. Restore
+each missing database from its matching recovery point. Check a known row and
+a private file. Review model storage, start the required models and verify a
+prediction. Redeploy projects to recreate application images and containers,
+then test app connections before switching traffic.
 
 ## Update
 
@@ -969,13 +981,13 @@ A real end-to-end smoke test requires a disposable VPS, an active Cloudflare zon
 - one dedicated local BuildKit builder and cache per Shelter installation,
 - GitHub App support for private repositories, but no other private Git providers, SSH keys, or deploy tokens,
 - pull-request previews are GitHub-App only; there is no general branch-per-environment model,
-- no Shelter-managed persistent application volumes or database services,
+- no general persistent volumes for application containers. Managed Supabase data and private model weights use separate service volumes,
 - HTTP applications only; no TCP or UDP proxying,
 - domains must be active zones in the connected Cloudflare account,
 - no Cloudflare for SaaS custom hostnames for customer-owned accounts,
 - deployment switches avoid planned downtime, but a VPS, Docker daemon, Traefik, or storage failure can still interrupt service because there is no multi-node high availability,
 - one administrator and no user management,
-- no integrated complete-backup workflow in the panel.
+- the panel manages Supabase backups. The control plane still needs its own backup procedure.
 
 ## Community
 

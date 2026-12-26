@@ -11,6 +11,8 @@ import {
   requireSessionMutationAuth,
 } from "../services/auth.js";
 import { SupabaseStore } from "../services/supabase-store.js";
+import {INVENTORY_SQL,ImportReportInput} from "../services/supabase-import.js";
+import { SupabaseConnections } from "../services/supabase-connections.js";
 import { SupabaseWorkspace } from "../services/supabase-workspace.js";
 
 const name = z
@@ -41,6 +43,12 @@ export function registerSupabaseWorkspaceRoutes(
     if (request.url.startsWith("/api/supabase/"))
       reply.header("cache-control", "no-store");
     return payload;
+  });
+  app.get("/api/supabase/import-inventory",{preHandler:requireSessionAuth},async()=>({sql:INVENTORY_SQL}));
+  app.post("/api/supabase/:id/import-review",{preHandler:requireSessionMutationAuth,bodyLimit:65536},async(request,reply)=>{
+    const {id} = params.parse(request.params);
+    const inventory = ImportReportInput.parse(request.body);
+    return reply.code(202).send({jobId:workspace.enqueue(id,"import-review",{inventory}).id});
   });
   app.get(
     "/api/supabase/:id/functions",
@@ -197,7 +205,7 @@ export function registerSupabaseWorkspaceRoutes(
         .object({ id: params.shape.id, projectId: z.string().min(1).max(128) })
         .parse(request.params);
       return reply.code(202).send({
-        jobId: workspace.enqueue(id, "connection-check", { projectId }).id,
+        jobId: new SupabaseConnections(config,db).queueCheck(id,projectId).id,
       });
     },
   );
@@ -241,9 +249,10 @@ export function registerSupabaseWorkspaceRoutes(
     { preHandler: requireSessionMutationAuth },
     async (request, reply) => {
       const { id } = params.parse(request.params);
+      const input = z.strictObject({storageRevision:z.string().regex(/^[a-f0-9]{64}$/).optional()}).parse(request.body ?? {});
       return reply
         .code(202)
-        .send({ jobId: workspace.enqueue(id, "backup-destination-check").id });
+        .send({ jobId: workspace.enqueue(id, "backup-destination-check", input).id });
     },
   );
   app.post(
@@ -256,10 +265,11 @@ export function registerSupabaseWorkspaceRoutes(
           backupId: z.string().regex(/^sbb_[a-f0-9]{32}$/),
         })
         .parse(request.params);
+      const { storageRevision } = z.strictObject({storageRevision:z.string().regex(/^[a-f0-9]{64}$/).optional()}).parse(request.body ?? {});
       return reply
         .code(202)
         .send({
-          jobId: workspace.enqueue(id, "backup-upload", { backupId }).id,
+          jobId: workspace.enqueue(id, "backup-upload", { backupId, storageRevision }).id,
         });
     },
   );

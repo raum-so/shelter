@@ -78,6 +78,15 @@ export function registerSmtpRoutes(
       return reply.code(202).send(mail.applyGlobal(revision));
     },
   );
+  app.post(
+    "/api/supabase/:id/smtp/test-email",
+    { preHandler:requireSessionMutationAuth,config:{rateLimit:{max:3,timeWindow:"5 minutes"}} },
+    async (request,reply)=>{
+      const {id} = z.object({id:z.string().regex(/^sb_[a-f0-9]{32}$/)}).parse(request.params);
+      reply.header("cache-control","no-store");
+      return mail.testSender(id,SupabaseSmtpInput.parse(request.body),sessionAuthentication(request).user.email);
+    },
+  );
   app.put(
     "/api/supabase/:id/smtp",
     {

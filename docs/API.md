@@ -385,17 +385,33 @@ password only; `rotate-keys` invalidates API keys and user sessions. Busy instan
 
 `POST /api/supabase/:id/credentials` requires an administrator browser session,
 CSRF, and `currentPassword`. It rejects personal API tokens and returns a
-non-cacheable sensitive response. `POST /api/supabase/:id/connections` requires
+non-cacheable sensitive response. New instances include `publishableKey` in
+addition to the original `anonKey`. Both are public client keys. The extra
+gateway secret is never returned. `POST /api/supabase/:id/connections` requires
 `environment:write`, `projects:write`, and `deployments:write`. It takes `projectId`,
-optional `urlVariable`, `keyVariable`, `siteUrl`, and `replace`. Variable names default
-to the app's detected framework. It persists a managed connection and prepares only
-the public API URL and anon key; deployments are explicit. Exact app sign-in
+optional `urlVariable`, `keyVariable`, `siteUrl`, `replace`, `revision` and `publish`. Defaults come from the selected app's known Supabase variable pairs
+and framework. The connection prepares only the public URL and matching public
+key. A publishable key variable falls back to the public anon JWT on older
+installations. Exact app sign-in
 redirects may require a queued Auth restart. `GET /api/supabase/connections` requires
 `projects:read` and returns redacted connection status plus eligible app options.
 `DELETE /api/supabase/:id/connections/:projectId` requires `environment:write` and
 `projects:write`; it removes unchanged managed variables and preserves edited values.
 
-Creation also accepts `connection: { projectId, urlVariable?, keyVariable?, replace? }`.
+Review with `POST /api/supabase/connection-preview` using `environment:write` and
+`projects:write`. Supply the intended connection fields and `instanceId` for an
+existing instance. Omit `instanceId` to preview a new instance. Review changed
+names, conflicts, unconfirmed variable references, redirect and app target.
+Remove `instanceId` from the connection body when submitting. To explicitly
+authorize the production update and its subsequent probe, send `publish: true`
+and the exact returned `revision`. An outdated review returns `CONNECTION_CHANGED`.
+For a prepare-only workflow, omit `publish` or send `false`. Setting `replace`
+requires an explicit decision about conflicting names.
+Read the connection's delivery status to distinguish preparation, publication
+and testing. An accepted operation does not guarantee completion.
+
+Creation also accepts `connection: { projectId, urlVariable?, keyVariable?, replace?, revision?, publish? }`.
+Publishing with creation additionally requires `deployments:write`.
 This requires `environment:write` in addition to the creation scopes. The app's active
 website supplies `siteUrl` if omitted. The connection is reserved atomically with
 the new instance and applied only after provisioning; conflicts reject the request.
@@ -443,9 +459,14 @@ function; updates require the hash returned with the current source.
 
 `POST /connections/:projectId/check` tests from the app's owned network namespace.
 `GET/PUT /backup-policy` manage `enabled`, `hourUtc`, `verifyWeekly`, `destination`
-and optional S3 settings. `POST /backup-policy/check` checks the saved destination.
-`POST /backups/:backupId/verify` runs an isolated restore test;
-`POST /backups/:backupId/upload` retries an external copy.
+and optional S3 settings. With S3 configured the response includes `storageTarget`
+(host and bucket) and `storageRevision`. Both are read-only. Send the reviewed
+`storageRevision` in the JSON body of `POST /backup-policy/check` to test that
+destination or `POST /backups/:backupId/upload` to copy a ready archive.
+Older clients may send an empty body to snapshot the current destination at
+submission. A different destination at execution fails with
+`BACKUP_DESTINATION_CHANGED`. Review again before retrying.
+`POST /backups/:backupId/verify` runs an isolated restore test.
 
 All POST/PUT/DELETE operations require CSRF and return a queued `jobId` (policy
 PUT returns the saved redacted policy). Read a test's bounded, private result
@@ -480,3 +501,19 @@ bounds when fresh host measurements justify them. Increases cannot exceed host
 capacity; existing limits may be retained or reduced after downsizing. Without fresh
 measurements, increases remain bounded by the previous 64 GiB/64 vCPU limits.
 Build memory remains independent in Settings → Builds.
+
+### Additional administrator operations
+
+The following operations require a browser session and CSRF on changes. Use the installed OpenAPI document for the JSON schemas.
+
+| Endpoint | Purpose |
+| --- | --- |
+| `POST /api/supabase/{id}/connections/{projectId}/check` | Check the current deployment and record a configuration-bound result. |
+| `POST /api/supabase/{id}/connections/{projectId}/cancel` | Cancel a still-pending delivery using its `operationId`. |
+| `POST /api/supabase/{id}/connections/{projectId}/redirect` | Allow the current primary URL using the exact reviewed `siteUrl`. |
+| `POST /api/supabase/{id}/smtp/test-email` | Test the proposed sender with the signed-in administrator's own email address. |
+| `GET /api/supabase/import-inventory` | Get a fixed read-only inventory query for the source. |
+| `POST /api/supabase/{id}/import-review` | Compare an inventory against the destination. No data transfer. |
+| `POST /api/supabase/{id}/backup-policy/check` | Test the reviewed storage with a temporary object. |
+| `POST /api/supabase/{id}/backups/{backupId}/upload` | Copy the encrypted backup to the reviewed destination. |
+| `POST /api/supabase/{id}/backups/{backupId}/verify` | Queue an isolated recovery test without switching the live database. |

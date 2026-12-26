@@ -323,7 +323,8 @@ Docker resources, or existing GitHub App registrations.
 
 ## Managed Supabase
 
-Supabase instances use a pinned, curated nine-service template. Only the worker
+Supabase instances use a pinned nine-service template with an optional tenth
+container for Edge Functions. Only the worker
 controls Docker. Each instance has separate backend and ingress networks;
 Traefik joins ingress only, and only the gateway joins both. Postgres binds an
 assigned host port exclusively to loopback for SSH forwarding. No Supabase
@@ -337,6 +338,14 @@ Gateway request logging is disabled to avoid storing credentials from request
 URLs or invalid configuration diagnostics. Auth redirects and signup settings
 are explicit; autoconfirmation is disabled. Application table RLS and grants
 remain the application author's responsibility.
+
+On new instances the gateway maps the publishable client key to the signed
+anonymous role. Incoming user JWTs retain their identity. For Functions, an approved public key may arrive in the API-key header
+alone or as its matching bearer. The gateway requires the translated signed
+anonymous token and leaves unrelated Authorization headers untouched. The router still checks the JWT. Legacy client JWTs and the
+original signing configuration remain supported. The paired opaque admin alias
+is restricted to the gateway. App connections select only public values, even
+with a custom variable name.
 
 Secrets are encrypted in Shelter's database. Credential retrieval requires a
 browser session, CSRF validation and password reauthentication. Cold snapshots
@@ -386,7 +395,16 @@ requests use the anon key or no token, and are never automatically replayed afte
 worker interruption. Candidate module validation executes administrator-provided
 code with the instance's existing service authority. External backup uploads use
 public HTTPS destinations with private-address rejection at connection time,
-bounded multipart uploads and verified S3 checksums. Recovery tests use isolated
+bounded multipart uploads and verified S3 checksums. A DNS response containing
+a restricted address is rejected as a whole. Separate IPv4 and IPv6 checks
+exclude local and mapped addresses. See the [IPv4](https://www.iana.org/assignments/iana-ipv4-special-registry/iana-ipv4-special-registry.xhtml)
+and [IPv6](https://www.iana.org/assignments/iana-ipv6-special-registry/iana-ipv6-special-registry.xhtml) registries.
+Use egress controls for any internal systems on globally routed address space.
+A copy grant is explicit even for agent-created cold backups when external
+replication is configured. The worker verifies the selected archive, storage
+revision and grant before sending. Revocation cannot recall bytes already sent.
+Credential rotation invalidates pending transfers to the previous destination.
+Recovery tests use isolated
 volume generations and do not attach their gateway to public routing.
 
 ## Administrator two-factor authentication

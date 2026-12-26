@@ -641,7 +641,19 @@ export class Database {
       // dropping only this child table revokes them without touching users or sessions.
       this.sqlite.exec("DROP TABLE api_tokens");
     }
-    this.sqlite.exec(schema);
+    this.sqlite.transaction(() => {
+      const firstVerificationLedger = !this.sqlite.prepare(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='supabase_verification_cleanup'"
+      ).get();
+      this.sqlite.exec(schema);
+      // Older workers did not distinguish a failed check from a failed cleanup.
+      // Reconcile legacy candidates once instead of inspecting all past jobs on each boot.
+      if (firstVerificationLedger) this.sqlite.exec(`
+        INSERT OR IGNORE INTO supabase_verification_cleanup(job_id)
+        SELECT j.id FROM supabase_jobs j LEFT JOIN supabase_operations o ON o.job_id=j.id
+        WHERE (o.kind='backup-verify' OR j.action='restore') AND j.status IN ('running','queued','failed')
+      `);
+    }).immediate();
     this.sqlite.transaction(() => this.sqlite.exec(agentSchema)).immediate();
     this.sqlite.transaction(() => {
       const columns = this.sqlite.pragma("table_info(external_domains)") as Array<{ name: string }>;

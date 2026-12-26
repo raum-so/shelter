@@ -33,7 +33,8 @@ export function agentResources(db: Database, tokenId: string) {
     .pluck().all(tokenId) as string[];
   const instanceIds = db.sqlite.prepare("SELECT instance_id FROM agent_instances WHERE token_id=? ORDER BY instance_id")
     .pluck().all(tokenId) as string[];
-  return { projectIds, instanceIds, ...agentResourcePolicy(db, tokenId) };
+  const modelIds = db.sqlite.prepare("SELECT model_id FROM agent_models WHERE token_id=? ORDER BY model_id").pluck().all(tokenId) as string[];
+  return { projectIds, instanceIds, ...(modelIds.length ? {modelIds} : {}), ...agentResourcePolicy(db, tokenId) };
 }
 
 export function assertProjectGrant(db: Database, tokenId: string, projectId: string) {
@@ -48,4 +49,22 @@ export function assertInstanceGrant(db: Database, tokenId: string, instanceId: s
       !db.sqlite.prepare("SELECT 1 FROM agent_instances WHERE token_id=? AND instance_id=?").get(tokenId, instanceId)) {
     throw new HttpError(403, "INSUFFICIENT_SCOPE", "This instance is outside the agent grant.");
   }
+}
+
+// Background work can outlive a short-lived OAuth or API token. A missing
+// grant must never turn a delegated operation into an administrator action.
+export function assertActiveGrant(db: Database, tokenId: string, required: readonly ApiTokenScope[]) {
+  const grant = db.sqlite.prepare(`
+    SELECT scopes_json FROM api_tokens WHERE id=? AND revoked_at IS NULL
+    AND expires_at > ? AND project_id IS NULL
+  `).get(tokenId, new Date().toISOString()) as {scopes_json:string} | undefined;
+  const scopes = grant ? JSON.parse(grant.scopes_json) as ApiTokenScope[] : [];
+  if (!required.every(scope => scopes.includes(scope))) {
+    throw new HttpError(403, "ACCESS_EXPIRED", "Access changed. Review this operation again.");
+  }
+}
+
+export function assertModelGrant(db:Database,tokenId:string,modelId:string) {
+  if(!db.sqlite.prepare("SELECT 1 FROM agent_models WHERE token_id=? AND model_id=?").get(tokenId,modelId))
+    throw new HttpError(403,"INSUFFICIENT_SCOPE","This model is outside the agent grant.");
 }

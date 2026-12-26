@@ -205,6 +205,9 @@ export class SmtpService {
   async sendTest(revision: string, recipient: string) {
     const value = this.snapshot(revision);
     if (!value?.enabled) throw badRequest("SMTP is disabled", "SMTP_DISABLED");
+    return this.testSender(value,recipient);
+  }
+  async testSender(value: Pick<SmtpConfiguration, "host"|"port"|"user"|"password"|"fromName"|"fromEmail">,recipient:string) {
     const target = z.email().safeParse(recipient);
     if (!target.success)
       throw badRequest(
@@ -217,7 +220,7 @@ export class SmtpService {
         from: { name: value.fromName, address: value.fromEmail },
         to: target.data,
         subject: "Shelter SMTP test",
-        text: "Your saved SMTP configuration accepted this Shelter test message. Check its arrival to confirm delivery.",
+        text: "Your mail server accepted this Shelter test message. Check its arrival to confirm delivery.",
         disableFileAccess: true,
         disableUrlAccess: true,
       });

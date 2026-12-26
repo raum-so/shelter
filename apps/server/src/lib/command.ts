@@ -16,6 +16,7 @@ export interface CommandOptions {
   timeoutMs?: number;
   signal?: AbortSignal;
   maxOutputChars?: number;
+  stdin?: string;
 }
 
 export class CommandTimeoutError extends Error {
@@ -48,8 +49,13 @@ export async function runCommand(command: string, args: string[], options: Comma
       shell: false,
       detached: process.platform !== "win32",
       windowsHide: true,
-      stdio: ["ignore", "pipe", "pipe"]
+      stdio: [options.stdin===undefined?"ignore":"pipe", "pipe", "pipe"]
     });
+    if(options.stdin!==undefined && child.stdin) {
+      // Early exits are reported by close, never log the input on EPIPE.
+      child.stdin.on("error",()=>{});
+      child.stdin.end(options.stdin);
+    }
     let stdout = "";
     let stderr = "";
     let timedOut = false;
@@ -88,8 +94,8 @@ export async function runCommand(command: string, args: string[], options: Comma
       if (forceKillTimer) clearTimeout(forceKillTimer);
       options.signal?.removeEventListener("abort", abortHandler);
     };
-    const stdoutReader = readline.createInterface({ input: child.stdout });
-    const stderrReader = readline.createInterface({ input: child.stderr });
+    const stdoutReader = readline.createInterface({ input: child.stdout! });
+    const stderrReader = readline.createInterface({ input: child.stderr! });
     stdoutReader.on("line", (line) => {
       stdout = `${stdout}${line}\n`.slice(-(maxOutputChars + 1));
       options.onStdout?.(line);
