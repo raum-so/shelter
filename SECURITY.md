@@ -330,6 +330,13 @@ Docker resources, or existing GitHub App registrations.
 
 ## Managed Supabase
 
+Automated connection probes inherit the original publication grant. A personal
+write token must retain the required project, environment and deployment
+permissions. A delegated grant must retain its scopes and both resource bindings.
+The worker checks the exact active version and refuses a superseded delivery
+or a changed job. An independent agent check has its own narrower permission
+requirements. A successful probe is evidence of reachability only.
+
 Supabase instances use a pinned nine-service template with an optional tenth
 container for Edge Functions. Only the worker
 controls Docker. Each instance has separate backend and ingress networks;

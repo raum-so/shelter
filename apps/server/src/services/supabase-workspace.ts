@@ -95,6 +95,7 @@ export interface WorkspaceInput {
   auth?: "anon" | "none" | undefined;
   projectId?: string | undefined;
   checkRevision?: string | undefined;
+  deliveryId?: string | undefined;
   tokenId?: string | undefined;
   backupId?: string | undefined;
   storageRevision?: string | undefined;

@@ -230,7 +230,9 @@ export class SupabaseOperations {
         : undefined;
       if (!link || link.instanceId !== instance.id || link.status !== "ready" || !deployment?.runtime_container)
         throw new SupabaseOperationError("CONNECTION_NOT_READY");
-      const revision = connections.checkRevision(instance.id,link.projectId,input.tokenId);
+      const probe = input.deliveryId ? { id: input.deliveryId, jobId: job.id } : undefined;
+      const current = () => connections.checkRevision(instance.id, link.projectId, input.tokenId, probe);
+      const revision = current();
       if (input.checkRevision && input.checkRevision !== revision)
         throw new SupabaseOperationError("CONNECTION_CHANGED");
       // Check ownership before entering an app's network namespace.
@@ -242,6 +244,7 @@ export class SupabaseOperations {
       ]);
       if (inspection.stdout.trim() !== `${project!.id}|${deployment.id}`)
         throw new SupabaseOperationError("CONNECTION_NOT_READY");
+      if (current() !== revision) throw new SupabaseOperationError("CONNECTION_CHANGED");
       phase("request");
       let ok = false;
       try {
@@ -254,7 +257,7 @@ export class SupabaseOperations {
       } catch {
         /* A failed probe is a connection result, not a database failure. */
       }
-      connections.recordCheck(project!.id, deployment.id, ok,revision,input.tokenId);
+      connections.recordCheck(project!.id, deployment.id, ok, revision, input.tokenId, probe);
       return { ok };
     }
     if (op.kind==="backup-verify" && input.tokenId) {

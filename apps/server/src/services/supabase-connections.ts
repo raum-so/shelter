@@ -185,8 +185,10 @@ export class SupabaseConnections {
       settings.redirectUrls?.includes(siteUrl) === true
     );
   }
-  checkRevision(instanceId: string, projectId: string, tokenId?: string) {
-    if (tokenId) {
+  checkRevision(instanceId: string, projectId: string, tokenId?: string, probe?: { id: string; jobId?: string }) {
+    if (probe) {
+      this.deliveries.assertProbe(projectId, instanceId, tokenId, probe.id, probe.jobId);
+    } else if (tokenId) {
       assertActiveGrant(this.db,tokenId,["agent:read","agent:supabase"]);
       assertInstanceGrant(this.db,tokenId,instanceId);
       assertProjectGrant(this.db,tokenId,projectId);
@@ -198,16 +200,21 @@ export class SupabaseConnections {
     const instance = this.store.get(instanceId);
     return revisionOf([this.row(projectId),project.active_deployment_id,instance.generation,instance.encrypted_secrets,instance.settings_json]);
   }
-  queueCheck(instanceId: string, projectId: string, tokenId?: string) {
-    return this.db.sqlite.transaction(() => new SupabaseWorkspace(this.config,this.db).enqueue(instanceId,"connection-check",{
-      projectId, tokenId, checkRevision:this.checkRevision(instanceId,projectId,tokenId),
-    })).immediate();
+  queueCheck(instanceId: string, projectId: string, tokenId?: string, deliveryId?: string) {
+    return this.db.sqlite.transaction(() => {
+      if (!deliveryId) this.deliveries.assertIdle(projectId);
+      return new SupabaseWorkspace(this.config,this.db).enqueue(instanceId,"connection-check",{
+        projectId, tokenId, deliveryId,
+        checkRevision: this.checkRevision(instanceId, projectId, tokenId, deliveryId ? { id: deliveryId } : undefined),
+      });
+    }).immediate();
   }
-  recordCheck(projectId: string, deploymentId: string, ok: boolean, expected?: string, tokenId?: string) {
+  recordCheck(projectId: string, deploymentId: string, ok: boolean, expected?: string, tokenId?: string,
+    probe?: { id: string; jobId: string }) {
     return this.db.sqlite.transaction(() => {
     const instanceId = this.row(projectId)?.instance_id;
     if (!instanceId || this.db.getProject(projectId)?.active_deployment_id !== deploymentId ||
-      (expected && this.checkRevision(instanceId,projectId,tokenId) !== expected))
+      (expected && this.checkRevision(instanceId,projectId,tokenId,probe) !== expected))
       throw conflict("Connection has changed", "CONNECTION_CHANGED");
     const row = this.row(projectId);
     if (!row?.applied_hash)

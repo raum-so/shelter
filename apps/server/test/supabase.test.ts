@@ -2086,6 +2086,64 @@ it("verifies a backup using separate container, network and volume identities wi
 });
 
 describe("reviewed Supabase delivery", () => {
+  it.each(["existing", "new", "revoked", "expired during check"] as const)(
+    "checks a reviewed personal-token publication exactly once with current rights (%s)", async (scenario) => {
+      const context = await fixture();
+      const { app, db, config, input } = context;
+      const projectId = await connectionProject(context, "App", "app.example.com");
+      const store = new SupabaseStore(db);
+      const links = new SupabaseConnections(config, db);
+      const issued = await app.inject({
+        method: "POST", url: "/api/settings/api-tokens", headers: context.headers,
+        payload: { name: "Publisher", access: "write", currentPassword: config.ADMIN_PASSWORD },
+      });
+      const headers = { authorization: "Bearer " + issued.json().secret };
+      const tokenId = issued.json().apiToken.id;
+      const existing = scenario === "new" ? undefined : await connectionInstance(context);
+      const preview = await app.inject({
+        method: "POST", url: "/api/supabase/connection-preview", headers,
+        payload: { projectId, instanceId: existing, siteUrl: input.siteUrl },
+      });
+      expect(preview.statusCode).toBe(200);
+      const connection = { projectId, siteUrl: input.siteUrl, revision: preview.json().revision, publish: true };
+      const response = await app.inject({
+        method: "POST", headers,
+        url: existing ? "/api/supabase/" + existing + "/connections" : "/api/supabase",
+        payload: existing ? connection : { ...input, connection },
+      });
+      expect(response.statusCode).toBe(existing ? 200 : 202);
+      if (!existing) {
+        store.finish(store.claim()!);
+        store.update(response.json().instance.id, { status: "running" });
+        links.reconcile();
+      }
+      const deploymentId = links.get(projectId)!.delivery!.deploymentId!;
+      links.deliveries.beforeBuild(deploymentId);
+      db.updateDeployment(deploymentId, { status: "ready", runtime_container: "fixture" });
+      db.updateProject(projectId, { active_deployment_id: deploymentId });
+      links.reconcile();
+      expect(links.get(projectId)?.delivery?.phase).toBe("checking");
+      if (scenario === "revoked") db.sqlite.prepare("UPDATE api_tokens SET revoked_at=? WHERE id=?")
+        .run(new Date().toISOString(), tokenId);
+      const request = vi.spyOn(SupabaseRuntime.prototype, "request").mockImplementation(async () => {
+        if (scenario === "expired during check") db.sqlite.prepare("UPDATE api_tokens SET expires_at=? WHERE id=?")
+          .run(new Date(0).toISOString(), tokenId);
+        return { status: 200, body: "{}", durationMs: 1 };
+      });
+      const worker = new SupabaseWorker(config, db, async () => ({
+        stdout: projectId + "|" + deploymentId, stderr: "", exitCode: 0,
+      }));
+      await worker.processNext();
+      links.reconcile();
+      const denied = scenario === "revoked" || scenario === "expired during check";
+      expect(request).toHaveBeenCalledTimes(scenario === "revoked" ? 0 : 1);
+      expect(links.get(projectId)?.delivery).toMatchObject(denied
+        ? { phase: "failed", errorCode: "ACCESS_EXPIRED" } : { phase: "verified" });
+      expect(links.get(projectId)?.verification?.ok).toBe(denied ? undefined : true);
+      expect(db.getProject(projectId)?.active_deployment_id).toBe(deploymentId);
+      expect(store.claim()).toBeFalsy();
+    },
+  );
   it("binds a publish to its preview, checks the exact app once and survives worker restarts", async () => {
     const context = await fixture();
     const {app,db,headers,config} = context;

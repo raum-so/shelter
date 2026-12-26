@@ -437,6 +437,12 @@ For a prepare-only workflow, omit `publish` or send `false`. Setting `replace`
 requires an explicit decision about conflicting names.
 Read the connection's delivery status to distinguish preparation, publication
 and testing. An accepted operation does not guarantee completion.
+A publication's automatic check retains the original authorization and is bound
+to its delivery, job, project, instance and active deployment. The worker
+revalidates permissions before the request and when recording the result.
+Revoking a token can leave an active deployment with an outstanding check.
+Use an authorized standalone test for that deployment instead of resubmitting
+the publication.
 
 Creation also accepts `connection: { projectId, urlVariable?, keyVariable?, replace?, revision?, publish? }`.
 Publishing with creation additionally requires `deployments:write`.
