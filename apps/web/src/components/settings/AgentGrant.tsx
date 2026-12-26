@@ -1,3 +1,4 @@
+import { useExpertMode } from '@/components/ExpertMode';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ShieldCheck } from 'lucide-react';
@@ -149,6 +150,7 @@ export function AgentGrant({
   reveal: (token: ApiTokenSummary, secret: string) => void;
 }) {
   const { t } = useI18n();
+  const { expert } = useExpertMode();
   const labels = grantLabels(t);
   const queryClient = useQueryClient();
   const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects });
@@ -492,7 +494,7 @@ export function AgentGrant({
                   {t('Custom', 'Individuell')}
                 </option>
               </SelectField>
-              <details>
+              <details open={expert}>
                 <summary className="cursor-pointer rounded-sm text-sm font-medium focus-visible:ring-2 focus-visible:ring-ring">
                   {t('Customize permissions', 'Berechtigungen anpassen')}
                 </summary>

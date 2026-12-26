@@ -1,3 +1,5 @@
+import { TechnicalDetails } from '@/components/ExpertMode';
+import { Help } from '@/components/Help';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Braces,
@@ -194,11 +196,14 @@ export function ApiSettingsPage() {
         <Card>
           <CardHeader className="gap-3 border-b">
             <div>
-              <CardTitle>{t('Personal access tokens', 'Persönliche Zugriffstoken')}</CardTitle>
+              <div className="flex items-center gap-1">
+                <CardTitle>{t('Personal access tokens', 'Persönliche Zugriffstoken')}</CardTitle>
+                <Help topic={t('Access tokens', 'Zugriffstoken')} text={t('A token works like a password for a program. Choose only the permissions it needs. Revoke it here if it is lost.', 'Ein Token ist wie ein Passwort für ein Programm. Gib nur die benötigten Rechte frei. Geht der Schlüssel verloren, widerrufe ihn hier.')} />
+              </div>
               <CardDescription className="mt-1">
                 {t(
-                  'Use short-lived tokens for CI, scripts, and the Shelter CLI. Secrets are shown exactly once.',
-                  'Nutze zeitlich begrenzte Token für CI, Skripte und die Shelter CLI. Secrets werden genau einmal angezeigt.',
+                  'Give programs access for a limited time. The secret key is only shown once.',
+                  'Gib Programmen für eine begrenzte Zeit Zugriff. Der geheime Schlüssel wird nur einmal angezeigt.',
                 )}
               </CardDescription>
             </div>
@@ -384,6 +389,7 @@ export function ApiSettingsPage() {
         </div>
 
         <div className="grid min-w-0 gap-4">
+          <TechnicalDetails title={t('Use the terminal and API', 'Terminal und API nutzen')}>
           <Card className="overflow-hidden">
             <CardHeader className="border-b">
               <div className="flex items-center gap-3">
@@ -417,6 +423,7 @@ export function ApiSettingsPage() {
               </Button>
             </CardContent>
           </Card>
+          </TechnicalDetails>
 
           <Card size="sm">
             <CardContent className="flex items-start gap-3">
