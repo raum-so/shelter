@@ -103,7 +103,7 @@ function DeploymentOutput({ deployment }: { deployment: Deployment | undefined }
   return (
     <Card aria-labelledby="deployment-logs-title" className="w-full min-w-0 max-w-full gap-0 overflow-hidden bg-terminal py-0 text-terminal-foreground">
       <CardHeader className="flex min-h-13 flex-wrap items-center justify-between gap-2 border-b border-terminal-foreground/15 px-4 py-3">
-        <CardTitle><h2 id="deployment-logs-title">{t('Build output', 'Build-Ausgabe')}</h2></CardTitle>
+        <CardTitle><h2 id="deployment-logs-title">{t('Build output', 'Protokoll der Veröffentlichung')}</h2></CardTitle>
         <div className="flex items-center gap-1">
           <Tooltip>
             <TooltipTrigger asChild>

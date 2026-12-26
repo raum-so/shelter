@@ -59,6 +59,17 @@ describe('DeploymentPage cancellation safety', () => {
     vi.unstubAllGlobals();
   });
 
+  it('only loads finished logs on demand and keeps failed attempts visible', () => {
+    const project: Project = { id: 'site', name: 'Site', status: 'live', activeDeploymentId: 'live' };
+    const deployment = { id: 'live', projectId: 'site', status: 'ready' };
+    const html = renderDeploymentPage(project, deployment, 'en');
+    expect(html).toContain('Publication log');
+    expect(html).not.toContain('data-testid="deployment-logs"');
+    const failed = renderDeploymentPage(project, { ...deployment, id: 'new', status: 'failed' }, 'en');
+    expect(failed).toContain('data-testid="deployment-logs"');
+    expect(failed).toContain('href="/projects/site/deployments/live"');
+  });
+
   it.each([
     { status: 'building' as const, activeDeploymentId: 'dep_live', expected: 'Die aktive Produktionsversion bleibt online.' },
     { status: 'checking' as const, activeDeploymentId: null, expected: 'Es ist noch keine Version live und dieses Deployment wird nicht aktiviert.' },
