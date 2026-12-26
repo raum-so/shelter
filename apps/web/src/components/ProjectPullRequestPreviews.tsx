@@ -132,8 +132,8 @@ function SafetyRail({ maxActive }: { maxActive: number }) {
   const { t } = useI18n();
   const items = [
     { icon: Layers3, title: t('{count} at a time', '{count} gleichzeitig', { count: maxActive }), body: t('A hard per-project limit', 'Festes Limit pro Projekt') },
-    { icon: GitBranch, title: t('Same repository only', 'Nur dasselbe Repository'), body: t('Fork pull requests are rejected', 'Fork-Pull-Requests werden abgelehnt') },
-    { icon: KeyRound, title: t('Isolated variables', 'Isolierte Variablen'), body: t('Production secrets are never inherited', 'Produktions-Secrets werden nie übernommen') },
+    { icon: GitBranch, title: t('Same repository only', 'Nur aus diesem Projekt'), body: t('Fork pull requests are rejected', 'Änderungen aus fremden Kopien werden abgelehnt') },
+    { icon: KeyRound, title: t('Isolated variables', 'Eigene Einstellungen'), body: t('Production secrets are never inherited', 'Geheime Werte der laufenden App werden nie übernommen') },
   ];
   return (
     <div className="grid overflow-hidden rounded-lg border bg-muted/15 sm:grid-cols-3" aria-label={t('Preview safety boundaries', 'Sicherheitsgrenzen für Previews')}>
@@ -180,7 +180,7 @@ export function PullRequestPreviewList({
       <Empty className="min-h-64 border-0">
         <EmptyMedia variant="icon"><GitPullRequest /></EmptyMedia>
         <EmptyHeader>
-          <EmptyTitle>{t('No pull request previews yet', 'Noch keine Pull-Request-Previews')}</EmptyTitle>
+          <EmptyTitle>{t('No pull request previews yet', 'Noch keine GitHub-Vorschauen')}</EmptyTitle>
           <EmptyDescription>{t('Open a pull request from a branch in this repository. Shelter will show its isolated preview here.', 'Öffne einen Pull Request aus einem Branch dieses Repositories. Shelter zeigt die isolierte Preview dann hier an.')}</EmptyDescription>
         </EmptyHeader>
         <EmptyContent><Badge variant="outline">{t('Forks stay blocked', 'Forks bleiben blockiert')}</Badge></EmptyContent>
@@ -396,7 +396,7 @@ export function ProjectPullRequestPreviews({
       setDomainId(settings.domainId ?? '');
       setTtlHours(String(settings.ttlHours));
       onProjectChanged?.();
-      toast.success(settings.enabled ? t('Pull request previews enabled', 'Pull-Request-Previews aktiviert') : t('Pull request previews disabled', 'Pull-Request-Previews deaktiviert'), {
+      toast.success(settings.enabled ? t('Pull request previews enabled', 'GitHub-Vorschauen aktiviert') : t('Pull request previews disabled', 'GitHub-Vorschauen deaktiviert'), {
         description: settings.enabled
           ? t('New same-repository pull requests can now create isolated previews.', 'Neue Pull Requests aus demselben Repository können jetzt isolierte Previews erstellen.')
           : t('Active previews are being closed safely.', 'Aktive Previews werden sicher geschlossen.'),
@@ -444,7 +444,7 @@ export function ProjectPullRequestPreviews({
   if (!active && !data) return null;
   if (previewsQuery.isLoading) {
     return (
-      <div className="grid gap-5" role="status" aria-label={t('Loading pull request previews', 'Pull-Request-Previews werden geladen')}>
+      <div className="grid gap-5" role="status" aria-label={t('Loading pull request previews', 'GitHub-Vorschauen werden geladen')}>
         <Skeleton className="h-24" />
         <Skeleton className="h-64" />
         <Skeleton className="h-56" />
@@ -452,7 +452,7 @@ export function ProjectPullRequestPreviews({
     );
   }
   if (previewsQuery.isError || !data) {
-    return <ErrorState title={t('Pull request previews could not be loaded', 'Pull-Request-Previews konnten nicht geladen werden')} message={previewsQuery.error instanceof Error ? previewsQuery.error.message : undefined} action={<Button onClick={() => previewsQuery.refetch()}>{t('Try again', 'Erneut versuchen')}</Button>} />;
+    return <ErrorState title={t('Pull request previews could not be loaded', 'GitHub-Vorschauen konnten nicht geladen werden')} message={previewsQuery.error instanceof Error ? previewsQuery.error.message : undefined} action={<Button onClick={() => previewsQuery.refetch()}>{t('Try again', 'Erneut versuchen')}</Button>} />;
   }
 
   const currentSettings = data.settings;
@@ -463,14 +463,14 @@ export function ProjectPullRequestPreviews({
   const activity = (
     <Card aria-labelledby="preview-history-title">
       <CardHeader className="border-b">
-        <div><CardTitle id="preview-history-title">{t('Preview activity', 'Preview-Aktivität')}</CardTitle><CardDescription className="mt-1">{t('Builds, updates, expiry, and cleanup for this project.', 'Builds, Aktualisierungen, Ablauf und Cleanup für dieses Projekt.')}</CardDescription></div>
+        <div><CardTitle id="preview-history-title">{t('Preview activity', 'Letzte Vorschauen')}</CardTitle><CardDescription className="mt-1">{t('Builds, updates, expiry, and cleanup for this project.', 'Hier siehst du, wann Vorschauen erstellt, aktualisiert oder entfernt wurden.')}</CardDescription></div>
         <CardAction>{previewsQuery.isFetching && !previewsQuery.isLoading ? <LoaderCircle className="size-4 animate-spin text-muted-foreground" aria-label={t('Refreshing', 'Wird aktualisiert')} /> : <Badge variant="secondary">{data.previews.length}</Badge>}</CardAction>
       </CardHeader>
       <CardContent className="p-2 sm:p-3">
         {!data.settings.enabled && data.previews.length === 0 ? (
           <Empty className="min-h-52 border-0">
             <EmptyMedia variant="icon"><GitPullRequest /></EmptyMedia>
-            <EmptyHeader><EmptyTitle>{t('Previews are off', 'Previews sind aus')}</EmptyTitle><EmptyDescription>{t('Enable the opt-in above when this project is ready for pull request previews.', 'Aktiviere oben das Opt-in, sobald dieses Projekt für Pull-Request-Previews bereit ist.')}</EmptyDescription></EmptyHeader>
+            <EmptyHeader><EmptyTitle>{t('Previews are off', 'Vorschauen sind ausgeschaltet')}</EmptyTitle><EmptyDescription>{t('Enable the opt-in above when this project is ready for pull request previews.', 'Aktiviere oben die automatischen Vorschauen, wenn du Änderungen testen möchtest.')}</EmptyDescription></EmptyHeader>
           </Empty>
         ) : (
           <PullRequestPreviewList projectId={project.id} previews={data.previews} maxActive={data.settings.maxActive} closingId={closePreview.isPending ? previewToClose?.id : undefined} highlightedId={highlightedPreviewId} onClose={setPreviewToClose} />
@@ -483,8 +483,8 @@ export function ProjectPullRequestPreviews({
     <div className="grid min-w-0 gap-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
-          <h2 className="text-xl font-semibold tracking-tight">{t('Pull request previews', 'Pull-Request-Previews')}</h2>
-          <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-muted-foreground">{t('Review an isolated version of a branch before it reaches production.', 'Prüfe eine isolierte Version eines Branches, bevor sie die Produktion erreicht.')}</p>
+          <h2 className="text-xl font-semibold tracking-tight">{t('Pull request previews', 'GitHub-Vorschauen')}</h2>
+          <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-muted-foreground">{t('Review an isolated version of a branch before it reaches production.', 'Jeder Änderungsvorschlag kann eine eigene Testadresse bekommen. Die öffentliche Website bleibt unverändert.')}</p>
         </div>
         <StatusBadge status={data.settings.enabled ? capabilityStatus(capability) : 'stopped'} />
       </div>
@@ -495,8 +495,8 @@ export function ProjectPullRequestPreviews({
       <Card aria-labelledby="preview-configuration-title">
         <CardHeader className="gap-4 border-b sm:grid-cols-[minmax(0,1fr)_auto]">
           <div>
-            <CardTitle id="preview-configuration-title" className="flex items-center gap-2"><GitPullRequest className="size-5" aria-hidden="true" /> {t('Preview automation', 'Preview-Automatisierung')}</CardTitle>
-            <CardDescription className="mt-1">{t('Build previews for pull requests without changing production.', 'Erstelle Vorschauen für Pull Requests, ohne die Produktion zu ändern.')}</CardDescription>
+            <CardTitle id="preview-configuration-title" className="flex items-center gap-2"><GitPullRequest className="size-5" aria-hidden="true" /> {t('Preview automation', 'Automatische Vorschauen')}</CardTitle>
+            <CardDescription className="mt-1">{t('Build previews for pull requests without changing production.', 'Erstelle bei jedem Änderungsvorschlag auf GitHub eine Vorschau. Die öffentliche Website bleibt unverändert.')}</CardDescription>
           </div>
           <div className="flex items-center gap-3">
             <Label htmlFor="pull-request-previews-enabled" className="text-sm">{enabled ? t('Enabled', 'Aktiviert') : t('Disabled', 'Deaktiviert')}</Label>
@@ -541,7 +541,8 @@ export function ProjectPullRequestPreviews({
 
           <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_11rem]">
             <SelectField
-              label={t('Cloudflare domain / zone', 'Cloudflare-Domain / Zone')}
+              label={t('Cloudflare domain / zone', 'Webadresse für Vorschauen')}
+              help={t('Each preview gets a separate address under this domain. Choose a domain you manage in Cloudflare.', 'Jede Vorschau erhält eine eigene Adresse unter dieser Domain. Wähle eine Domain aus deinem Cloudflare-Konto.')}
               value={domainId}
               onChange={(event) => setDomainId(event.target.value)}
               disabled={!enabled || saveSettings.isPending}

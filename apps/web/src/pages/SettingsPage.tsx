@@ -735,15 +735,15 @@ export function SettingsPage({ section, protectionOnly = false }: { section: Set
                     <SectionHeading
                       eyebrow={t('One-time setup', 'Einmalige Einrichtung')}
                       title={t('Register GitHub App', 'GitHub App registrieren')}
-                      description={t('Shelter creates a dedicated app for this server through the official GitHub App Manifest. No passwords or personal tokens are needed.', 'Shelter erstellt über das offizielle GitHub-App-Manifest eine eigene App für diesen Server. Passwörter oder persönliche Tokens werden nicht benötigt.')}
+                      description={t('GitHub asks which projects Shelter may see. You do not need to enter your GitHub password or a personal access token in Shelter.', 'GitHub fragt dich, welche Projekte Shelter sehen darf. Du brauchst dafür weder ein Passwort noch einen persönlichen Schlüssel in Shelter einzutragen.')}
                     />
                   </CardHeader>
                   <CardContent className="grid gap-6">
                     <ul className="grid gap-3 text-sm" aria-label={t('GitHub App permissions', 'Berechtigungen der GitHub App')}>
                       {[
-                        [t('Read repositories', 'Repositories lesen'), t('Fetch source code and branches for deployments', 'Quellcode und Branches für Deployments abrufen')],
-                        [t('Report deployments', 'Deployments melden'), t('Show commit status directly on GitHub', 'Commit-Status direkt auf GitHub anzeigen')],
-                        [t('Receive webhooks', 'Webhooks empfangen'), t('Deploy new commits automatically', 'Neue Commits automatisch bereitstellen')],
+                        [t('Read repositories', 'Projektdateien lesen'), t('Fetch source code and branches for deployments', 'Code für neue Versionen herunterladen')],
+                        [t('Report deployments', 'Ergebnis melden'), t('Show commit status directly on GitHub', 'Auf GitHub anzeigen, ob die Veröffentlichung geklappt hat')],
+                        [t('Receive webhooks', 'Änderungen empfangen'), t('Deploy new commits automatically', 'Bei Änderungen auf GitHub automatisch veröffentlichen')],
                       ].map(([title, description]) => (
                         <li key={title} className="grid grid-cols-[1.75rem_minmax(0,1fr)] gap-3">
                           <span className="mt-0.5 grid size-7 place-items-center rounded-md border bg-muted/30 text-muted-foreground">
