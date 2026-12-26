@@ -13,7 +13,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function open(status: 'building' | 'ready') {
+function open(status: 'building' | 'ready' | 'failed') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
   const output = (state: typeof status) => (
     <QueryClientProvider client={client}>
@@ -74,4 +74,22 @@ it('keeps following a full live buffer and reloads the final log if status arriv
   expect(read).toHaveBeenCalledTimes(2);
   expect(close).toHaveBeenCalledOnce();
   expect(log.textContent).not.toContain('Line 502');
+});
+
+it('keeps failure output compact when there are no details', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json({ logs: [] })));
+  open('failed');
+  expect(await screen.findByText('No further details are available.')).toBeTruthy();
+  expect(screen.queryByRole('region', {name:'Deployment logs'})).toBeNull();
+});
+
+it('highlights a single failure and keeps the remaining output accessible', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json({ logs: [
+    {id: 1, message: 'No errors yet'}, {id: 2, message: 'Error: build script missing'}, {id: 3, message: 'Build failed'},
+  ] })));
+  open('failed');
+  expect(await screen.findByText('Error: build script missing')).toBeTruthy();
+  expect(screen.queryByText(/Build failed/)).toBeNull();
+  fireEvent.click(screen.getByText('View full log'));
+  expect(await screen.findByText(/Build failed/)).toBeTruthy();
 });
