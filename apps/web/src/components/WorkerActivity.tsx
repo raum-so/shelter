@@ -1,3 +1,4 @@
+import { useExpertMode } from '@/components/ExpertMode';
 import { phaseLabel } from './services/ModelList';
 import { databasePhase } from './services/SupabaseActivity';
 import { Clock, TriangleAlert } from 'lucide-react';
@@ -122,6 +123,7 @@ function TaskName({ job, label }: { job: Work; label: string }) {
 }
 
 export function WorkerActivity({ summary }: { summary: Summary }) {
+  const { expert } = useExpertMode();
   const { t, locale } = useI18n();
   const labels: Record<string, string> = {
     deployment: t('Deployment', 'Deployment'),
@@ -172,7 +174,7 @@ export function WorkerActivity({ summary }: { summary: Summary }) {
             ))}
           </ul>
         )}
-        <details>
+        <details open={expert}>
           <summary className="cursor-pointer rounded-sm text-sm font-medium focus-visible:ring-2 focus-visible:ring-ring">
             {t('Last 24 hours and backup status', 'Letzte 24 Stunden und Backup-Status')}
           </summary>
