@@ -1,3 +1,4 @@
+import { WithHelp } from '@/components/Help';
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
@@ -780,9 +781,9 @@ export function SupabaseConnections(context: Context) {
                 {!existing && (
                   <FieldGroup className="gap-3 pt-2">
                     <Field>
-                      <FieldLabel htmlFor={`${id}-connect-url`}>
-                        {t("URL variable", "URL-Variable")}
-                      </FieldLabel>
+                      <WithHelp topic={t("URL variable", "URL-Variable")} text={t("This is the name your code uses for the database address. Keep the suggestion unless your app expects another name.", "Unter diesem Namen sucht deine App die Datenbankadresse. Lass den Vorschlag stehen, wenn deine App keinen anderen Namen erwartet.")}>
+                        <FieldLabel htmlFor={`${id}-connect-url`}>{t("URL variable", "URL-Variable")}</FieldLabel>
+                      </WithHelp>
                       <Input
                         id={`${id}-connect-url`}
                         value={urlVariable}
@@ -796,9 +797,9 @@ export function SupabaseConnections(context: Context) {
                       />
                     </Field>
                     <Field>
-                      <FieldLabel htmlFor={`${id}-connect-key`}>
-                        {t("Public key variable", "Variable für öffentlichen Schlüssel")}
-                      </FieldLabel>
+                      <WithHelp topic={t("Public key variable", "Variable für öffentlichen Schlüssel")} text={t("Enter the variable name only. Shelter fills in the public key for the app. Never paste an administrator key here.", "Trage nur den Namen der Variable ein. Shelter hinterlegt den öffentlichen Schlüssel für die App. Füge hier niemals einen Admin-Schlüssel ein.")}>
+                        <FieldLabel htmlFor={`${id}-connect-key`}>{t("Public key variable", "Variable für öffentlichen Schlüssel")}</FieldLabel>
+                      </WithHelp>
                       <Input
                         id={`${id}-connect-key`}
                         value={keyVariable}

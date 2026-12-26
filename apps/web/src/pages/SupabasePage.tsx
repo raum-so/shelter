@@ -1,3 +1,4 @@
+import { useExpertMode } from '@/components/ExpertMode';
 import { WorkspaceIcon } from "@/components/WorkspaceIcon";
 import { useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
@@ -52,6 +53,7 @@ export function SupabasePage() {
       void client.invalidateQueries({ queryKey: ["supabase-connections"] });
     },
   });
+  const { expert } = useExpertMode();
   const addDatabase = (
     <Button variant={query.data?.instances.length ? "outline" : "default"} size={query.data?.instances.length ? "sm" : "default"}
       disabled={create.isPending} onClick={() => {setOpen(true); setCreateError(null);}}>
@@ -71,15 +73,18 @@ export function SupabasePage() {
             ? t("Set up a database", "Datenbank einrichten")
             : t("Services", "Dienste")
         }
+        help={open
+          ? t("Supabase stores app data and can handle sign-ins. You can connect an app later.", "Supabase speichert App-Daten und kann Anmeldungen verwalten. Eine App kannst du auch später verbinden.")
+          : undefined}
         description={
           open
             ? t(
-                "Set up Supabase on this server and choose how your app connects.",
-                "Richte Supabase auf diesem Server ein und verbinde deine App.",
+                "Name your database and choose which app can use it. Review the settings before creating it.",
+                "Gib der Datenbank einen Namen und wähle eine App aus. Vor dem Anlegen kannst du alles prüfen.",
               )
             : t(
-                "Manage Supabase databases and private AI models on this server.",
-                "Verwalte Supabase-Datenbanken und private KI-Modelle auf diesem Server.",
+                "Add a database for your app or run a private AI model on this server.",
+                "Speichere Daten für deine App oder betreibe ein eigenes KI-Modell auf diesem Server.",
               )
         }
       />
@@ -221,7 +226,7 @@ export function SupabasePage() {
         )}
         <ModelList />
       </div>}
-      {!open && <details className="group min-w-0 border-t">
+      {!open && <details open={expert} className="group min-w-0 border-t">
         <summary className="flex min-h-14 cursor-pointer list-none items-center gap-2 rounded-lg py-3 text-sm font-medium text-muted-foreground hover:text-foreground [&::-webkit-details-marker]:hidden">
           <WorkspaceIcon name="server" />{t("Server capacity", "Serverkapazität")}
           <ChevronDown className="ml-auto size-4 group-open:rotate-180" aria-hidden="true" />

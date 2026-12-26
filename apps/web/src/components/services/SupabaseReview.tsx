@@ -1,3 +1,4 @@
+import { useExpertMode } from '@/components/ExpertMode';
 import type { ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronDown } from "lucide-react";
@@ -47,6 +48,7 @@ export function SupabaseReview({
   children?: ReactNode;
 }) {
   const { t } = useI18n();
+  const { expert } = useExpertMode();
   const data = review.isError ? undefined : review.data;
   return (
     <div className="grid min-w-0 gap-3 text-sm">
@@ -100,14 +102,14 @@ export function SupabaseReview({
                 )
               : t(
                   "The settings take effect on the next deployment. Previews stay separate.",
-                  "Die Einstellungen gelten ab dem nächsten Deployment. Vorschauen bleiben getrennt.",
+                  "Die Einstellungen gelten ab der nächsten Veröffentlichung. Vorschauen bleiben getrennt.",
                 )}
           </p>
           {data.busy && (
             <p className="text-sm text-muted-foreground" role="status">
               {t(
                 "A deployment is running. Refresh after it finishes.",
-                "Ein Deployment läuft. Aktualisiere die Prüfung danach.",
+                "Eine Veröffentlichung läuft. Aktualisiere die Prüfung danach.",
               )}
               <Button variant="link" size="sm" type="button" onClick={() => review.refetch()}>
                 {t("Refresh", "Aktualisieren")}
@@ -117,7 +119,7 @@ export function SupabaseReview({
         </>
       )}
       {(children || data) && (
-        <Collapsible>
+        <Collapsible defaultOpen={expert}>
           <CollapsibleTrigger asChild>
             <Button type="button" size="sm" variant="ghost" className="-ml-2">
               <ChevronDown data-icon="inline-start" />
