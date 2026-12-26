@@ -12,11 +12,11 @@ export function ProductionSafetyAlert({ accessProtection }: { accessProtection?:
   return (
     <Alert variant="destructive" className="items-start border-destructive/50 bg-destructive/[0.045] p-4">
       <ShieldAlert aria-hidden="true" />
-      <AlertTitle>{t('Production unsafe', 'Produktion unsicher')}</AlertTitle>
-      <AlertDescription>
+      <AlertTitle>{t('Check who can reach your panel', 'Prüfe den Zugang zu deinem Panel')}</AlertTitle>
+      <AlertDescription className="[overflow-wrap:anywhere]">
         {t(
-          'The panel at {hostname} is published, but no administrator confirmation for Cloudflare Access is stored. Shelter does not verify Access policies automatically. Deployments remain available.',
-          'Das Panel unter {hostname} ist veröffentlicht, aber es ist keine Administrator-Bestätigung für Cloudflare Access gespeichert. Shelter prüft Access-Policies nicht automatisch. Deployments bleiben verfügbar.',
+          'Your panel is online at {hostname}. An administrator still needs to confirm Cloudflare Access. Shelter cannot check these rules automatically. You can still publish your sites.',
+          'Dein Panel ist unter {hostname} online. Die Bestätigung für Cloudflare Access durch einen Administrator fehlt. Shelter prüft die Regeln nicht automatisch. Du kannst weiterhin Websites veröffentlichen.',
           { hostname: accessProtection.panelDomain },
         )}
       </AlertDescription>

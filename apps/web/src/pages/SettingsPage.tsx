@@ -1,3 +1,4 @@
+import { useExpertMode } from '@/components/ExpertMode';
 import { MfaSettings } from "@/components/settings/MfaSettings";
 import { SecurityEvents } from "@/components/settings/SecurityEvents";
 import { ExternalDomainSettingsCard } from "../components/ExternalDomains";
@@ -194,6 +195,9 @@ function InlineNotice({
 
 export function SettingsPage({ section, protectionOnly = false }: { section: SettingsSection; protectionOnly?: boolean }) {
   const { t } = useI18n();
+  const { expert } = useExpertMode();
+  const panelHelp = t('Use a free address such as panel.example.com for the place where you sign in to Shelter. Your websites get separate addresses.', 'Wähle eine freie Adresse wie panel.beispiel.de für deine Anmeldung bei Shelter. Deine Websites bekommen eigene Adressen.');
+  const tunnelHelp = t('The tunnel connects Cloudflare to this server. Keep the suggested name unless you have already set up a different tunnel.', 'Der Tunnel verbindet Cloudflare mit diesem Server. Behalte den vorgeschlagenen Namen, außer du hast bereits einen anderen Tunnel eingerichtet.');
   const queryClient = useQueryClient();
   const githubUpgrade = useGitHubUpgradeManifest();
   const accessProtectionErrorMessage = (error: unknown) => {
@@ -201,10 +205,10 @@ export function SettingsPage({ section, protectionOnly = false }: { section: Set
       ? (error.details as { code?: unknown }).code
       : undefined;
     if (code === 'PANEL_DOMAIN_CHANGED') {
-      return t('The panel hostname changed. Review the current hostname before confirming it.', 'Der Panel-Hostname wurde geändert. Prüfe den aktuellen Hostnamen, bevor du ihn bestätigst.');
+      return t('The panel hostname changed. Review the current hostname before confirming it.', 'Die Adresse des Panels hat sich geändert. Prüfe die neue Adresse, bevor du sie bestätigst.');
     }
     if (code === 'PANEL_DOMAIN_REQUIRED') {
-      return t('Set up a panel hostname before confirming Cloudflare Access.', 'Richte einen Panel-Hostnamen ein, bevor du Cloudflare Access bestätigst.');
+      return t('Set up a panel hostname before confirming Cloudflare Access.', 'Richte zuerst eine Webadresse für das Panel ein.');
     }
     return t('Shelter could not update the administrator confirmation. Refresh the settings and try again.', 'Shelter konnte die Administrator-Bestätigung nicht aktualisieren. Lade die Einstellungen neu und versuche es erneut.');
   };
@@ -465,7 +469,7 @@ export function SettingsPage({ section, protectionOnly = false }: { section: Set
       void queryClient.invalidateQueries({ queryKey: ['cloudflare-settings'] });
       void queryClient.invalidateQueries({ queryKey: ['overview'] });
       toast.success(t('Administrator confirmation saved', 'Administrator-Bestätigung gespeichert'), {
-        description: t('It is tied to this exact panel hostname.', 'Sie ist an diesen exakten Panel-Hostnamen gebunden.'),
+        description: t('It is tied to this exact panel hostname.', 'Sie gilt nur für diese Adresse des Panels.'),
         id: 'cloudflare-access-confirm',
       });
     },
@@ -1129,7 +1133,7 @@ export function SettingsPage({ section, protectionOnly = false }: { section: Set
             <Cloud aria-hidden="true" />
             <AlertTitle>{t('Connect a panel domain first', 'Verbinde zuerst eine Panel-Domain')}</AlertTitle>
             <AlertDescription>
-              {t('An exact hostname is required for the Access policy.', 'Die Access-Richtlinie benötigt einen genauen Hostnamen.')}{' '}
+              {t('An exact hostname is required for the Access policy.', 'Für die Zugriffsregeln brauchst du die genaue Adresse des Panels.')}{' '}
               <Link className="font-medium underline underline-offset-4" to="/setup/cloudflare">{t('Configure Cloudflare', 'Cloudflare einrichten')}</Link>
             </AlertDescription>
           </Alert>
@@ -1365,8 +1369,8 @@ export function SettingsPage({ section, protectionOnly = false }: { section: Set
                     </InlineNotice>
                   )}
                   <div className="grid gap-4 md:grid-cols-2">
-                    <Field label={t('Tunnel name', 'Tunnel-Name')} name="oauthTunnelName" value={form.tunnelName} onChange={(event) => update('tunnelName', event.target.value)} placeholder="shelter" hint={t('Created if it does not exist', 'Wird angelegt, falls er noch nicht existiert')} error={cloudflareTouched.tunnelName ? cloudflareErrors.tunnelName : undefined} disabled={cloudflareBusy} required />
-                    <Field label={t('Panel domain', 'Panel-Domain')} name="oauthPanelDomain" value={form.panelDomain} onChange={(event) => update('panelDomain', event.target.value)} placeholder="panel.example.com" hint={t('Unused subdomain for this dashboard', 'Freie Subdomain für dieses Dashboard')} error={cloudflareTouched.panelDomain ? cloudflareErrors.panelDomain : undefined} disabled={cloudflareBusy} required />
+                    <Field label={t('Tunnel name', 'Tunnel-Name')} help={tunnelHelp} name="oauthTunnelName" value={form.tunnelName} onChange={(event) => update('tunnelName', event.target.value)} placeholder="shelter" hint={t('Created if it does not exist', 'Wird angelegt, falls er noch nicht existiert')} error={cloudflareTouched.tunnelName ? cloudflareErrors.tunnelName : undefined} disabled={cloudflareBusy} required />
+                    <Field label={t('Panel domain', 'Panel-Adresse')} help={panelHelp} name="oauthPanelDomain" value={form.panelDomain} onChange={(event) => update('panelDomain', event.target.value)} placeholder="panel.example.com" hint={t('Unused subdomain for this dashboard', 'Freie Subdomain für dieses Dashboard')} error={cloudflareTouched.panelDomain ? cloudflareErrors.panelDomain : undefined} disabled={cloudflareBusy} required />
                   </div>
                   {save.isError && save.variables === 'oauth' && (
                     <InlineNotice tone="error" title={t('Tunnel could not be configured', 'Tunnel konnte nicht eingerichtet werden')}>
@@ -1387,20 +1391,20 @@ export function SettingsPage({ section, protectionOnly = false }: { section: Set
 
           {authorized && configured && !settings.data?.oauthPending && (
             <Card className="gap-0 py-0">
-              <Accordion type="single" collapsible>
+              <Accordion type="single" collapsible defaultValue={expert ? 'routing' : undefined}>
                 <AccordionItem value="routing" className="border-0">
                   <AccordionTrigger className="px-5 py-4 hover:no-underline sm:px-6">
                     <span className="flex items-center gap-3 text-left">
                       <Network size={17} className="text-muted-foreground" aria-hidden="true" />
-                      <span><strong className="block text-sm">{t('Change routing settings', 'Routing-Einstellungen ändern')}</strong><small className="block text-xs font-normal text-muted-foreground">{t('Update tunnel name and panel domain', 'Tunnel-Name und Panel-Domain aktualisieren')}</small></span>
+                      <span><strong className="block text-sm">{t('Change routing settings', 'Verbindung ändern')}</strong><small className="block text-xs font-normal text-muted-foreground">{t('Update tunnel name and panel domain', 'Tunnel und Webadresse des Panels anpassen')}</small></span>
                     </span>
                   </AccordionTrigger>
                   <AccordionContent className="px-5 pb-5 sm:px-6 sm:pb-6">
                     <Separator className="mb-5" />
                     <form className="grid gap-5" onSubmit={submitRouting}>
                       <div className="grid gap-4 md:grid-cols-2">
-                        <Field label={t('Tunnel name', 'Tunnel-Name')} name="connectedTunnelName" value={form.tunnelName} onChange={(event) => update('tunnelName', event.target.value)} placeholder="shelter" error={cloudflareTouched.tunnelName ? cloudflareErrors.tunnelName : undefined} disabled={cloudflareBusy} required />
-                        <Field label={t('Panel domain', 'Panel-Domain')} name="connectedPanelDomain" value={form.panelDomain} onChange={(event) => update('panelDomain', event.target.value)} placeholder="panel.example.com" error={cloudflareTouched.panelDomain ? cloudflareErrors.panelDomain : undefined} disabled={cloudflareBusy} required />
+                        <Field label={t('Tunnel name', 'Tunnel-Name')} help={tunnelHelp} name="connectedTunnelName" value={form.tunnelName} onChange={(event) => update('tunnelName', event.target.value)} placeholder="shelter" error={cloudflareTouched.tunnelName ? cloudflareErrors.tunnelName : undefined} disabled={cloudflareBusy} required />
+                        <Field label={t('Panel domain', 'Panel-Adresse')} help={panelHelp} name="connectedPanelDomain" value={form.panelDomain} onChange={(event) => update('panelDomain', event.target.value)} placeholder="panel.example.com" error={cloudflareTouched.panelDomain ? cloudflareErrors.panelDomain : undefined} disabled={cloudflareBusy} required />
                       </div>
                       {save.isSuccess && save.variables === 'routing' && (
                         <InlineNotice tone="success" title={t('Routing updated', 'Routing aktualisiert')}>
@@ -1447,6 +1451,7 @@ export function SettingsPage({ section, protectionOnly = false }: { section: Set
                       <Field
                         className="md:col-span-2"
                         label={t('API token', 'API-Token')}
+                        help={t('A private key from Cloudflare that gives Shelter access to your account. Only use this option if you cannot connect through sign-in.', 'Ein geheimer Schlüssel von Cloudflare, der Shelter Zugriff auf dein Konto gibt. Nutze ihn, wenn die normale Anmeldung nicht möglich ist.')}
                         name="apiToken"
                         type="password"
                         autoComplete="new-password"
@@ -1468,6 +1473,7 @@ export function SettingsPage({ section, protectionOnly = false }: { section: Set
                       </div>
                       <Field
                         label={t('Account ID', 'Konto-ID')}
+                        help={t('You can find this identifier in the overview of your Cloudflare account. It is different from the zone ID of a domain.', 'Diese Kennung findest du in der Kontoübersicht bei Cloudflare. Jede Domain hat zusätzlich eine eigene Zonen-ID.')}
                         name="tokenAccountId"
                         value={form.accountId}
                         onChange={(event) => update('accountId', event.target.value)}
@@ -1476,8 +1482,8 @@ export function SettingsPage({ section, protectionOnly = false }: { section: Set
                         disabled={cloudflareBusy}
                         required
                       />
-                      <Field label={t('Panel domain', 'Panel-Domain')} name="tokenPanelDomain" value={form.panelDomain} onChange={(event) => update('panelDomain', event.target.value)} placeholder="panel.example.com" error={cloudflareTouched.panelDomain ? cloudflareErrors.panelDomain : undefined} disabled={cloudflareBusy} required />
-                      <details className="md:col-span-2"><summary className="cursor-pointer text-sm">{t('Advanced: tunnel name', 'Erweitert: Tunnelname')}</summary><div className="pt-3"><Field label={t('Tunnel name', 'Tunnel-Name')} name="tokenTunnelName" value={form.tunnelName} onChange={(event) => update('tunnelName', event.target.value)} placeholder="shelter" error={cloudflareTouched.tunnelName ? cloudflareErrors.tunnelName : undefined} disabled={cloudflareBusy} required /></div></details>
+                      <Field label={t('Panel domain', 'Panel-Adresse')} help={panelHelp} name="tokenPanelDomain" value={form.panelDomain} onChange={(event) => update('panelDomain', event.target.value)} placeholder="panel.example.com" error={cloudflareTouched.panelDomain ? cloudflareErrors.panelDomain : undefined} disabled={cloudflareBusy} required />
+                      <details open={expert} className="md:col-span-2"><summary className="cursor-pointer text-sm">{t('Advanced: tunnel name', 'Erweitert: Tunnelname')}</summary><div className="pt-3"><Field label={t('Tunnel name', 'Tunnel-Name')} help={tunnelHelp} name="tokenTunnelName" value={form.tunnelName} onChange={(event) => update('tunnelName', event.target.value)} placeholder="shelter" error={cloudflareTouched.tunnelName ? cloudflareErrors.tunnelName : undefined} disabled={cloudflareBusy} required /></div></details>
                     </div>
                     <div className="flex items-start gap-2 text-xs leading-relaxed text-muted-foreground">
                       <LockKeyhole size={15} className="mt-0.5 shrink-0" aria-hidden="true" />
@@ -1511,10 +1517,10 @@ export function SettingsPage({ section, protectionOnly = false }: { section: Set
           <h2 id="cloudflare-help-title" className="text-base font-semibold">{t('How it works', 'So funktioniert es')}</h2>
           <ol className="mt-4 grid gap-4">
             {[
-              ['1.', t('Connect Cloudflare', 'Cloudflare verbinden'), t('Create a scoped token using the template, or use an already configured OAuth connection.', 'Erstelle über die Vorlage einen begrenzten Token oder nutze eine bereits konfigurierte OAuth-Verbindung.')],
-              ['2.', t('Choose account and hostname', 'Account und Hostname wählen'), t('Shelter lists available accounts and configures routing.', 'Shelter zeigt verfügbare Accounts an und richtet das Routing ein.')],
-              ['3.', t('Use the tunnel', 'Tunnel verwenden'), t('The panel and projects remain reachable without a public VPS port.', 'Panel und Projekte bleiben ohne öffentlich offenen VPS-Port erreichbar.')],
-              ['4.', t('Protect the panel with Access', 'Panel mit Access schützen'), t('Add a Self-hosted Access application for the panel hostname and confirm the checklist in Shelter.', 'Lege eine Self-hosted-Access-Anwendung für den Panel-Hostnamen an und bestätige anschließend die Checkliste in Shelter.')],
+              ['1.', t('Connect Cloudflare', 'Cloudflare verbinden'), t('Create a scoped token using the template, or use an already configured OAuth connection.', 'Melde dich über die vorhandene Cloudflare-Verbindung an oder erstelle mit der Vorlage einen Schlüssel mit begrenzten Rechten.')],
+              ['2.', t('Choose account and hostname', 'Konto und Webadresse wählen'), t('Choose which Cloudflare account and address to use for this panel.', 'Wähle, über welches Cloudflare-Konto und welche Adresse dein Panel erreichbar sein soll.')],
+              ['3.', t('Use the tunnel', 'Tunnel verwenden'), t('The panel and projects remain reachable without a public VPS port.', 'Der Tunnel leitet Anfragen an das Panel und deine Projekte weiter. Am Server musst du dafür keinen Port öffnen.')],
+              ['4.', t('Protect the panel with Access', 'Panel mit Access schützen'), t('Add a Self-hosted Access application for the panel hostname and confirm the checklist in Shelter.', 'Lege in Cloudflare Access fest, wer das Panel öffnen darf. Gehe dann die Checkliste in Shelter durch.')],
             ].map(([number, title, description]) => (
               <li key={number} className="grid grid-cols-[1.25rem_minmax(0,1fr)] gap-2 text-sm">
                 <span className="text-muted-foreground" aria-hidden="true">{number}</span>
