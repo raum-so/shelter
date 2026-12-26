@@ -4,6 +4,7 @@ import fs from "node:fs";
 import type { ExternalDomains } from "../services/external-domains.js";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
+import {queueReviewedRollback} from "../services/rollback-review.js";
 import { assertInferenceCapacity } from "../services/inference-capacity.js";
 import { projectResources } from "../services/project-resources.js";
 import { parseDockerMemoryBytes, type AppConfig } from "../config.js";
@@ -995,8 +996,8 @@ export function registerProjectRoutes(
 
   app.post<{ Params: { id: string }; Body: unknown }>("/api/projects/:id/rollback", { preHandler: requireScopedMutation("deployments:write") }, async (request, reply) => {
     const project = mutableProject(database, request.params.id);
-    const input = z.object({ deploymentId: z.string() }).parse(request.body);
-    const result = database.queueRollbackDeployment(input.deploymentId, project.id);
+    const input = z.object({ deploymentId: z.string(),revision:z.string().regex(/^[a-f0-9]{64}$/).optional() }).parse(request.body);
+    const result = queueReviewedRollback(database,project.id,input.deploymentId,input.revision);
     if (result.kind === "invalid_target") {
       return reply.code(400).send({ error: "Deployment ist nicht für einen Rollback verfügbar", code: "INVALID_ROLLBACK" });
     }

@@ -9,6 +9,8 @@ import { badRequest, conflict, notFound } from "../lib/errors.js";
 import { resolveWithin } from "../lib/security.js";
 import type { DeploymentRow, ProjectRow } from "../types/models.js";
 import type { CloudflareService } from "./cloudflare.js";
+import { inspectRuntime } from "./runtime-inspect.js";
+import { authorizeDeletion } from "./agent-worker.js";
 import { removeProjectPreview } from "./project-preview.js";
 import { removeProjectNetwork } from "./project-network.js";
 import { reconcileRouting } from "./routing.js";
@@ -16,7 +18,6 @@ import {
   deploymentContainerNames,
   isManagedImage,
   isManagedVersionedRuntimeName,
-  managedProjectIdForContainer,
   MANAGED_LABEL_NAMESPACES
 } from "./runtime-identity.js";
 
@@ -42,7 +43,11 @@ export class ProjectDeletionService {
     this.database.recoverPreparingProjectDeletions();
   }
 
-  async request(projectId: string, confirmation: string): Promise<{ status: "queued" | "running" }> {
+  async request(projectId: string, confirmation: string, approval?: {
+    authorize: () => void;
+    accepted: (result: { status: "queued" }) => void;
+  }): Promise<{ status: "queued" | "running" }> {
+    approval?.authorize();
     const prepared = this.database.prepareProjectDeletion(projectId, confirmation);
     if (prepared.kind === "model_bound") {
       throw conflict("Disconnect the model before deleting the project.", "MODEL_BOUND");
@@ -60,13 +65,17 @@ export class ProjectDeletionService {
     if (prepared.kind === "preparing") {
       throw conflict("Die Projektlöschung wird bereits vorbereitet", "PROJECT_DELETION_ACTIVE");
     }
-    if (prepared.kind === "pending") return { status: prepared.status };
+    if (prepared.kind === "pending") {
+      if (approval) throw conflict("Deletion is already in progress.", "PROJECT_DELETION_ACTIVE");
+      return { status: prepared.status };
+    }
 
     try {
       // Hiding the project from generated routing happens before any destructive
       // worker cleanup, so no new requests are sent to a container being removed.
       reconcileRouting(this.config, this.database);
       for (const preview of this.database.listPullRequestPreviews(projectId)) {
+        approval?.authorize();
         this.database.requestPullRequestPreviewClose(projectId, preview.id);
         if (preview.zone_id || preview.dns_record_id) {
           await this.cloudflare.deletePreviewDnsRecord(preview.zone_id, preview.dns_record_id, preview.hostname);
@@ -75,6 +84,7 @@ export class ProjectDeletionService {
         this.database.closePullRequestPreview(preview.id);
       }
       for (const domain of this.database.listDomains(projectId)) {
+        approval?.authorize();
         // CloudflareService verifies that the record still targets this Shelter
         // tunnel. A drifted/foreign record is deliberately left untouched.
         if (domain.connection === "external") {
@@ -86,9 +96,13 @@ export class ProjectDeletionService {
         this.database.deleteDomain(domain.id);
       }
       reconcileRouting(this.config, this.database);
-      if (!this.database.queueProjectDeletion(projectId)) {
-        throw new Error("Projektlöschung konnte nicht an den Worker übergeben werden");
-      }
+      this.database.sqlite.transaction(() => {
+        approval?.authorize();
+        if (!this.database.queueProjectDeletion(projectId)) {
+          throw new Error("Projektlöschung konnte nicht an den Worker übergeben werden");
+        }
+        approval?.accepted({ status: "queued" });
+      }).immediate();
       return { status: "queued" };
     } catch (error) {
       const message = error instanceof Error ? error.message : "Projektlöschung konnte nicht vorbereitet werden";
@@ -121,6 +135,7 @@ export class ProjectDeletionWorker {
     const deletion = this.database.claimNextProjectDeletion();
     if (!deletion) return false;
     try {
+      authorizeDeletion(this.database, deletion.project_id);
       await this.process(deletion.project_id);
     } catch (error) {
       const message = error instanceof Error ? error.message : "Projektressourcen konnten nicht gelöscht werden";
@@ -171,26 +186,20 @@ export class ProjectDeletionWorker {
       ]);
       for (const id of parseDockerIds(result.stdout, "Container")) containerCandidates.add(id);
     }
-    const containerIds = new Set<string>();
-    for (const id of containerCandidates) {
-      const identity = await this.inspectContainerIdentity(id);
-      if (managedProjectIdForContainer(identity.labels, identity.name, identity.image) !== project.id) continue;
-      containerIds.add(id);
-    }
     for (const deployment of deployments) {
       if (!deployment.runtime_container) continue;
       for (const name of deploymentContainerNames(project.slug, deployment.id, deployment.runtime_container)) {
         if (isManagedVersionedRuntimeName(name)) runtimeNames.add(name);
       }
     }
-    for (const id of containerIds) {
-      await this.command("docker", ["rm", "-f", "-v", id]);
+    // A project may no longer own a stored name. Resolve every fallback
+    // through the same identity check, then remove by immutable ID only.
+    const owned = new Set<string>();
+    for (const reference of [...containerCandidates, ...runtimeNames]) {
+      const match = await inspectRuntime(this.command,reference);
+      if (match?.projectId === project.id) owned.add(match.id);
     }
-    // A labelled lookup normally removed these already. The persisted name is
-    // a recovery fallback for a Docker daemon whose label index is incomplete.
-    for (const name of runtimeNames) {
-      await this.command("docker", ["rm", "-f", "-v", name], { allowFailure: true });
-    }
+    for (const id of owned) await this.command("docker", ["rm", "-f", "-v", id]);
   }
 
   private async removeProjectImages(deployments: DeploymentRow[]): Promise<void> {
@@ -211,39 +220,6 @@ export class ProjectDeletionWorker {
       for (const id of parseDockerIds(result.stdout, "Image")) imageIds.add(id);
     }
     for (const id of imageIds) await this.command("docker", ["image", "rm", id]);
-  }
-
-  private async inspectContainerIdentity(id: string): Promise<{
-    name: string;
-    image: string;
-    labels: Record<string, unknown>;
-  }> {
-    const result = await this.command("docker", [
-      "inspect", "--type", "container", "--format",
-      '{"name":{{json .Name}},"image":{{json .Config.Image}},"labels":{{json .Config.Labels}}}', id
-    ], { allowFailure: true });
-    if (result.exitCode !== 0) {
-      throw new Error(`Container ${id} konnte vor dem Löschen nicht verifiziert werden: ${result.stderr || `Exit ${result.exitCode}`}`);
-    }
-    try {
-      const parsed: unknown = JSON.parse(result.stdout);
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("invalid identity");
-      const identity = parsed as Record<string, unknown>;
-      if (
-        typeof identity.name !== "string"
-        || typeof identity.image !== "string"
-        || !identity.labels
-        || typeof identity.labels !== "object"
-        || Array.isArray(identity.labels)
-      ) throw new Error("incomplete identity");
-      return {
-        name: identity.name,
-        image: identity.image,
-        labels: identity.labels as Record<string, unknown>
-      };
-    } catch {
-      throw new Error(`Container ${id} hat eine ungültige Docker-Identität`);
-    }
   }
 
   private async removeWorkspaces(deployments: DeploymentRow[]): Promise<void> {

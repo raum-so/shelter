@@ -31,6 +31,18 @@ vi.mock("../src/lib/command.js", async () => {
         docker.probed.push(args.at(-1) ?? "");
         return { stdout: JSON.stringify({ status: 200 }), stderr: "", exitCode: 0 };
       }
+      if (args[0]==="inspect" && args[1]==="--type") {
+        const name=args.at(-1)!;
+        const old=name==="shelter-run-recovery-old";
+        const preview=name==="shelter-preview-second";
+        if (!old && !preview && name!==docker.candidateName)
+          return {stdout:"",stderr:"Error: No such container: missing",exitCode:1};
+        return {stdout:JSON.stringify({name,id:(old?"1":preview?"2":"3").repeat(64),
+          image:"shelter/recovery:"+(old?"old":"candidate"),
+          labels:{"shelter.project":"prj_recovery","shelter.managed":"true",
+            "shelter.deployment":old?"dep_recovery_old":preview?"":docker.candidateDeploymentId}}),
+          stderr:"",exitCode:0};
+      }
       if (args[0] === "inspect" && args[1] === "-f") {
         const template = args[2] ?? "";
         const name = args[3] ?? "";
@@ -49,7 +61,9 @@ vi.mock("../src/lib/command.js", async () => {
         return { stdout: "", stderr: "Error: No such container: missing", exitCode: 1 };
       }
       if (args[0] === "rm" && args[1] === "-f" && args.at(-1)) {
-        docker.removed.push(args.at(-1)!);
+        const id=args.at(-1)!;
+        expect(id).toMatch(/^[a-f0-9]{64}$/);
+        docker.removed.push(id==="1".repeat(64)?"shelter-run-recovery-old":id==="2".repeat(64)?"shelter-preview-second":docker.candidateName);
         return { stdout: "", stderr: "", exitCode: 0 };
       }
       return { stdout: "", stderr: "", exitCode: 0 };

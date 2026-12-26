@@ -19,6 +19,7 @@ interface PrivateWorker {
   buildResourceLimitsSupported: boolean;
   buildxFingerprint(): string;
   reconcileBuildxBuilder(): Promise<void>;
+  refreshBuildMemory(): Promise<void>;
   dockerBuild(
     deploymentId: string,
     imageTag: string,
@@ -275,6 +276,52 @@ describe("build guardrail configuration", () => {
 });
 
 describe("Buildx builder reconciliation", () => {
+  it("applies persisted panel choices at idle boundaries and acknowledges only the validated Docker budget", async () => {
+    const harness = builderHarness();
+    const command: WorkerCommandRunner = async (name, args, options) => {
+      if (args[0] === "version") return commandResult("26.0.0");
+      return harness.command(name, args, options);
+    };
+    const { database, worker } = context({ BUILD_MEMORY: "6g", BUILD_MEMORY_SWAP: "6g" }, command);
+    database.setSetting("system.build-memory", "2g");
+    const running = worker.run();
+    try {
+      await vi.waitFor(() => expect(database.getSetting("worker.build-memory")).toBe("2g"), { timeout: 3000 });
+      expect(harness.state.container?.memory).toBe(2 * 1024 ** 3);
+      database.setSetting("system.build-memory", "6g");
+      await vi.waitFor(() => expect(database.getSetting("worker.build-memory")).toBe("6g"), { timeout: 3000 });
+      expect(harness.state.container?.memory).toBe(6 * 1024 ** 3);
+      expect(harness.state.container?.memorySwap).toBe(6 * 1024 ** 3);
+      const removals = harness.calls.filter(({ args }) => args[0] === "buildx" && args[1] === "rm");
+      expect(removals.length).toBeGreaterThan(0);
+      for (const removal of removals) expect(removal.args).toContain("--keep-state");
+    } finally { worker.stop(); await running; }
+  });
+
+  it("keeps the worker available after a failed resize and revalidates even a reverted limit", async () => {
+    const harness = builderHarness();
+    let fail = false;
+    const command: WorkerCommandRunner = async (name, args, options) => {
+      if (args[0] === "version") return commandResult("26.0.0");
+      if (fail && args[0] === "buildx" && args[1] === "create") throw new Error("busy");
+      return harness.command(name, args, options);
+    };
+    const { database, worker, privateWorker } = context({ BUILD_MEMORY: "6g", BUILD_MEMORY_SWAP: "6g" }, command);
+    const running = worker.run();
+    try {
+      await vi.waitFor(() => expect(database.getSetting("worker.build-memory")).toBe("6g"), { timeout: 3000 });
+      fail = true;
+      database.setSetting("system.build-memory", "2g");
+      await vi.waitFor(() => expect(database.getSetting("worker.build-memory")).toBeFalsy(), { timeout: 3000 });
+      await expect(privateWorker.refreshBuildMemory()).rejects.toThrow("busy");
+      fail = false;
+      database.deleteSetting("system.build-memory");
+      await privateWorker.refreshBuildMemory();
+      expect(database.getSetting("worker.build-memory")).toBe("6g");
+      expect(harness.state.container?.memory).toBe(6 * 1024 ** 3);
+    } finally { worker.stop(); await running; }
+  });
+
   it("creates one deterministic limited builder and reuses it when configuration matches", async () => {
     const harness = builderHarness();
     const { config, privateWorker } = context({
@@ -375,6 +422,33 @@ describe("Buildx builder reconciliation", () => {
 });
 
 describe("guarded Docker builds", () => {
+  it.each([false, true])("captures a newly saved 6 GB budget before building and fails closed on unsafe reconciliation (%s)", async (foreign) => {
+    const harness = builderHarness({ definition: true });
+    const { database, privateWorker } = context({ BUILD_MEMORY: "6g", BUILD_MEMORY_SWAP: "6g" }, harness.command);
+    database.setSetting("system.build-memory", "2g");
+    // First build applies the smaller choice. Then simulate admission just before
+    // a claim, after the idle loop has already observed that smaller budget.
+    harness.state.container = { fingerprint: "old-owned", memory: 6 * 1024 ** 3, memorySwap: 6 * 1024 ** 3,
+      cpuPeriod: 100_000, cpuQuota: 100_000, pidsLimit: 1024 };
+    privateWorker.buildResourceLimitsSupported = true;
+    const build = () => privateWorker.dockerBuild("dep", "shelter/test:dep", "/workspace/Dockerfile", "/workspace/source", project(), false, false, new AbortController().signal);
+    await build();
+    database.setSetting("system.build-memory", "6g");
+    if (foreign) harness.state.container!.fingerprint = null;
+    harness.calls.length = 0;
+    if (foreign) {
+      await expect(build()).rejects.toThrow(/not owned by Shelter/);
+      expect(database.getSetting("worker.build-memory")).toBeUndefined();
+      expect(harness.calls.some(({ args }) => args[0] === "buildx" && ["rm", "build"].includes(args[1] ?? ""))).toBe(false);
+    } else {
+      await build();
+      expect(harness.state.container?.memory).toBe(6 * 1024 ** 3);
+      expect(database.getSetting("worker.build-memory")).toBe("6g");
+      const args = harness.calls.find(({ args }) => args[0] === "buildx" && args[1] === "build")?.args;
+      expect(args).toEqual(expect.arrayContaining(["--resource", "memory=6g"]));
+    }
+  });
+
   it("uses the dedicated builder, supported per-step limits, timeout and cancellation signal without leaking values", async () => {
     const command = vi.fn<WorkerCommandRunner>(async () => commandResult());
     const diskStat = vi.fn<WorkerDiskStatProvider>(async () => diskStats(8n * 1024n ** 3n));

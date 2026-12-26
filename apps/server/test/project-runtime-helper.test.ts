@@ -2,6 +2,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { randomBytes } from "node:crypto";
+import { CommandTimeoutError } from "../src/lib/command.js";
+import { loadConfig } from "../src/config.js";
+import { Database } from "../src/lib/database.js";
+import { createGitProject } from "../src/routes/projects.js";
+import { DeploymentWorker } from "../src/services/worker.js";
 import {
   captureProjectContainerPreview,
   probeProjectContainer,
@@ -112,6 +118,48 @@ describe("isolated project runtime helpers", () => {
     expect(labelsFromRunArgs(runArgs)["shelter.invocation"]).toMatch(/^[a-f0-9]{32}$/);
     expect(harness.command.mock.calls.map(([, args]) => args[0])).toEqual(["run", "inspect", "rm"]);
     expect(harness.command.mock.calls.at(-1)?.[1]?.slice(0, 3)).toEqual(["rm", "-f", "-v"]);
+  });
+
+  it.each([[60_000,12_000],[7_100,7_100],[2_000,2_000]])(
+    "allows Docker startup within a remaining %i ms budget without extending the HTTP deadline",
+    async (remainingMs, expected) => {
+      const harness = createOwnedHelperCommand();
+      await probeProjectContainer({...input(),remainingMs},harness.command);
+      expect(harness.command.mock.calls[0]?.[2]?.timeoutMs).toBe(expected);
+      expect(harness.runArgs[0]?.find(part=>part.includes("await fetch"))).toContain("AbortSignal.timeout(2500)");
+      expect(harness.removedNames).toHaveLength(1);
+    }
+  );
+
+  it.each([true, false])("retries a Docker inspection timeout within the health budget, recovery %s", async recover => {
+    const dir=fs.mkdtempSync(path.join(os.tmpdir(),"shelter-candidate-"));
+    directories.push(dir);
+    const config=loadConfig({ NODE_ENV:"test", DATA_DIR:dir, HEALTHCHECK_TIMEOUT_SECONDS:"5",
+      APP_SECRET:randomBytes(32).toString("hex") });
+    const db=new Database(config);
+    vi.useFakeTimers();
+    try {
+      const {deployment}=createGitProject(config,db,{name:"Probe",repositoryUrl:"https://github.com/example/probe.git"});
+      const harness=createOwnedHelperCommand();
+      let attempts=0;
+      const worker=new DeploymentWorker(config,db,async(cmd,args,options)=>{
+        if(args[0]==="inspect" && args[1]==="-f"){
+          attempts++;
+          if(!recover || attempts===1)throw new CommandTimeoutError("docker",5000);
+          return {exitCode:0,stdout:"true 0",stderr:""};
+        }
+        return harness.command(cmd,args,options);
+      });
+      const test=worker as unknown as {
+        waitForHealth:(name:string,port:number,path:string,id:string)=>Promise<void>;
+      };
+      const check=test.waitForHealth("shelter-candidate",3000,"/",deployment.id);
+      const result=recover?expect(check).resolves.toBeUndefined():expect(check).rejects.toBeInstanceOf(CommandTimeoutError);
+      await vi.advanceTimersByTimeAsync(5100);
+      await result;
+      expect(attempts).toBeGreaterThan(1);
+      expect(harness.removedNames).toHaveLength(recover?1:0);
+    } finally {vi.useRealTimers();db.close();}
   });
 
   it("treats malformed probe output as unhealthy and still removes the verified helper", async () => {

@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { workerSchema } from "./worker-schema.js";
 import { agentSchema } from "./agent-schema.js";
 import { ANALYTICS_SCHEMA } from "../services/analytics-store.js";
 import { DOMAIN_FORWARDING_SCHEMA, DOMAIN_SELECT } from "../services/domain-forwarding.js";
@@ -969,6 +970,7 @@ export class Database {
       SET description = replace(description, 'Portsmith', 'Shelter')
       WHERE instr(description, 'Portsmith') > 0
     `).run();
+    this.sqlite.transaction(()=>this.sqlite.exec(workerSchema)).immediate();
     this.pruneExpiredSessions();
     this.pruneExpiredCloudflareOAuthState();
     this.pruneExpiredGithubState();
@@ -3258,6 +3260,8 @@ export class Database {
     return this.sqlite.prepare(`
       SELECT deployments.* FROM deployments
       WHERE deployments.status = 'queued' AND NOT EXISTS (
+        SELECT 1 FROM worker_progress WHERE id=deployments.id AND retry_at>?
+      ) AND NOT EXISTS (
         SELECT 1 FROM project_deletions WHERE project_deletions.project_id = deployments.project_id
       )
       AND (
@@ -3271,13 +3275,23 @@ export class Database {
             AND previews.dns_record_id IS NOT NULL
         )
       )
-      ORDER BY deployments.created_at ASC LIMIT 1
-    `).get() as DeploymentRow | undefined;
+      ORDER BY deployments.created_at,deployments.rowid LIMIT 1
+    `).get(Date.now()) as DeploymentRow | undefined;
   }
 
-  claimNextQueuedDeployment(): DeploymentRow | undefined {
+  claimNextQueuedDeployment(admit?:(deployment:DeploymentRow)=>string|null): DeploymentRow | undefined {
     const claim = this.sqlite.transaction(() => {
-      const next = this.nextQueuedDeployment();
+      let next = this.nextQueuedDeployment();
+      for(let checked=0;next && admit;checked++){
+        const reason=admit(next);
+        if(!reason) break;
+        this.sqlite.prepare(`INSERT INTO worker_progress(id,progress_at,reason,retry_at) VALUES(?,?,?,?)
+          ON CONFLICT(id) DO UPDATE SET reason=excluded.reason,retry_at=excluded.retry_at,
+            progress_at=CASE WHEN reason IS NOT excluded.reason THEN excluded.progress_at ELSE progress_at END`)
+          .run(next.id,new Date().toISOString(),reason,Date.now()+10_000);
+        if(checked===15)return undefined;
+        next=this.nextQueuedDeployment();
+      }
       if (!next) return undefined;
       const result = this.sqlite.prepare(`
         UPDATE deployments SET status = 'preparing', started_at = ? WHERE id = ? AND status = 'queued'

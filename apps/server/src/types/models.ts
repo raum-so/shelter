@@ -15,6 +15,7 @@ export type DeploymentStatus =
 export type DeploymentTrigger = "manual" | "github_push" | "rollback";
 
 export type DeploymentFailureKind =
+  | "capacity"
   | "timeout"
   | "cancelled"
   | "build"
