@@ -1,3 +1,4 @@
+import { WorkspaceIcon } from '@/components/WorkspaceIcon';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router-dom';
 import { ArrowLeft, ArrowRight, Check, ChevronDown, RefreshCw } from 'lucide-react';
@@ -74,13 +75,12 @@ export function SetupPage() {
   const steps = [
     {
       id: 'server',
-      title: t('Server and worker', 'Server und Worker'),
+      title: t('Check your server', 'Server prüfen'),
       done: state?.server,
       to: '/server',
-      description: t(
-        'The API is reachable. The worker must be online before deployments can run.',
-        'Die API ist erreichbar. Der Worker muss für Deployments online sein.',
-      ),
+      description: state?.server
+        ? t('Your server is ready to build and publish projects.', 'Dein Server ist bereit, Projekte zu bauen und zu veröffentlichen.')
+        : t('Check the build service on your server before publishing.', 'Prüfe vor dem Veröffentlichen den Build-Dienst auf deinem Server.'),
     },
     {
       id: 'cloudflare',
@@ -92,7 +92,7 @@ export function SetupPage() {
       to: '/setup/cloudflare',
       description: t(
         'Choose your panel domain. Shelter creates the tunnel and DNS record.',
-        'Wähle die Panel-Domain. Shelter erstellt den Tunnel und den DNS-Eintrag.',
+        'Wähle eine Adresse für Shelter. Wir richten die Verbindung und den DNS-Eintrag ein.',
       ),
     },
     {
@@ -116,12 +116,12 @@ export function SetupPage() {
     },
     {
       id: 'project',
-      title: t('Deploy your first project', 'Erstes Projekt deployen'),
+      title: t('Deploy your first project', 'Erstes Projekt veröffentlichen'),
       done: state?.deployed,
       to: '/setup/project',
       description: t(
-        'Select your source. Shelter analyzes it and suggests build settings.',
-        'Wähle deine Quelle. Shelter analysiert sie und schlägt Build-Einstellungen vor.',
+        'Connect a repository or upload files. Shelter suggests your build settings.',
+        'Verbinde ein Repository oder lade Dateien hoch. Shelter schlägt passende Einstellungen vor.',
       ),
     },
   ];
@@ -138,8 +138,9 @@ export function SetupPage() {
   if (!isDetail) return (
     <div className="flex min-w-0 max-w-4xl flex-col gap-6">
       <PageIntro
+        mark={<WorkspaceIcon name="setup" className="size-11 sm:size-13" />}
         title={t('Setup guide', 'Einrichtung')}
-        description={t('Set up your server and publish your first project. Your progress follows your current settings.', 'Richte deinen Server ein und veröffentliche das erste Projekt. Dein Fortschritt ergibt sich aus den aktuellen Einstellungen.')}
+        description={t('Follow these steps to bring your first website online.', 'So bringst du deine erste Website Schritt für Schritt online.')}
         actions={
           <Button variant="outline" loading={loading} onClick={refresh}>
             {!loading && <RefreshCw data-icon="inline-start" />}
@@ -153,7 +154,7 @@ export function SetupPage() {
           <AlertTitle>{t('Your Shelter is ready', 'Dein Shelter ist bereit')}</AlertTitle>
           <AlertDescription>
             {t('A project is running and you have confirmed the panel protection.', 'Ein Projekt läuft und du hast den Panel-Schutz bestätigt.')}{' '}
-            <Link className="font-medium underline underline-offset-4" to="/dashboard">{t('Open dashboard', 'Dashboard öffnen')}</Link>
+            <Link className="font-medium underline underline-offset-4" to="/dashboard">{t('Go home', 'Zur Startseite')}</Link>
           </AlertDescription>
         </Alert>
       )}
@@ -168,12 +169,12 @@ export function SetupPage() {
               key={item.id}
               className={cn(
                 'grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-3 px-(--card-spacing) py-5 sm:grid-cols-[auto_minmax(0,1fr)_auto] sm:gap-x-4',
-                next === item && 'bg-muted/25',
+                next === item && 'bg-accent/50',
               )}
             >
               <span className={cn(
-                'grid size-7 place-items-center rounded-full border text-xs font-medium tabular-nums',
-                item.done ? 'border-success/20 bg-success/10 text-success' : next === item ? 'border-primary bg-primary text-primary-foreground' : 'text-muted-foreground',
+                'grid size-7 place-items-center rounded-full border text-xs font-semibold tabular-nums',
+                item.done ? 'border-success/20 bg-success/10 text-success' : next === item ? 'action-primary bg-primary text-primary-foreground' : 'text-muted-foreground',
               )}>
                 {item.done ? <><Check className="size-4" aria-hidden="true" /><span className="sr-only">{t('Complete', 'Abgeschlossen')}</span></> : index + 1}
               </span>

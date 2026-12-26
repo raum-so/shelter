@@ -17,17 +17,6 @@ import { useI18n } from '@/i18n';
 import type { Session } from '../types';
 import { BRAND_NAME, useBranding } from '../lib/brand';
 
-function LoginBackdrop() {
-  return (
-    <svg aria-hidden="true" viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice"
-      className="pointer-events-none absolute inset-0 -z-10 size-full text-foreground/[.085] dark:text-foreground/[.1]" fill="none" stroke="currentColor">
-      {Array.from({ length: 42 }, (_, i) => (
-        <path key={i} d={`M-20 ${200 + i * 19} C 235 ${10 + i * 23} 314 ${440 + i * 10} 680 ${442 + i * 14} S 1150 ${-180 + i * 26} 1500 ${140 + i * 13}`} />
-      ))}
-    </svg>
-  );
-}
-
 export function LoginPage() {
   const { t } = useI18n();
   const { profile } = useBranding();
@@ -73,24 +62,22 @@ export function LoginPage() {
   }
 
   return (
-    <main className="relative isolate grid min-h-svh grid-cols-1 place-items-center overflow-hidden bg-muted/50 px-4 pt-20 pb-12 sm:px-6 sm:py-20" aria-labelledby="login-title">
-      <LoginBackdrop />
-      <div className="absolute top-4 right-4 flex items-center gap-2 sm:top-6 sm:right-6">
-        <LanguageToggle />
-        <ThemeToggle />
+    <main className="relative isolate grid min-h-svh grid-cols-1 place-items-center overflow-x-clip bg-background px-5 pt-20 pb-10 sm:px-6 sm:py-24" aria-labelledby="login-title">
+      <div className="absolute inset-x-5 top-4 flex items-center gap-2 sm:inset-x-8 sm:top-6">
+        <div className="mr-auto min-w-0"><Brand linkTo="/login" showClaim /></div>
+        <LanguageToggle variant="ghost" />
+        <ThemeToggle variant="ghost" />
       </div>
-      <div className="workspace-panel min-w-0 w-full max-w-[26rem]">
-        <div className="mb-6 flex justify-center">
-          <Brand linkTo="/login" showClaim />
-        </div>
+      <div className="workspace-panel min-w-0 w-full max-w-[27rem]">
+        <span className="woodland relative left-1/2 mb-3 w-[min(34rem,100vw)] -translate-x-1/2" aria-hidden="true" />
 
-        <Card className="gap-6 rounded-2xl shadow-dialog [--card-spacing:--spacing(5)] sm:[--card-spacing:--spacing(8)]">
+        <Card className="gap-6 rounded-2xl shadow-panel [--card-spacing:--spacing(5)] sm:[--card-spacing:--spacing(8)]">
           <CardHeader className="gap-2">
-            <CardTitle className="text-2xl font-semibold tracking-tight">
-              <h1 id="login-title">{mfaRequired ? t("Verify it’s you", "Anmeldung bestätigen") : t('Sign in', 'Anmelden')}</h1>
+            <CardTitle className="text-balance">
+              <h1 id="login-title" className="page-title">{mfaRequired ? t("Verify it’s you", "Anmeldung bestätigen") : t('Sign in', 'Anmelden')}</h1>
             </CardTitle>
             <CardDescription>
-              {mfaRequired ? t('Enter the code from your authenticator app or use a recovery code.', 'Gib den Code aus deiner Authenticator-App oder einen Wiederherstellungscode ein.') : profile.loginMessage || t('Use your Shelter administrator account.', 'Verwende dein Shelter-Administratorkonto.')}
+              {mfaRequired ? t('Enter the code from your authenticator app or use a recovery code.', 'Gib den Code aus deiner Authenticator-App oder einen Wiederherstellungscode ein.') : profile.loginMessage || t('Use your {name} administrator account.', 'Verwende dein {name}-Administratorkonto.', { name: profile.name })}
             </CardDescription>
           </CardHeader>
 

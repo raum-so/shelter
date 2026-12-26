@@ -313,7 +313,7 @@ export function AgentGrant({
 
   return (
     <DialogContent
-      className="flex flex-col overflow-clip sm:max-w-xl [@media(max-height:480px)]:overflow-y-auto"
+      className="flex flex-col overflow-clip sm:max-w-xl [@media(max-height:540px)]:overflow-y-auto"
       showCloseButton={!busy}
       onEscapeKeyDown={(event) => {
         if (busy) event.preventDefault();
@@ -323,7 +323,7 @@ export function AgentGrant({
       }}
     >
       <DialogHeader className="shrink-0">
-        <span className="font-mono text-xs text-muted-foreground">
+        <span className="text-xs font-medium text-muted-foreground">
           {oauthRequest
             ? t('Connect Codex', 'Codex verbinden')
             : t('Step {step} of 3', 'Schritt {step} von 3', { step: step + 1 })}
@@ -335,7 +335,7 @@ export function AgentGrant({
       </DialogHeader>
       <form
         key={step}
-        className="flex min-h-0 min-w-0 flex-col gap-4 [@media(max-height:480px)]:shrink-0"
+        className="flex min-h-0 min-w-0 flex-col gap-4 [@media(max-height:540px)]:shrink-0"
         onSubmit={submit}
       >
         <div className="-mx-(--dialog-spacing) grid min-h-0 gap-5 overflow-y-auto overscroll-contain px-(--dialog-spacing) py-1">
@@ -618,7 +618,7 @@ export function AgentGrant({
             </Alert>
           )}
         </div>
-        <DialogFooter className="shrink-0">
+        <DialogFooter className="shrink-0 flex-row flex-wrap justify-end">
           <Button
             type="button"
             variant="outline"

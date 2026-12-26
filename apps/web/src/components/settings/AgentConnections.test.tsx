@@ -47,6 +47,15 @@ function panel(pair = true, tokens: ApiTokenSummary[] = [], initialPath?: string
   return { user, grant, reveal, revoke, click };
 }
 
+it('opens the installation instructions from search without starting authorization', async () => {
+  const { grant } = panel(false, [], '/settings/api#codex');
+  const summary = screen.getByText('Install the Codex plugin');
+  expect(summary.closest('details')?.open).toBe(true);
+  expect(screen.getByRole('link', { name: 'Download plugin' })).toBeDefined();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(grant).not.toHaveBeenCalled();
+});
+
 it('copies only the two installation commands and links the local marketplace download', async () => {
   const { user, click } = panel(false);
   await user.click(screen.getByText('Install the Codex plugin'));

@@ -36,7 +36,7 @@ export function BuildSettingsPage() {
       case 'CURRENT_PASSWORD_INVALID': return t('Your current password is incorrect.', 'Dein aktuelles Passwort ist nicht korrekt.');
       case 'BUILD_MEMORY_EXCEEDS_BUDGET': return t('This choice exceeds the server’s build memory budget. Reload and choose an available limit.', 'Diese Auswahl überschreitet das Build-Limit des Servers. Lade neu und wähle ein verfügbares Limit.');
       case 'BUILD_PROJECTS_BUSY': return t('Wait for deployments and project deletions to finish.', 'Warte, bis Deployments und Projektlöschungen abgeschlossen sind.');
-      case 'BUILD_WORKER_OFFLINE': return t('The worker must be online to change build memory.', 'Der Worker muss online sein, um den Build-Arbeitsspeicher zu ändern.');
+      case 'BUILD_WORKER_OFFLINE': return t('The build service must be online to change build memory.', 'Der Build-Dienst muss online sein, um den Build-Arbeitsspeicher zu ändern.');
       case 'UPDATE_BUSY': return t('A Shelter update is in progress. Try again after it finishes.', 'Ein Shelter-Update läuft. Versuche es danach erneut.');
       default: return t('The request failed. Check the connection and try again.', 'Die Anfrage ist fehlgeschlagen. Prüfe die Verbindung und versuche es erneut.');
     }
@@ -60,7 +60,7 @@ export function BuildSettingsPage() {
       <CardContent className="grid gap-6">
         <dl className="grid gap-4 sm:grid-cols-2">
           <div><dt className="text-sm text-muted-foreground">{t('Configured limit', 'Konfiguriertes Limit')}</dt><dd className="mt-1 font-medium">{formatMemoryLimit(state.effectiveMemory, locale)}</dd></div>
-          <div><dt className="text-sm text-muted-foreground">{t('Worker status', 'Worker-Status')}</dt><dd className="mt-1"><Badge variant="outline">
+          <div><dt className="text-sm text-muted-foreground">{t('Build service', 'Build-Dienst')}</dt><dd className="mt-1"><Badge variant="outline">
             {!state.workerOnline ? t('Offline', 'Offline') : state.pending ? t('Applying …', 'Wird angewendet …') : t('Applied', 'Angewendet')}
           </Badge>{state.appliedMemory && <span className="ml-2 text-sm text-muted-foreground">{formatMemoryLimit(state.appliedMemory, locale)}</span>}</dd></div>
         </dl>
@@ -91,10 +91,10 @@ export function BuildSettingsPage() {
           <Field label={t('Current administrator password', 'Aktuelles Admin-Passwort')} name="currentPassword" type="password" autoComplete="current-password"
             value={password} disabled={blocked} onChange={(event) => setPassword(event.target.value)} />
           {state.busy && <p role="status" className="text-sm text-muted-foreground">{t('Wait for deployments and project deletions to finish before changing this limit.', 'Warte, bis Deployments und Projektlöschungen abgeschlossen sind, bevor du dieses Limit änderst.')}</p>}
-          {!state.workerOnline && <p role="status" className="text-sm text-muted-foreground">{t('The worker must be online to apply changes.', 'Der Worker muss online sein, um Änderungen anzuwenden.')}</p>}
+          {!state.workerOnline && <p role="status" className="text-sm text-muted-foreground">{t('The build service must be online to apply changes.', 'Der Build-Dienst muss online sein, um Änderungen anzuwenden.')}</p>}
           {save.isError && <p role="alert" className="text-sm text-destructive">{errorCopy(save.error)}</p>}
           {save.isSuccess && <p role="status" className="text-sm">{state.pending
-            ? t('Saved. Waiting for the worker to apply the limit.', 'Gespeichert. Der Worker wendet das Limit an.')
+            ? t('Saved. Waiting for the build service to apply the limit.', 'Gespeichert. Der Build-Dienst wendet das Limit an.')
             : t('Saved and applied.', 'Gespeichert und angewendet.')}</p>}
           {dirty && <p role="status" className="text-sm text-muted-foreground">{t('Unsaved changes', 'Ungespeicherte Änderungen')}</p>}
           <Button type="submit" className="justify-self-start" loading={save.isPending} disabled={blocked || !dirty || !password}>

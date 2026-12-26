@@ -6,7 +6,7 @@ Connect Codex directly to a self-hosted Shelter installation. The plugin include
 
 Use a trusted Shelter build that includes **Settings → API & CLI → AI agents**, Node.js 24 or newer and a Codex client with plugin and MCP form support. The ZIP includes the executable and all of its runtime dependencies. You do not need to install an npm package.
 
-1. Choose **Install the Codex plugin → Download plugin**. Extract the ZIP into its own persistent directory. Keep the hidden `.agents` folder.
+1. Choose **Install the Codex plugin → Download plugin**. You can also search for **Codex** or **MCP** from anywhere in the panel to open the instructions. Extract the ZIP into its own persistent directory. Keep the hidden `.agents` folder.
 2. Run the following in the extracted directory.
 
    ```sh

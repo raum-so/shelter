@@ -68,7 +68,7 @@ export function CloudflareAccessProtectionCard({
       <CardHeader className="gap-4 border-b sm:grid-cols-[minmax(0,1fr)_auto]">
         <div className="min-w-0">
           <p className="mb-1.5 text-xs font-medium tracking-wide text-muted-foreground uppercase">
-            {t('Step 4 · Production security', 'Schritt 4 · Produktionssicherheit')}
+            {t('Production security', 'Produktionssicherheit')}
           </p>
           <CardTitle id="cloudflare-access-protection-title" className="flex items-center gap-2 text-lg">
             {confirmed

@@ -56,7 +56,7 @@ export function UpdatesPage() {
       case 'CURRENT_PASSWORD_INVALID': return t('Your current password is incorrect.', 'Dein aktuelles Passwort ist nicht korrekt.');
       case 'UPDATER_UNAVAILABLE': return t('The VPS updater is unavailable. Enable it on the server or use the SSH update command.', 'Der VPS-Updater ist nicht verfügbar. Aktiviere ihn auf dem Server oder nutze den SSH-Update-Befehl.');
       case 'UPDATE_PROJECTS_BUSY': return t('Wait for deployments and project deletions to finish, then try again.', 'Warte, bis Deployments und Projektlöschungen abgeschlossen sind, und versuche es erneut.');
-      case 'UPDATE_WORKER_OFFLINE': return t('The worker must be online before an update can start.', 'Der Worker muss online sein, bevor ein Update starten kann.');
+      case 'UPDATE_WORKER_OFFLINE': return t('The build service must be online before an update can start.', 'Der Build-Dienst muss online sein, bevor ein Update starten kann.');
       case 'UPDATE_RELEASE_CHANGED': return t('The release information changed. Check for updates again.', 'Die Release-Informationen haben sich geändert. Prüfe erneut auf Updates.');
       case 'UPDATE_STATE_INVALID': return t('The update status is unavailable. Check the updater on the VPS.', 'Der Update-Status ist nicht verfügbar. Prüfe den Updater auf dem VPS.');
       case 'UPDATE_BUSY': return t('An update is already in progress.', 'Ein Update läuft bereits.');
@@ -117,8 +117,8 @@ export function UpdatesPage() {
           {state.updateAvailable && !state.workerOnline && !busy && (
             <Alert role="status">
               <AlertTriangle />
-              <AlertTitle>{t('Worker offline', 'Worker offline')}</AlertTitle>
-              <AlertDescription>{t('The worker must be online before an update can start.', 'Der Worker muss online sein, bevor ein Update starten kann.')}</AlertDescription>
+              <AlertTitle>{t('Build service offline', 'Build-Dienst offline')}</AlertTitle>
+              <AlertDescription>{t('The build service must be online before an update can start.', 'Der Build-Dienst muss online sein, bevor ein Update starten kann.')}</AlertDescription>
             </Alert>
           )}
           {check.isError && <Alert variant="destructive" role="alert"><AlertTriangle /><AlertTitle>{t('Update check failed', 'Update-Prüfung fehlgeschlagen')}</AlertTitle><AlertDescription>{errorCopy(check.error)}</AlertDescription></Alert>}
@@ -143,8 +143,23 @@ export function UpdatesPage() {
         <CardHeader><CardTitle>{t('Enable updates from this panel', 'Updates aus dem Panel aktivieren')}</CardTitle><CardDescription>{t('An administrator enables the updater once on the VPS. Until then, update using SSH.', 'Ein Administrator aktiviert den Updater einmalig auf dem VPS. Bis dahin erfolgt das Update über SSH.')}</CardDescription></CardHeader>
         <CardContent className="flex flex-col gap-4">
           <p className="text-sm text-muted-foreground">{state.releaseInstallation ? t('The updater needs GitHub CLI authentication as root and an active systemd timer.', 'Der Updater benötigt eine GitHub-CLI-Anmeldung als root und einen aktiven systemd-Timer.') : t('Install a verified Shelter release before enabling panel updates.', 'Installiere ein verifiziertes Shelter-Release, bevor du Panel-Updates aktivierst.')}</p>
-          <pre className="overflow-x-auto rounded-md border bg-muted p-4 text-sm"><code>cd /opt/shelter{'\n'}./ops/enable-panel-updates.sh</code></pre>
-          {state.release && <p className="text-sm">{t('From your local Shelter checkout:', 'Aus deinem lokalen Shelter-Checkout:')} <code className="break-all">./ops/deploy-release.sh --tag {state.release.tag}</code></p>}
+          <details className="rounded-xl border">
+            <summary className="cursor-pointer rounded-xl bg-muted/40 px-4 py-3 text-sm font-medium focus-visible:ring-2 focus-visible:ring-ring">
+              {t('Commands for administrators', 'Befehle für Administratoren')}
+            </summary>
+            <div className="flex min-w-0 flex-col gap-3 p-4">
+              <p className="text-sm">{t('On the server after installing a verified release', 'Auf dem Server nach der Installation einer verifizierten Version')}</p>
+              <pre className="rounded-lg bg-terminal p-3 font-mono text-xs leading-6 whitespace-pre-wrap wrap-anywhere text-terminal-foreground">
+                <code>cd /opt/shelter{'\n'}./ops/enable-panel-updates.sh</code>
+              </pre>
+              {state.release && <>
+                <p className="text-sm">{t('Deploy from your local Shelter checkout', 'Aus deinem lokalen Shelter-Checkout veröffentlichen')}</p>
+                <pre className="rounded-lg bg-terminal p-3 font-mono text-xs leading-6 whitespace-pre-wrap wrap-anywhere text-terminal-foreground">
+                  <code>./ops/deploy-release.sh --tag {state.release.tag}</code>
+                </pre>
+              </>}
+            </div>
+          </details>
         </CardContent>
       </Card>}
       </div>
@@ -154,7 +169,7 @@ export function UpdatesPage() {
           <CardDescription>{state.release.tag} · {formatDate(state.release.publishedAt, locale)}</CardDescription>
         </CardHeader>
         <CardContent>
-          <p className="max-h-96 overflow-y-auto text-sm leading-6 whitespace-pre-wrap wrap-anywhere">{state.release.notes || t('No release notes provided.', 'Keine Release-Informationen vorhanden.')}</p>
+          <p tabIndex={0} className="max-h-96 overflow-y-auto rounded-sm text-sm leading-6 whitespace-pre-wrap wrap-anywhere focus-visible:ring-2 focus-visible:ring-ring">{state.release.notes || t('No release notes provided.', 'Keine Release-Informationen vorhanden.')}</p>
         </CardContent>
         <CardFooter className="justify-start">
           <Button asChild variant="outline" className="h-auto min-h-9 whitespace-normal">
