@@ -43,6 +43,9 @@ describe('ProjectObservabilityTab presentation', () => {
     expect(html).toContain('Memory limit utilization');
     expect(html).toContain('CPU and memory utilization over time');
     expect(html).toContain('3 samples');
+    expect(html).toContain('type="range"');
+    expect(html).toContain('aria-valuetext=');
+    expect(html).toContain('CPU 80%, RAM 65%');
     expect((html.match(/<path/g) ?? [])).toHaveLength(2);
   });
 

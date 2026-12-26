@@ -538,12 +538,12 @@ export const api = {
     )));
   },
 
-  async rollbackProject(id: string, deploymentId: string) {
+  async rollbackProject(id: string, deploymentId: string,revision?:string) {
     return normalizeDeployment(unwrapDeployment(await request<
       Deployment | { data: Deployment } | { deployment: Deployment }
     >(`/api/projects/${encodeURIComponent(id)}/rollback`, {
       method: 'POST',
-      body: JSON.stringify({ deploymentId }),
+      body: JSON.stringify({ deploymentId,...(revision?{revision}:{}) }),
     })));
   },
 
@@ -626,24 +626,27 @@ export const api = {
     });
   },
 
-  async deploymentLogs(id: string) {
+  async deploymentLogs(id: string, after = 0) {
     const payload = await request<
       string
       | string[]
       | { logs?: string | string[] | Array<{ id?: number; message?: string; stream?: string; createdAt?: string }>; content?: string; status?: string }
     >(
-      `/api/deployments/${encodeURIComponent(id)}/logs`,
+      `/api/deployments/${encodeURIComponent(id)}/logs${after > 0 ? '?after=' + Math.trunc(after) : ''}`,
     );
     if (typeof payload === 'string') return { content: payload, lastId: 0 };
     if (Array.isArray(payload)) return { content: payload.join('\n'), lastId: 0 };
     if (Array.isArray(payload.logs)) {
       const structured = payload.logs.filter((line) => typeof line !== 'string');
+      const lastId = structured.reduce((maximum, line) => Math.max(maximum, line.id ?? 0), 0);
       return {
         content: payload.logs
         .map((line) => typeof line === 'string' ? line : line.message ?? '')
         .filter(Boolean)
         .join('\n'),
-        lastId: structured.reduce((maximum, line) => Math.max(maximum, line.id ?? 0), 0),
+        lastId,
+        // The logs endpoint returns up to 1,000 entries ordered by ID.
+        hasMore: payload.logs.length === 1_000 && lastId > after,
         status: payload.status,
       };
     }

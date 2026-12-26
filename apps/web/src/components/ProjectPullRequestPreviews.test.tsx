@@ -10,6 +10,7 @@ import {
   previewEnvironmentValidation,
   PreviewCapability,
   PullRequestPreviewList,
+  ProjectPullRequestPreviews,
   trustedPullRequestPreviewUrl,
 } from './ProjectPullRequestPreviews';
 
@@ -150,6 +151,38 @@ describe('PullRequestPreviewList', () => {
     />);
     expect(html).toContain('Active preview limit reached');
     expect(html).toContain('New pull requests stay blocked');
+  });
+});
+
+describe('Project preview setup', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('only offers active managed zones for preview DNS', () => {
+    setLocale('en');
+    const client = new QueryClient();
+    client.setQueryData(['project-pull-request-previews', 'prj_123'], {
+      settings: { enabled: false, domainId: null, maxActive: 3, ttlHours: 24 },
+      environmentKeys: [], previews: [],
+    });
+    const html = renderToStaticMarkup(
+      <QueryClientProvider client={client}>
+        <I18nProvider>
+          <MemoryRouter>
+            <ProjectPullRequestPreviews active project={{
+              id: 'prj_123', name: 'Site', status: 'live', sourceType: 'git',
+              domains: [
+                { id: 'managed', hostname: 'managed.example', connection: 'cloudflare', status: 'active' },
+                { id: 'external', hostname: 'external.example', connection: 'external', status: 'active' },
+                { id: 'pending', hostname: 'pending.example', connection: 'cloudflare', status: 'pending' },
+              ],
+            }} />
+          </MemoryRouter>
+        </I18nProvider>
+      </QueryClientProvider>,
+    );
+    expect(html).toContain('managed.example');
+    expect(html).not.toContain('external.example');
+    expect(html).not.toContain('pending.example');
   });
 });
 

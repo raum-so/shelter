@@ -25,6 +25,7 @@ export type DeploymentStatus =
   | string;
 
 export type DeploymentFailureKind =
+  | 'capacity'
   | 'timeout'
   | 'cancelled'
   | 'build'
@@ -164,7 +165,25 @@ export interface DomainAccessInput {
   seoIndexing: boolean;
 }
 
+export interface DeploymentProgress {
+  state:'waiting'|'capacity'|'stalled'|'working'|'finished'|'offline';
+  phase:string;
+  attempt:number;
+  reason:'memory'|'disk'|'measurements'|'docker'|null;
+  lastProgressAt:string;
+  waitMs:number;
+}
+export interface RollbackReview {
+  revision:string;
+  activeId:string|null;
+  activeReference:string|null;
+  targetId:string;
+  hostname:string|null;
+  environment:'built'|'changed'|'same'|'current';
+}
 export interface Deployment {
+  progress?:DeploymentProgress;
+  rollbackReview?:RollbackReview|null;
   id: string;
   status: DeploymentStatus;
   projectId?: string;
@@ -522,7 +541,27 @@ export interface ServerMetricsHistoryPoint {
   applicationNetworkTransmitBytesPerSecond: number;
 }
 
+export interface WorkerActivity {
+  connected:boolean;
+  working:number;
+  waiting:number;
+  oldestWaitMs:number;
+  maximumWaitMs:number;
+  failedChecks:number;
+  restarts:number;
+  diskPressure:number;
+  oldestBackup:string|null;
+  missingBackups:number;
+  operations: (Omit<DeploymentProgress, 'waitMs'> & {
+    id: string;
+    kind: string;
+    startedAt: string | null;
+    queuedAt: string;
+    resource?: { id: string; name: string };
+  })[];
+}
 export interface ServerMetricsResponse {
+  operations?:WorkerActivity;
   status: ServerMetricsStatus;
   sampledAt: string | null;
   intervalSeconds: number;

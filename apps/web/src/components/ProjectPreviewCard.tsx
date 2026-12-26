@@ -1,4 +1,4 @@
-import { ExternalLink, Files, FolderTree, ImageOff, LoaderCircle, MonitorUp, ShieldCheck } from 'lucide-react';
+import { ExternalLink, Files, FolderTree, ImageOff, LoaderCircle, ShieldCheck } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { Project } from '../types';
 import { formatRelative } from '../utils/format';
@@ -34,7 +34,7 @@ function previewDescription(project: Project, t: Translate): string {
 
 export function ProjectPreviewCard({ project, publicUrl }: ProjectPreviewCardProps) {
   const { t, locale } = useI18n();
-  const preview = project.preview;
+  const preview = project.preview?.deploymentId === project.activeDeploymentId ? project.preview : undefined;
   const [imageLoaded, setImageLoaded] = useState(false);
   const [imageFailed, setImageFailed] = useState(false);
 
@@ -102,26 +102,23 @@ export function ProjectPreviewCard({ project, publicUrl }: ProjectPreviewCardPro
 
   const ready = preview?.status === 'ready' && Boolean(preview.imageUrl) && !imageFailed;
   const pending = !preview || preview.status === 'pending';
-  const unavailable = preview?.status === 'unavailable' || imageFailed;
+  const unavailable = !pending && !ready;
   const displayUrl = publicUrl?.replace(/^https?:\/\//, '') ?? t('Internal deployment preview', 'Interne Deployment-Vorschau');
 
   return (
-    <Card className="min-w-0 overflow-hidden">
-      <CardHeader className="border-b">
+    <Card className="min-w-0 gap-0 overflow-hidden">
+      <CardHeader className="flex flex-wrap items-center justify-between gap-2 pb-4">
         <CardTitle>{t('Website preview', 'Website-Vorschau')}</CardTitle>
-        <CardDescription>{previewDescription(project, t)}</CardDescription>
-        {publicUrl && (
-          <CardAction>
-            <Button asChild variant="ghost" size="sm">
-              <a href={publicUrl} target="_blank" rel="noreferrer">{t('Open', 'Öffnen')} <ExternalLink /></a>
-            </Button>
-          </CardAction>
+        {preview?.capturedAt && (
+          <time className="text-xs text-muted-foreground" dateTime={preview.capturedAt}>
+            {preview.status === 'ready' ? t('Captured', 'Aufgenommen') : t('Checked', 'Geprüft')} {formatRelative(preview.capturedAt, locale)}
+          </time>
         )}
       </CardHeader>
 
       <CardContent className="p-0">
-        <div className="bg-[radial-gradient(circle_at_top_left,var(--muted),transparent_45%)] p-3 sm:p-5">
-          <div className="overflow-hidden rounded-xl border bg-background shadow-[0_20px_50px_-28px_rgba(0,0,0,0.55)]">
+        <div className="border-y bg-muted/40 p-3 sm:p-5">
+          <div className="overflow-hidden rounded-lg border bg-background shadow-sm">
             <div className="flex h-10 items-center gap-3 border-b bg-muted/55 px-3">
               <div className="flex shrink-0 gap-1.5" aria-hidden="true">
                 <span className="size-2.5 rounded-full bg-foreground/15" />
@@ -134,9 +131,9 @@ export function ProjectPreviewCard({ project, publicUrl }: ProjectPreviewCardPro
               <span className="w-10 shrink-0" aria-hidden="true" />
             </div>
 
-            <div className="relative aspect-[16/9] max-h-[34rem] min-h-52 overflow-hidden bg-muted/30" aria-live="polite">
+            <div className="relative overflow-hidden bg-muted/30" aria-live="polite">
               {ready && (
-                <>
+                <div className="aspect-video max-h-[34rem]">
                   {!imageLoaded && <Skeleton className="absolute inset-0 rounded-none" />}
                   <img
                     key={preview.imageUrl}
@@ -146,25 +143,25 @@ export function ProjectPreviewCard({ project, publicUrl }: ProjectPreviewCardPro
                     onLoad={() => setImageLoaded(true)}
                     onError={() => setImageFailed(true)}
                   />
-                </>
+                </div>
               )}
 
               {pending && (
-                <div className="absolute inset-0 grid place-items-center p-8 text-center" role="status">
+                <div className="grid min-h-52 place-items-center p-4 text-center sm:min-h-64 sm:p-8" role="status">
                   <div className="grid max-w-sm justify-items-center gap-3">
                     <span className="grid size-11 place-items-center rounded-xl border bg-background shadow-sm">
                       <LoaderCircle className="size-5 animate-spin text-muted-foreground" />
                     </span>
                     <div>
                       <p className="text-sm font-medium">{t('Preparing preview', 'Vorschau wird vorbereitet')}</p>
-                      <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{t('The worker is opening the active version in an isolated browser window.', 'Der Worker öffnet die aktive Version in einem isolierten Browserfenster.')}</p>
+                      <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{t('Shelter is capturing the active deployment.', 'Shelter erstellt einen Screenshot des aktiven Deployments.')}</p>
                     </div>
                   </div>
                 </div>
               )}
 
               {unavailable && (
-                <div className="absolute inset-0 grid place-items-center p-8 text-center">
+                <div className="grid min-h-52 place-items-center p-4 text-center sm:min-h-64 sm:p-8">
                   <div className="grid max-w-md justify-items-center gap-3">
                     <span className="grid size-12 place-items-center rounded-xl border bg-background shadow-sm">
                       <ImageOff className="size-5 text-muted-foreground" />
@@ -172,14 +169,9 @@ export function ProjectPreviewCard({ project, publicUrl }: ProjectPreviewCardPro
                     <div>
                       <p className="text-sm font-medium">{t('No visual preview available', 'Keine visuelle Vorschau verfügbar')}</p>
                       <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                        {imageFailed ? t('The saved preview image could not be loaded.', 'Das gespeicherte Vorschaubild konnte nicht geladen werden.') : previewDescription(project, t)}
+                        {imageFailed || preview?.status === 'ready' ? t('The saved preview image could not be loaded.', 'Das gespeicherte Vorschaubild konnte nicht geladen werden.') : previewDescription(project, t)}
                       </p>
                     </div>
-                    {publicUrl && (
-                      <Button asChild variant="outline" size="sm" className="mt-1">
-                        <a href={publicUrl} target="_blank" rel="noreferrer">{t('Open response directly', 'Antwort direkt öffnen')} <ExternalLink /></a>
-                      </Button>
-                    )}
                   </div>
                 </div>
               )}
@@ -188,11 +180,11 @@ export function ProjectPreviewCard({ project, publicUrl }: ProjectPreviewCardPro
         </div>
       </CardContent>
 
-      <CardFooter className="flex flex-wrap items-center justify-between gap-2 border-t bg-muted/15 text-xs text-muted-foreground">
-        <span className="inline-flex items-center gap-1.5"><MonitorUp className="size-3.5" /> {t('Automatically after every successful deployment', 'Automatisch nach jedem erfolgreichen Deployment')}</span>
-        {preview?.capturedAt && (
-          <span>{preview.status === 'ready' ? t('Captured', 'Aufgenommen') : t('Checked', 'Geprüft')} {formatRelative(preview.capturedAt, locale)}</span>
-        )}
+      <CardFooter className="flex-nowrap justify-between gap-3 border-0 bg-transparent text-xs text-muted-foreground">
+        <span className="min-w-0">{t('Updated after every successful deployment', 'Nach jedem erfolgreichen Deployment aktualisiert')}</span>
+        {publicUrl && <Button asChild variant="outline" size="sm">
+          <a href={publicUrl} target="_blank" rel="noreferrer">{t('Open', 'Öffnen')} <ExternalLink data-icon="inline-end" /></a>
+        </Button>}
       </CardFooter>
     </Card>
   );

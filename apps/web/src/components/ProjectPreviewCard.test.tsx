@@ -51,6 +51,20 @@ describe('ProjectPreviewCard', () => {
     expect(html).toContain('Screenshot of website Frog Website');
   });
 
+  it('does not present a stale screenshot after an activation', () => {
+    const html = renderPreview(<ProjectPreviewCard project={project({
+      status: 'ready', deploymentId: 'previous', imageUrl: '/api/projects/prj_preview/preview?deployment=previous',
+    })} />);
+    expect(html).toContain('Preparing preview');
+    expect(html).not.toContain('deployment=previous');
+  });
+
+  it('falls back to a visible explanation if a ready screenshot has no image URL', () => {
+    const html = renderPreview(<ProjectPreviewCard project={project({ status: 'ready', deploymentId: 'dep_preview' })} />);
+    expect(html).toContain('No visual preview available');
+    expect(html).not.toContain('<img');
+  });
+
   it('explains why an API-only project has no visual preview', () => {
     const html = renderPreview(
       <ProjectPreviewCard project={project({
