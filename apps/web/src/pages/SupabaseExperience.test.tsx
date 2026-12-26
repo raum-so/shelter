@@ -309,6 +309,21 @@ it("explains missing setup information and keeps the domain choice when several 
   expect(submit).toHaveBeenCalledWith(expect.objectContaining({apiHostname:"meine-app-db.example.org",studioHostname:"meine-app-studio.example.org"}));
   query.clear();
 });
+it("shows a skipped maintenance window without starting an out-of-hours backup", () => {
+  const query = client(), action = vi.fn();
+  const instance: SupabaseInstance = {id:"sb_demo",name:"Demo",version:"v1",apiUrl:"https://db.example.com",
+    studioUrl:"https://studio.example.com",status:"running",databasePort:null,error:null,createdAt:new Date().toISOString(),
+    settings:{siteUrl:"https://app.example.com",redirectUrls:[]},jobs:[],backups:[]};
+  const missedAt = "2026-03-05T05:00:00.000Z", nextAt = "2026-03-06T05:00:00.000Z";
+  query.setQueryData(["supabase-backup-policy",instance.id], {enabled:true, missedAt, nextAt, hourUtc:5, destination:"local"});
+  render(wrap(<SupabaseBackups instance={instance} busy={false} onAction={action}/>,query));
+  const alert = screen.getByText(/Backup window missed/).closest('[role=alert]')!;
+  expect(Array.from(alert.querySelectorAll("time"), el => el.dateTime)).toEqual([missedAt, nextAt]);
+  expect(screen.getByText("Duration unknown for the first backup")).toBeDefined();
+  expect(action).not.toHaveBeenCalled();
+  query.clear();
+});
+
 it("directs a prepared app connection to the remaining deployment step", async () => {
   const query=client(), navigate=vi.fn(), user=userEvent.setup();
   const instance: SupabaseInstance={id:"sb_demo",name:"Demo",version:"v1",apiUrl:"https://db.example.com",studioUrl:"https://studio.example.com",status:"running",databasePort:null,error:null,createdAt:new Date().toISOString(),settings:{siteUrl:"https://app.example.com",redirectUrls:[]},jobs:[],backups:[]};

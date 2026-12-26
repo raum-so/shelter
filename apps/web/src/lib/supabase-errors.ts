@@ -205,6 +205,10 @@ export function supabaseOperationError(
       "The current data is protected. Choose a separate recovery point.",
       "Die aktuellen Daten sind geschützt. Wähle einen anderen Wiederherstellungspunkt.",
     ],
+    BACKUP_WINDOW_MISSED: [
+      "The backup could not start in its scheduled hour. The database was not paused.",
+      "Das Backup konnte im geplanten Zeitfenster nicht starten. Die Datenbank wurde nicht pausiert.",
+    ],
     SUPABASE_STATUS_UNAVAILABLE: [
       "Shelter could not check the database. Check the server and restart this instance.",
       "Shelter konnte die Datenbank nicht prüfen. Prüfe den Server und starte diese Instanz neu.",

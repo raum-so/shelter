@@ -39,7 +39,7 @@ import { SupabaseImport } from "@/components/services/SupabaseImport";
 import { SupabaseOverview } from "@/components/services/SupabaseOverview";
 import { SupabaseConnections } from "@/components/services/SupabaseConnections";
 import { SupabaseFunctions } from "@/components/services/SupabaseFunctions";
-import { SupabaseBackups } from "@/components/services/SupabaseBackups";
+import { BackupImpact, SupabaseBackups } from "@/components/services/SupabaseBackups";
 import {
   SupabaseActivity,
   operationLabel,
@@ -158,6 +158,7 @@ function InstanceWorkspace({ id }: { id: string }) {
     connections.data?.connections.filter(
       (link) => link.instanceId === instance.id,
     ) ?? [];
+  const apps = connections.isSuccess ? links.map(link => link.projectName) : undefined;
   const ask = (operation: string, backupId?: string) => {
     action.reset();
     setConfirmation("");
@@ -178,10 +179,7 @@ function InstanceWorkspace({ id }: { id: string }) {
           : pending?.action === "stop"
             ? t("Pause this instance?", "Diese Instanz pausieren?")
             : pending?.action === "backup"
-              ? t(
-                  "Create a recovery point?",
-                  "Wiederherstellungspunkt erstellen?",
-                )
+              ? t("Create a backup?", "Backup erstellen?")
               : t("Renew the Studio password?", "Studio-Passwort erneuern?");
   return (
     <div className="flex min-w-0 flex-col gap-6">
@@ -298,7 +296,7 @@ function InstanceWorkspace({ id }: { id: string }) {
           </Card>
         </TabsContent>
         <TabsContent value="backups">
-          <SupabaseBackups instance={instance} busy={busy || !!instance.recheckAt} onAction={ask} />
+          <SupabaseBackups instance={instance} apps={apps} busy={busy || !!instance.recheckAt} onAction={ask} />
         </TabsContent>
         <TabsContent value="settings" className="flex max-w-5xl flex-col gap-6">
           <Card>
@@ -440,9 +438,9 @@ function InstanceWorkspace({ id }: { id: string }) {
                           "Verbundene Apps können bis zum erneuten Start nicht auf ihre Datenbank zugreifen.",
                         )
                       : pending?.action === "backup"
-                        ? t(
-                            "The instance pauses briefly while its data is copied. Connected apps may be temporarily unavailable.",
-                            "Die Instanz pausiert kurz während der Datenkopie. Verbundene Apps können vorübergehend nicht erreichbar sein.",
+                        ? instance.status === "stopped" ? t("The database will stay paused.", "Die Datenbank bleibt pausiert.") : t(
+                            "The database pauses while its data is copied. Connected apps may be temporarily unavailable.",
+                            "Die Datenbank pausiert während der Datenkopie. Verbundene Apps können vorübergehend nicht erreichbar sein.",
                           )
                         : t(
                             "Existing manual Studio credentials will stop working.",
@@ -450,6 +448,9 @@ function InstanceWorkspace({ id }: { id: string }) {
                           )}
             </DialogDescription>
           </DialogHeader>
+          {pending?.action === "backup" && instance.status !== "stopped" && (
+            <BackupImpact instance={instance} apps={apps} />
+          )}
           {chosenBackup && (
             <p className="text-sm">
               <span className="block text-muted-foreground">{t("Recovery point", "Wiederherstellungspunkt")}</span>

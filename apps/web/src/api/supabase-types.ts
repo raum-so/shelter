@@ -193,6 +193,7 @@ export interface SupabaseBackupPolicy {
   enabled: boolean;
   hourUtc: number;
   nextAt: string | null;
+  missedAt?: string | null;
   destination: "local" | "s3";
   s3: {
     endpoint: string;

@@ -120,6 +120,9 @@ review without sending a real deployment.
   toggle **Update and test app**. The first screen needs no mail credentials.
   Check prepared, waiting, publishing, failed and verified states. Verify the
   success text limits the claim to the current deployment and API reachability.
+- Simulate two missed observations. Verify a pending recheck, no restart
+  prompt and no manual backup until health is known. After a missed backup
+  window, verify the next start and the list of apps affected by a manual pause.
 - Simulate missing database storage and follow **Review backups**. Confirm that
   incompatible versions cannot be tested or restored and that a failed upload
   leaves the separate restore-test result visible. Open a restore confirmation,
