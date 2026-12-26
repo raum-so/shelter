@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { realpathSync } from "node:fs";
 import { collectLocalSource } from "../src/local-publish.js";
-import { localPathAllowed } from "../../server/src/lib/local-publish.js";
+import { localContentAllowed, localPathAllowed } from "../../server/src/lib/local-publish.js";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -70,4 +70,15 @@ it("checks file signatures and screens embedded credential markers before approv
   expect((await collectLocalSource(root)).preview.paths).toContain("icon.png");
   writeFileSync(file, Buffer.concat([png, Buffer.from('const token = "synthetic-placeholder"')]));
   await expect(collectLocalSource(root)).rejects.toMatchObject({ code: "PRIVATE_SOURCE" });
+});
+
+it("screens URL credentials without rescanning long colon-separated values", () => {
+  const allowed = (text: string) => localContentAllowed("index.ts", Buffer.from(text));
+  expect(allowed("https://example.org:8443/path")).toBe(true);
+  expect(allowed("https://example.org/a:b@c")).toBe(true);
+  expect(allowed("https://user:example:part@example.org/")).toBe(false);
+  expect(allowed("https://:example@example.org/")).toBe(false);
+  const long = "https://user:" + "part:".repeat(20_000);
+  expect(allowed(long)).toBe(true);
+  expect(allowed(long + "@example.org")).toBe(false);
 });

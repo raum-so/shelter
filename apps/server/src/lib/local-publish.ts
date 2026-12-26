@@ -66,7 +66,8 @@ export function localContentAllowed(path: string, data: Buffer) {
   }
   const text = data.toString(binary ? "latin1" : "utf8");
   if (!binary && (data.includes(0) || text.includes("\ufffd"))) return false;
-  return !/(?:-----BEGIN [^-\n]*PRIVATE KEY|shelter_pat_|github_pat_|sb_secret_[\w-]{12,}|hf_[a-z\d]{28,}|gh[pousr]_[a-z\d]{20}|sk-[\w-]{24}|AKIA[A-Z\d]{16}|eyJ[\w-]{12,}\.eyJ[\w-]{12,}|:\/\/[^/\s]+:[^/\s]+@|(?:api[_-]?key|token|password|secret|authorization)["']?\s*[:=]\s*["'][^"'\n]{8})/i.test(
+  // Split userinfo at the first colon so later colons cannot trigger repeated rescans.
+  return !/(?:-----BEGIN [^-\n]*PRIVATE KEY|shelter_pat_|github_pat_|sb_secret_[\w-]{12,}|hf_[a-z\d]{28,}|gh[pousr]_[a-z\d]{20}|sk-[\w-]{24}|AKIA[A-Z\d]{16}|eyJ[\w-]{12,}\.eyJ[\w-]{12,}|:\/\/[^/:\s]*:[^/\s]+@|(?:api[_-]?key|token|password|secret|authorization)["']?\s*[:=]\s*["'][^"'\n]{8})/i.test(
     text,
   );
 }
