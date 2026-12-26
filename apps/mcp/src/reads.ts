@@ -514,7 +514,7 @@ export const reads = [
           limited: z.boolean().optional(),
           truncated: z.boolean().optional(),
           instances: z.array(
-            z.object({ id: instanceId, name: z.string(), version: text, status: text, apiHostname: text }),
+            z.object({ id: instanceId, name: z.string(), version: text, status: text, apiHostname: text, recheckAt: text }),
           ),
         })
         .parse(await client.request("/api/agents/supabase")),
@@ -522,7 +522,7 @@ export const reads = [
   ),
   tool(
     "get_supabase",
-    "Show the inline database detail with jobs, backups and next steps for granted app connections. Check storage issues and compatible backups before suggesting recovery. Missing connections may be outside the grant.",
+    "Show the inline database detail with jobs, missed windows, backups and next steps for granted apps. Follow nextStep. Wait during deploying, checking or rechecking. A live app may need only a test or a sign-in address review. Check storage issues and compatible backups before suggesting recovery. Missing connections may be outside the grant.",
     z.strictObject({ instanceId }),
     async ({ client }, args) =>
       z
@@ -534,6 +534,8 @@ export const reads = [
           apiHostname: text,
           limited: z.boolean().optional(),
           backupsTruncated: z.boolean().optional(),
+          recheckAt: text,
+          schedule: z.object({ missedAt: text, nextAt: text }).nullish(),
           storage: z.object({
             issue: z.enum(["missing", "unverified"]),
             nextStep: z.enum(["check_storage", "review_backups"]),
@@ -556,6 +558,10 @@ export const reads = [
                   "test",
                   "verified",
                   "review_test",
+                  "deploying",
+                  "checking",
+                  "rechecking",
+                  "review_address",
                   "redeploy",
                   "wait",
                   "review_service",

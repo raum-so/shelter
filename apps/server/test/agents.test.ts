@@ -111,7 +111,9 @@ describe("least-privilege agent grants", () => {
         status: "stopped", database_port: null, error: null, created_at: now, updated_at: now });
       expect((await call("list_supabase")).structuredContent).toMatchObject({ instances: [{ id, name: "Future DB" }] });
       const detail = async () => (await call("get_supabase", { instanceId: id })).structuredContent;
-      expect(await detail()).toMatchObject({ id, storage: null });
+      expect(await detail()).toMatchObject({ id, storage: null, schedule: null });
+      db.setSetting("supabase.backup.missed." + id, now);
+      expect(await detail()).toMatchObject({ schedule: { missedAt: now, nextAt: null } });
       store.update(id, { status: "error", error: "SUPABASE_DATA_MISSING" });
       const backup = { id: newId("sbb"), instance_id: id, version: "older", generation: newId("gen"),
         status: "ready", encrypted_secrets: "", size_bytes: 50, sha256: null, created_at: now };
@@ -709,6 +711,12 @@ it("follows a real approved MCP database delivery through the project deployment
     expect(requests).toHaveLength(1);
     expect(requests[0]).toContain("SUPABASE_ANON_KEY");
     expect(requests[0]).not.toMatch(/connectionState|appState|serviceState/);
+    const databaseStep = async (nextStep: string) => {
+      expect(await call("get_supabase",{instanceId})).toMatchObject({
+        connections: [{ projectId: project.id, nextStep }],
+      });
+    };
+    await databaseStep("deploying");
     const planId=submitted.id;
     expect(await call("get_action",{planId})).toMatchObject({progress:{phase:"deploying",step:"queued",attempt:0}});
     const links=new SupabaseConnections(config,db);
@@ -717,11 +725,16 @@ it("follows a real approved MCP database delivery through the project deployment
     db.updateProject(project.id,{active_deployment_id:dep});
     links.reconcile();
     expect(await call("get_action",{planId})).toMatchObject({progress:{phase:"checking",step:expect.any(String)}});
+    await databaseStep("checking");
     const job=store.claim()!;
     links.recordCheck(project.id,dep,true,links.checkRevision(instanceId,project.id));
     store.finish(job);
     links.reconcile();
     expect(await call("wait_for_action",{planId})).toMatchObject({finished:true,progress:{phase:"verified"}});
+    await databaseStep("verified");
+    db.createDomain({ id: newId("dom"), project_id: project.id, hostname: "sign-in.example.org",
+      zone_id: null, dns_record_id: null, status: "active", error: null, created_at: new Date().toISOString() });
+    await databaseStep("review_address");
     expect(requests).toHaveLength(1);
     db.sqlite.prepare("DELETE FROM agent_instances WHERE instance_id=?").run(instanceId);
     expect((await client(headers).get("/api/agents/plans/"+planId)).statusCode).toBe(403);

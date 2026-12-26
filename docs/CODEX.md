@@ -144,7 +144,7 @@ Start with `shelter_whoami`. The client checks the connected installation's feat
 | “Save this recovery point outside the server.” | Use `shelter_copy_supabase_backup` with the exact ready archive. Review the date and saved destination. Confirm the job outcome and the copy evidence while the database stays online. |
 | “Will this Hugging Face model run here?” | `shelter_inspect_model` returns the exact revision and capacity estimate. Only a separate `shelter_create_model` approval downloads and tests it. Use `shelter_list_models` to verify readiness, then `shelter_connect_model` to approve the app update. |
 
-For a prepared connection, use `shelter_test_supabase_connection` after publication. `shelter_allow_supabase_redirect` adds the current primary URL after review. `shelter_disconnect_supabase` removes managed settings. Check the live deployment separately after changes. See [managed Supabase](SUPABASE.md) and [private models](MODELS.md) for what each check proves.
+Read the app's [next step](API.md#agent-database-diagnostics) with `shelter_get_supabase`. Wait during setup, publication, a running check or an automatic database recheck. For a live app missing only its test, use `shelter_test_supabase_connection` after approval. Repeating the publication could start another build. A successful connectivity test can still leave a sign-in destination to review. `shelter_allow_supabase_redirect` adds the current primary URL after review. `shelter_disconnect_supabase` removes managed settings. Check the live deployment separately after changes. See [managed Supabase](SUPABASE.md) and [private models](MODELS.md) for what each check proves.
 
 ### Publish a small local app
 

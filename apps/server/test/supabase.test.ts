@@ -2273,6 +2273,11 @@ describe("reviewed Supabase delivery", () => {
     const links = new SupabaseConnections(config,db);
     links.reconcile();
     expect(links.get(projectId)?.delivery?.deploymentId).toBe(deploymentId);
+    const expectStep = (nextStep: string) => {
+      expect(links.diagnostics(instanceId, null).connections[0]).toMatchObject({ nextStep });
+      expect(links.get(projectId)).toMatchObject({ nextStep });
+    };
+    expectStep("deploying");
     links.deliveries.beforeBuild(deploymentId);
     db.updateDeployment(deploymentId,{status:"ready", runtime_container:"fixture"});
     db.updateProject(projectId,{active_deployment_id:deploymentId});
@@ -2281,11 +2286,20 @@ describe("reviewed Supabase delivery", () => {
     const store = new SupabaseStore(db);
     const job = store.claim()!;
     expect(links.get(projectId)?.delivery).toMatchObject({phase:"checking",jobId:job.id,id});
+    expectStep("checking");
     const stamp = links.checkRevision(instanceId,projectId);
     links.recordCheck(projectId,deploymentId,true,stamp);
     store.finish(job);
     links.reconcile();
     expect(links.get(projectId)?.delivery?.phase).toBe("verified");
+    expectStep("verified");
+    db.createDomain({ id: newId("dom"), project_id: projectId, hostname: "new.example.org",
+      zone_id: null, dns_record_id: null, status: "active", error: null, created_at: new Date().toISOString() });
+    expectStep("review_address");
+    links.queueCheck(instanceId, projectId);
+    expectStep("checking");
+    store.finish(store.claim()!);
+    expectStep("review_address");
     expect(store.claim()).toBeFalsy();
     store.update(instanceId,{generation:newId("gen")});
     expect(() => links.recordCheck(projectId,deploymentId,true,stamp)).toThrow();

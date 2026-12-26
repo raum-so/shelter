@@ -164,12 +164,7 @@ export class SupabaseConnections {
     return {
       connectionsTruncated: visible.length > 50,
       connections: visible.slice(0, 50).map(row => {
-        const { projectId, projectName, status, verification, delivery, suggestedSiteUrl } = this.present(row);
-        const nextStep = status === "ready"
-          ? !verification ? "test" : verification.ok ? "verified" : "review_test"
-          : status === "redeploy_required" ? "redeploy"
-          : status === "pending" ? "wait"
-          : status === "unavailable" ? "review_service" : "repair";
+        const { projectId, projectName, status, nextStep, verification, delivery, suggestedSiteUrl } = this.present(row);
         return { projectId, projectName, status, nextStep, checkedAt: verification?.checkedAt ?? null,
           ...(delivery ? {operationId:delivery.id,phase:delivery.phase,errorCode:delivery.errorCode}:{}),
           ...(suggestedSiteUrl ? {suggestedSiteUrl}:{}),
@@ -208,6 +203,16 @@ export class SupabaseConnections {
         checkRevision: this.checkRevision(instanceId, projectId, tokenId, deliveryId ? { id: deliveryId } : undefined),
       });
     }).immediate();
+  }
+  private checking(instanceId: string, projectId: string) {
+    const jobId = this.db.sqlite.prepare(`
+      SELECT j.id FROM supabase_jobs j JOIN supabase_operations o ON o.job_id=j.id
+      WHERE j.instance_id=? AND j.status IN ('queued','running') AND o.kind='connection-check'
+    `).pluck().get(instanceId) as string | undefined;
+    if (!jobId) return false;
+    const workspace = new SupabaseWorkspace(this.config, this.db);
+    const op = workspace.operation(jobId);
+    return !!op && op.phase !== "complete" && workspace.input(op).projectId === projectId;
   }
   recordCheck(projectId: string, deploymentId: string, ok: boolean, expected?: string, tokenId?: string,
     probe?: { id: string; jobId: string }) {
@@ -302,12 +307,27 @@ export class SupabaseConnections {
           instance.encrypted_secrets,
         ]);
     const website = project ? this.website(project) : null;
+    const suggestedSiteUrl = website && !this.hasRedirect(instance, website) ? website : null;
+    const verification = validCheck ? { ok: check.ok === 1, checkedAt: check.checked_at } : null;
+    const delivery = this.deliveries.present(row.project_id, row.instance_id);
+    // Both the panel and scoped agent diagnostics use this decision. An old
+    // receipt is never evidence for a new deployment or a changed address.
+    const nextStep = () => {
+      if (this.store.recheck(instance)) return "rechecking";
+      if (delivery?.phase === "preparing") return "wait";
+      if (delivery?.phase === "checking" || this.checking(instance.id, row.project_id)) return "checking";
+      if (delivery?.phase === "deploying") return "deploying";
+      if (status === "pending") return "wait";
+      if (status === "unavailable") return "review_service";
+      if (status === "redeploy_required" || (status === "needs_update" && errorCode === "KEYS_CHANGED"))
+        return this.db.hasActiveProductionDeployment(row.project_id) ? "deploying" : "redeploy";
+      if (status !== "ready") return "repair";
+      if (!verification) return "test";
+      if (!verification.ok) return "review_test";
+      return suggestedSiteUrl ? "review_address" : "verified";
+    };
     return {
-      delivery: this.deliveries.present(row.project_id,row.instance_id),
-      suggestedSiteUrl: website && !this.hasRedirect(instance,website) ? website : null,
-      verification: validCheck
-        ? { ok: check.ok === 1, checkedAt: check.checked_at }
-        : null,
+      delivery, nextStep: nextStep(), suggestedSiteUrl, verification,
       siteUrl: row.site_url,
       projectId: row.project_id,
       projectName: project?.name ?? row.project_id,
