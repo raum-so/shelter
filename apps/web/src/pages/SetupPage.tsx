@@ -91,8 +91,8 @@ export function SetupPage() {
       done: state?.connection,
       to: '/setup/cloudflare',
       description: t(
-        'Choose your panel domain. Shelter creates the tunnel and DNS record.',
-        'Wähle eine Adresse für Shelter. Wir richten die Verbindung und den DNS-Eintrag ein.',
+        'Choose the address for this panel. Shelter connects it to your server.',
+        'Wähle die Webadresse für dein Panel. Shelter verbindet sie mit deinem Server.',
       ),
     },
     {
@@ -101,8 +101,8 @@ export function SetupPage() {
       done: state?.protection,
       to: '/setup/protection',
       description: t(
-        'Configure Cloudflare Access for the exact panel hostname and confirm your review. Shelter does not inspect the policy automatically.',
-        'Richte Cloudflare Access für den genauen Panel-Hostnamen ein und bestätige deine Prüfung. Shelter prüft die Richtlinie nicht automatisch.',
+        'In Cloudflare Access, choose who can open this exact panel address. Check the rules yourself before confirming. Shelter cannot check them for you.',
+        'Lege in Cloudflare Access fest, wer genau diese Panel-Adresse öffnen darf. Prüfe die Regeln selbst, bevor du bestätigst. Shelter kann sie nicht für dich prüfen.',
       ),
     },
     {
@@ -112,7 +112,7 @@ export function SetupPage() {
       to: '/setup/github',
       description: github.isError
         ? t('GitHub status is unavailable. You can still upload files or use a public Git URL.', 'Der GitHub-Status ist nicht verfügbar. Du kannst weiterhin Dateien hochladen oder eine öffentliche Git-URL nutzen.')
-        : t('Grant access to selected repositories. You can also upload files or enter a public Git URL.', 'Gib ausgewählte Repositories frei. Du kannst auch Dateien hochladen oder eine öffentliche Git-URL angeben.'),
+        : t('Grant access to selected repositories. You can also upload files or enter a public Git URL.', 'Wähle, welche GitHub-Projekte Shelter lesen darf. Für einen Datei-Upload kannst du diesen Schritt überspringen.'),
     },
     {
       id: 'project',
@@ -121,7 +121,7 @@ export function SetupPage() {
       to: '/setup/project',
       description: t(
         'Connect a repository or upload files. Shelter suggests your build settings.',
-        'Verbinde ein Repository oder lade Dateien hoch. Shelter schlägt passende Einstellungen vor.',
+        'Lade deine Dateien hoch oder wähle ein Git-Projekt. Shelter schlägt passende Einstellungen vor.',
       ),
     },
   ];
