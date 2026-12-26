@@ -22,7 +22,9 @@ export function operationLabel(
     "function-delete": ["Remove function", "Funktion entfernen"],
     "functions-sync": ["Refresh functions", "Funktionen aktualisieren"],
     "function-invoke": ["Test function", "Funktion testen"],
+    "import-review": ["Check import", "Import prüfen"],
     "connection-check": ["Test app connection", "App-Verbindung testen"],
+    "backup-upload": ["Copy backup to external storage", "Backup extern sichern"],
     "backup-verify": ["Test backup recovery", "Wiederherstellung testen"],
     "backup-destination-check": [
       "Test backup storage",
@@ -40,6 +42,10 @@ export function operationPhase(
   job: SupabaseJob,
   t: ReturnType<typeof useI18n>["t"],
 ) {
+  return databasePhase(job.operation?.phase ?? job.status, t);
+}
+
+export function databasePhase(phase: string, t: ReturnType<typeof useI18n>["t"]) {
   const phases: Record<string, [string, string]> = {
     queued: ["Waiting", "Wartet"],
     checking: ["Checking requirements", "Voraussetzungen prüfen"],
@@ -56,6 +62,7 @@ export function operationPhase(
     ],
     request: ["Sending test request", "Testanfrage senden"],
     verifying: ["Verifying backup", "Backup prüfen"],
+    "testing-data": ["Testing data, sign-in and storage","Daten, Anmeldung und Speicher prüfen"],
     "test-restore": [
       "Starting isolated restore test",
       "Getrennten Wiederherstellungstest starten",
@@ -65,7 +72,7 @@ export function operationPhase(
     failed: ["Failed", "Fehlgeschlagen"],
   };
   return t(
-    ...(phases[job.operation?.phase ?? job.status] ?? [
+    ...(phases[phase] ?? [
       "Working…",
       "Wird ausgeführt…",
     ]),

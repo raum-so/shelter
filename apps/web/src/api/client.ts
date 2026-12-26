@@ -1,5 +1,5 @@
 import type { SupabaseReadiness, SupabaseFunctionCatalog, SupabaseFunctionDetail, SupabaseBackupPolicy } from "./supabase-types";
-import type { SupabaseConnectionInput, SupabaseConnectionCatalog, SupabaseConnection } from "./supabase-types";
+import type { SupabaseConnectionPreview, SupabaseConnectionInput, SupabaseConnectionCatalog, SupabaseConnection } from "./supabase-types";
 import type { SmtpState, SmtpInput, SupabaseSmtpInput } from "./smtp-types";
 import type { SupabaseInstance, SupabaseCreateInput, SupabaseCredentials } from './supabase-types';
 import { brandCopy, type Branding, type BrandingState } from '../lib/brand';
@@ -262,6 +262,7 @@ export const api = {
   verifySmtp: (revision:string) => request<SmtpState>('/api/settings/smtp/verify',{method:'POST',body:JSON.stringify({revision})}),
   sendSmtpTest: (revision:string) => request<{accepted:boolean}>('/api/settings/smtp/test-email',{method:'POST',body:JSON.stringify({revision})}),
   applySmtp: (revision:string|null) => request<{queued:string[]}>('/api/settings/smtp/apply',{method:'POST',body:JSON.stringify({revision})}),
+  testSupabaseSender: (id:string,input:SupabaseSmtpInput) => request<{accepted:true}>(`/api/supabase/${encodeURIComponent(id)}/smtp/test-email`,{method:'POST',body:JSON.stringify(input)}),
   selectSupabaseSmtp: (id:string,input:SupabaseSmtpInput) => request<{jobId:string}>(`/api/supabase/${encodeURIComponent(id)}/smtp`,{method:'PUT',body:JSON.stringify(input)}),
   supabaseReadiness: () => request<SupabaseReadiness>('/api/supabase/readiness'),
   supabaseInstances: () => request<{instances:SupabaseInstance[]}>('/api/supabase'),
@@ -269,6 +270,9 @@ export const api = {
   supabaseAction: (id:string,input:{action:string;backupId?:string;confirmation?:string}) => request<{jobId:string}>(`/api/supabase/${encodeURIComponent(id)}/actions`,{method:'POST',body:JSON.stringify(input)}),
   supabaseCredentials: (id:string,currentPassword:string) => request<SupabaseCredentials>(`/api/supabase/${encodeURIComponent(id)}/credentials`,{method:'POST',body:JSON.stringify({currentPassword})}),
   supabaseStudio: (id: string, state?: string) => request<{url: string}>(`/api/supabase/${encodeURIComponent(id)}/studio-session`, {method: 'POST', body: JSON.stringify({state})}),
+  supabaseInventorySql: () => request<{sql:string}>('/api/supabase/import-inventory'),
+  reviewSupabaseImport: (id:string, input: {inventory:object; functions:number; redirects:string[]; stage:"before"|"after"}) =>
+    request<{jobId:string}>(`/api/supabase/${encodeURIComponent(id)}/import-review`,{method:"POST",body:JSON.stringify(input)}),
   supabaseFunctions: (id: string, input: {name?: string; source?: string; expectedHash?:string|null} = {}) => request<{jobId:string}>(`/api/supabase/${encodeURIComponent(id)}/functions`, {method:'POST', body:JSON.stringify(input)}),
   supabaseInstance: (id:string) => request<{instance:SupabaseInstance}>(`/api/supabase/${encodeURIComponent(id)}`),
   supabaseFunctionCatalog: (id:string) => request<SupabaseFunctionCatalog>(`/api/supabase/${encodeURIComponent(id)}/functions`),
@@ -279,12 +283,16 @@ export const api = {
   supabaseOperationResult: <T>(id:string,jobId:string) => request<{result:T|null}>(`/api/supabase/${encodeURIComponent(id)}/operations/${encodeURIComponent(jobId)}/result`),
   supabaseCheckConnection: (id:string,projectId:string) => request<{jobId:string}>(`/api/supabase/${encodeURIComponent(id)}/connections/${encodeURIComponent(projectId)}/check`,{method:'POST',body:'{}'}),
   supabaseBackupPolicy: (id:string) => request<SupabaseBackupPolicy>(`/api/supabase/${encodeURIComponent(id)}/backup-policy`),
-  supabaseSaveBackupPolicy: (id:string,input:Omit<SupabaseBackupPolicy,'nextAt'>) => request<SupabaseBackupPolicy>(`/api/supabase/${encodeURIComponent(id)}/backup-policy`,{method:'PUT',body:JSON.stringify({enabled:input.enabled,verifyWeekly:input.verifyWeekly,hourUtc:input.hourUtc,destination:input.destination,s3:input.s3 ? {endpoint:input.s3.endpoint,region:input.s3.region,bucket:input.s3.bucket,accessKeyId:input.s3.accessKeyId,...(input.s3.secretAccessKey ? {secretAccessKey:input.s3.secretAccessKey}:{})}:undefined})}),
-  supabaseCheckBackupDestination: (id:string) => request<{jobId:string}>(`/api/supabase/${encodeURIComponent(id)}/backup-policy/check`,{method:'POST',body:'{}'}),
-  supabaseUploadBackup: (id:string,backupId:string) => request<{jobId:string}>(`/api/supabase/${encodeURIComponent(id)}/backups/${encodeURIComponent(backupId)}/upload`,{method:"POST",body:"{}"}),
+  supabaseSaveBackupPolicy: (id:string,input:Omit<SupabaseBackupPolicy,'nextAt'>) => request<SupabaseBackupPolicy>(`/api/supabase/${encodeURIComponent(id)}/backup-policy`,{method:'PUT',body:JSON.stringify({policyRevision:input.policyRevision,enabled:input.enabled,verifyWeekly:input.verifyWeekly,hourUtc:input.hourUtc,destination:input.destination,s3:input.destination==='s3' && input.s3 ? {endpoint:input.s3.endpoint,region:input.s3.region,bucket:input.s3.bucket,accessKeyId:input.s3.accessKeyId,...(input.s3.secretAccessKey ? {secretAccessKey:input.s3.secretAccessKey}:{})}:undefined})}),
+  supabaseCheckBackupDestination: (id:string,storageRevision?:string) => request<{jobId:string}>(`/api/supabase/${encodeURIComponent(id)}/backup-policy/check`,{method:'POST',body:JSON.stringify({storageRevision})}),
+  supabaseUploadBackup: (id:string,backupId:string,storageRevision:string) => request<{jobId:string}>(`/api/supabase/${encodeURIComponent(id)}/backups/${encodeURIComponent(backupId)}/upload`,{method:"POST",body:JSON.stringify({storageRevision})}),
   supabaseVerifyBackup: (id:string,backupId:string) => request<{jobId:string}>(`/api/supabase/${encodeURIComponent(id)}/backups/${encodeURIComponent(backupId)}/verify`,{method:'POST',body:'{}'}),
+  previewSupabaseConnection: (input: SupabaseConnectionInput & {instanceId?:string},signal?: AbortSignal) =>
+    request<SupabaseConnectionPreview>('/api/supabase/connection-preview',{method:'POST',body:JSON.stringify(input),signal}),
   supabaseConnections: () => request<SupabaseConnectionCatalog>('/api/supabase/connections'),
   connectSupabase: (id:string,input:SupabaseConnectionInput) => request<{connection:SupabaseConnection;redeployRequired:boolean}>(`/api/supabase/${encodeURIComponent(id)}/connections`,{method:'POST',body:JSON.stringify(input)}),
+  cancelSupabaseConnection: (id:string,projectId:string,operationId:string) => request<{cancelled:boolean}>(`/api/supabase/${encodeURIComponent(id)}/connections/${encodeURIComponent(projectId)}/cancel`,{method:'POST',body:JSON.stringify({operationId})}),
+  addSupabaseRedirect: (id:string,projectId:string,siteUrl:string) => request<{jobId:string}>(`/api/supabase/${encodeURIComponent(id)}/connections/${encodeURIComponent(projectId)}/redirect`,{method:'POST',body:JSON.stringify({siteUrl})}),
   disconnectSupabase: (id:string,projectId:string) => request<{environmentRetained:boolean;redeployRequired:boolean}>(`/api/supabase/${encodeURIComponent(id)}/connections/${encodeURIComponent(projectId)}`,{method:'DELETE'}),
   buildResources: () => request<BuildResourceState>('/api/settings/builds'),
   saveBuildResources: (input: { memoryLimit: string | null; currentPassword: string }) =>

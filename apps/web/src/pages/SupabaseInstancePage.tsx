@@ -32,6 +32,7 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { Spinner } from "@/components/ui/spinner";
+import { SupabaseImport } from "@/components/services/SupabaseImport";
 import { SupabaseOverview } from "@/components/services/SupabaseOverview";
 import { SupabaseConnections } from "@/components/services/SupabaseConnections";
 import { SupabaseFunctions } from "@/components/services/SupabaseFunctions";
@@ -46,10 +47,11 @@ import { SupabaseSmtpSettings } from "@/components/settings/SupabaseSmtpSettings
 import {
   supabaseErrorMessage,
   supabaseOperationError,
+  needsDatabaseStorage,
 } from "@/lib/supabase-errors";
 
 export function SupabaseStatus({ instance }: { instance: SupabaseInstance }) {
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const labels = {
     queued: t("Waiting", "Wartet"),
     provisioning: t("Working", "Vorgang läuft"),
@@ -63,8 +65,12 @@ export function SupabaseStatus({ instance }: { instance: SupabaseInstance }) {
   );
 }
 export function SupabaseInstancePage() {
-  const { id } = useParams(),
-    { t, locale } = useI18n(),
+  const { id = "" } = useParams();
+  return <InstanceWorkspace key={id} id={id} />;
+}
+
+function InstanceWorkspace({ id }: { id: string }) {
+  const { t, locale } = useI18n(),
     client = useQueryClient();
   const [search, setSearch] = useSearchParams();
   const tabs = [
@@ -79,7 +85,7 @@ export function SupabaseInstancePage() {
     tab = tabs.includes(selected) ? selected : "overview";
   const query = useQuery({
     queryKey: ["supabase", id],
-    queryFn: () => api.supabaseInstance(id!),
+    queryFn: () => api.supabaseInstance(id),
     enabled: !!id,
     refetchInterval: 4000,
   });
@@ -99,7 +105,7 @@ export function SupabaseInstancePage() {
       action: string;
       backupId?: string;
       confirmation?: string;
-    }) => api.supabaseAction(id!, input),
+    }) => api.supabaseAction(id, input),
     onSuccess: () => {
       setPending(null);
       setConfirmation("");
@@ -127,19 +133,20 @@ export function SupabaseInstancePage() {
       </Alert>
     );
   const instance = query.data.instance,
-    busy = instance.jobs.some((job) =>
-      ["queued", "running"].includes(job.status),
-    ),
     current = instance.jobs.find((job) =>
       ["queued", "running"].includes(job.status),
-    );
+    ),
+    busy = action.isPending || !!current;
+  const canRecover = needsDatabaseStorage(instance.error) &&
+    instance.backups.some((backup) => backup.status === "ready" && backup.version === instance.version);
   const links =
     connections.data?.connections.filter(
       (link) => link.instanceId === instance.id,
     ) ?? [];
-  const ask = (action: string, backupId?: string) => {
+  const ask = (operation: string, backupId?: string) => {
+    action.reset();
     setConfirmation("");
-    setPending({ action, ...(backupId ? { backupId } : {}) });
+    setPending({ action: operation, ...(backupId ? { backupId } : {}) });
   };
   const needsName =
     pending && ["restore", "archive", "rotate-keys"].includes(pending.action);
@@ -168,7 +175,7 @@ export function SupabaseInstancePage() {
         title={instance.name}
         description={new URL(instance.apiUrl).hostname}
         actions={
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             <SupabaseStatus instance={instance} />
             {instance.status === "running" ? (
               <Button asChild>
@@ -181,13 +188,19 @@ export function SupabaseInstancePage() {
                   <ExternalLink data-icon="inline-end" />
                 </Link>
               </Button>
+            ) : canRecover && tab !== "backups" ? (
+              <Button disabled={busy} onClick={() => setSearch({ tab: "backups" })}>
+                {t("Review backups", "Backups prüfen")}
+              </Button>
             ) : (
               <Button
-                disabled={busy || action.isPending}
+                disabled={busy}
                 onClick={() => action.mutate({ action: "start" })}
               >
                 {busy && <Spinner />}
-                {t("Start / retry", "Starten / erneut versuchen")}
+                {needsDatabaseStorage(instance.error)
+                  ? t("Retry start", "Start erneut versuchen")
+                  : t("Start / retry", "Starten / erneut versuchen")}
               </Button>
             )}
           </div>
@@ -227,7 +240,7 @@ export function SupabaseInstancePage() {
         onValueChange={(value) => setSearch({ tab: value })}
         className="gap-6"
       >
-        <TabsList variant="line" className="max-w-full overflow-x-auto">
+        <TabsList variant="line" aria-label={t("Database sections", "Datenbankbereiche")} className="max-w-full overflow-x-auto">
           <TabsTrigger value="overview">
             {t("Overview", "Übersicht")}
           </TabsTrigger>
@@ -246,17 +259,6 @@ export function SupabaseInstancePage() {
         </TabsContent>
         <TabsContent value="apps">
           <Card>
-            <CardHeader>
-              <CardTitle>
-                {t("Apps using this instance", "Apps mit dieser Instanz")}
-              </CardTitle>
-              <CardDescription>
-                {t(
-                  "Connect an app, apply its settings and verify the connection.",
-                  "Verbinde eine App, übernimm ihre Einstellungen und prüfe die Verbindung.",
-                )}
-              </CardDescription>
-            </CardHeader>
             <CardContent>
               <SupabaseConnections instance={instance} />
             </CardContent>
@@ -300,6 +302,7 @@ export function SupabaseInstancePage() {
               />
             </CardContent>
           </Card>
+          <SupabaseImport instance={instance} busy={busy} key={instance.id}/>
           <Card>
             <CardHeader>
               <CardTitle>
@@ -401,8 +404,8 @@ export function SupabaseInstancePage() {
             <DialogDescription>
               {pending?.action === "restore"
                 ? t(
-                    "This replaces current database, files and functions with the selected backup. Apps will be interrupted and may need updated keys. Previous data volumes are retained.",
-                    "Aktuelle Datenbank, Dateien und Funktionen werden durch das gewählte Backup ersetzt. Apps werden unterbrochen und benötigen eventuell aktualisierte Schlüssel. Bisherige Datenvolumes bleiben erhalten.",
+                    "This replaces the database, files and functions. Connected apps will be interrupted and may need new keys. Shelter keeps any previous data on the server.",
+                    "Das Backup ersetzt Datenbank, Dateien und Funktionen. Verbundene Apps verlieren kurz den Zugriff und brauchen eventuell neue Schlüssel. Vorhandene Daten bleiben separat erhalten.",
                   )
                 : pending?.action === "archive"
                   ? t(
@@ -432,18 +435,20 @@ export function SupabaseInstancePage() {
           </DialogHeader>
           {chosenBackup && (
             <p className="text-sm">
-              {t("Recovery point:", "Wiederherstellungspunkt:")}{" "}
-              {new Date(chosenBackup.createdAt).toLocaleString(locale)}
+              <span className="block text-muted-foreground">{t("Recovery point", "Wiederherstellungspunkt")}</span>
+              <time className="font-medium" dateTime={chosenBackup.createdAt}>
+                {new Date(chosenBackup.createdAt).toLocaleString(locale)}
+              </time>
+              {!chosenBackup.verification?.coverage && <span className="mt-2 block text-muted-foreground">
+                {t("Shelter first tests an isolated copy. If the test fails, the current database stays in place.","Shelter prüft zuerst eine isolierte Kopie. Schlägt der Test fehl, bleibt die aktuelle Datenbank bestehen.")}
+              </span>}
             </p>
           )}
           {needsName && (
             <Field>
-              <FieldLabel htmlFor="confirm-instance">
-                {t(
-                  "Type the instance name to confirm",
-                  "Instanznamen zur Bestätigung eingeben",
-                )}
-                : {instance.name}
+              <FieldLabel htmlFor="confirm-instance" className="block max-w-full [overflow-wrap:anywhere]">
+                {t("Enter", "Gib zur Bestätigung")} <strong>“{instance.name}”</strong>{" "}
+                {t("to confirm", "ein")}
               </FieldLabel>
               <Input
                 id="confirm-instance"
@@ -464,15 +469,20 @@ export function SupabaseInstancePage() {
             <Button
               variant="outline"
               disabled={action.isPending}
-              onClick={() => setPending(null)}
+              onClick={() => {
+                setPending(null);
+                setConfirmation("");
+                action.reset();
+              }}
             >
               {t("Cancel", "Abbrechen")}
             </Button>
             <Button
               variant={needsName ? "destructive" : "default"}
               disabled={
-                action.isPending ||
                 busy ||
+                (pending?.action === "restore" && (chosenBackup?.status !== "ready" ||
+                  chosenBackup.version !== instance.version || instance.status === "archived")) ||
                 Boolean(needsName && confirmation !== instance.name)
               }
               onClick={() => {
