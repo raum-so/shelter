@@ -120,6 +120,11 @@ review without sending a real deployment.
   is selected. Choose **Publish and test now** by touch and keyboard. Confirm
   that the review names the app and source. Navigate to a different app and
   check that permission to publish was reset.
+- Follow the same app in a project dialog, the database overview, the Apps
+  tab and the Codex card. A second tab starting a deployment or test should
+  retire any outstanding update form. Reload during both phases. Only offer
+  a test after publication lost its grant. Check the old and new sign-in
+  addresses after a successful probe and a primary-domain change.
 - Simulate two missed observations. Verify a pending recheck, no restart
   prompt and no manual backup until health is known. After a missed backup
   window, verify the next start and the list of apps affected by a manual pause.

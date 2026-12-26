@@ -106,7 +106,7 @@ function InstanceWorkspace({ id }: { id: string }) {
   });
   const connections = useQuery({
     queryKey: ["supabase-connections"],
-    queryFn: api.supabaseConnections,
+    queryFn: ({ signal }) => api.supabaseConnections(signal),
     refetchInterval: 6000,
   });
   const [confirmation, setConfirmation] = useState(""),
@@ -159,6 +159,11 @@ function InstanceWorkspace({ id }: { id: string }) {
       (link) => link.instanceId === instance.id,
     ) ?? [];
   const apps = connections.isSuccess ? links.map(link => link.projectName) : undefined;
+  const firstApp = connections.isSuccess && !links.length && instance.status === "running";
+  const openApps = (projectId?: string) => {
+    if (projectId) setSearch({ tab: "apps", app: projectId });
+    else setSearch(firstApp ? { tab: "apps", connect: "1" } : { tab: "apps" });
+  };
   const ask = (operation: string, backupId?: string) => {
     action.reset();
     setConfirmation("");
@@ -194,8 +199,11 @@ function InstanceWorkspace({ id }: { id: string }) {
         actions={
           <div className="flex flex-wrap items-center gap-3">
             <SupabaseStatus instance={instance} />
+            {firstApp && tab !== "apps" && (
+              <Button onClick={() => openApps()} disabled={busy}>{t("Connect app", "App verbinden")}</Button>
+            )}
             {instance.recheckAt ? <Spinner /> : instance.status === "running" ? (
-              <Button asChild>
+              <Button asChild variant={firstApp || tab === "apps" ? "outline" : "default"}>
                 <Link
                   to={`/studio/${instance.id}/launch`}
                   target="_blank"
@@ -230,7 +238,7 @@ function InstanceWorkspace({ id }: { id: string }) {
           </AlertDescription>
         </Alert>
       )}
-      {current && (
+      {current && !(current.operation?.kind === "connection-check" && (tab === "apps" || tab === "overview")) && (
         <Alert>
           <Spinner />
           <AlertTitle>{operationLabel(current, t)}</AlertTitle>
@@ -270,12 +278,13 @@ function InstanceWorkspace({ id }: { id: string }) {
         <SectionTabs label={t("Database sections", "Datenbankbereiche")} items={tabs}
           selected={tab} onSelect={value => setSearch({ tab: value })} />
         <TabsContent value="overview">
-          <SupabaseOverview instance={instance} connections={links} connectionsReady={connections.isSuccess} navigate={(tab) => setSearch({ tab })} />
+          <SupabaseOverview instance={instance} connections={links} connectionsReady={connections.isSuccess} navigate={(tab, app) => tab === "apps" ? openApps(app) : setSearch({ tab })} />
         </TabsContent>
         <TabsContent value="apps">
           <Card>
             <CardContent>
-              <SupabaseConnections instance={instance} />
+              <SupabaseConnections instance={instance} startOpen={firstApp && search.get("connect") === "1"}
+                focusApp={search.get("app")} />
             </CardContent>
           </Card>
         </TabsContent>

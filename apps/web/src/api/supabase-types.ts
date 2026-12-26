@@ -94,6 +94,8 @@ export interface SupabaseConnectionPreview {
   revision: string;
 }
 export interface SupabaseConnection {
+  nextStep?: "test" | "verified" | "review_test" | "redeploy" | "wait" | "review_service" | "repair"
+    | "deploying" | "checking" | "rechecking" | "review_address";
   suggestedSiteUrl?: string | null;
   delivery?: {
     id: string;

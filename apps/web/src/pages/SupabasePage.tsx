@@ -25,7 +25,7 @@ export function SupabasePage() {
   const navigate = useNavigate();
   const connections = useQuery({
     queryKey: ["supabase-connections"],
-    queryFn: api.supabaseConnections,
+    queryFn: ({ signal }) => api.supabaseConnections(signal),
     refetchInterval: 6000,
   });
   const query = useQuery({

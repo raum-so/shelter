@@ -88,7 +88,7 @@ export function SupabaseSetup({
   const [mail, setMail] = useState<"global" | "custom" | "disabled">("global");
   const catalog = useQuery({
     queryKey: ["supabase-connections"],
-    queryFn: api.supabaseConnections,
+    queryFn: ({ signal }) => api.supabaseConnections(signal),
   });
   const zones = useQuery({
     queryKey: ["cloudflare-zones"],

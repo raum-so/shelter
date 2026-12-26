@@ -300,7 +300,7 @@ export const api = {
   supabaseVerifyBackup: (id:string,backupId:string) => request<{jobId:string}>(`/api/supabase/${encodeURIComponent(id)}/backups/${encodeURIComponent(backupId)}/verify`,{method:'POST',body:'{}'}),
   previewSupabaseConnection: (input: SupabaseConnectionInput & {instanceId?:string},signal?: AbortSignal) =>
     request<SupabaseConnectionPreview>('/api/supabase/connection-preview',{method:'POST',body:JSON.stringify(input),signal}),
-  supabaseConnections: () => request<SupabaseConnectionCatalog>('/api/supabase/connections'),
+  supabaseConnections: (signal?: AbortSignal) => request<SupabaseConnectionCatalog>('/api/supabase/connections', {signal}),
   connectSupabase: (id:string,input:SupabaseConnectionInput) => request<{connection:SupabaseConnection;redeployRequired:boolean}>(`/api/supabase/${encodeURIComponent(id)}/connections`,{method:'POST',body:JSON.stringify(input)}),
   cancelSupabaseConnection: (id:string,projectId:string,operationId:string) => request<{cancelled:boolean}>(`/api/supabase/${encodeURIComponent(id)}/connections/${encodeURIComponent(projectId)}/cancel`,{method:'POST',body:JSON.stringify({operationId})}),
   addSupabaseRedirect: (id:string,projectId:string,siteUrl:string) => request<{jobId:string}>(`/api/supabase/${encodeURIComponent(id)}/connections/${encodeURIComponent(projectId)}/redirect`,{method:'POST',body:JSON.stringify({siteUrl})}),

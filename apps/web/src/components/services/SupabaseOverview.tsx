@@ -1,3 +1,4 @@
+import { connectionStep, connectionBusy, connectionLabel } from "./connection-step";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import {
@@ -37,69 +38,61 @@ export function SupabaseOverview({
   instance: SupabaseInstance;
   connections: SupabaseConnection[];
   connectionsReady: boolean;
-  navigate: (tab: string) => void;
+  navigate: (tab: string, app?: string) => void;
 }) {
   const { t, locale } = useI18n();
   const policy = useQuery({
     queryKey: ["supabase-backup-policy", instance.id],
     queryFn: () => api.supabaseBackupPolicy(instance.id),
+    refetchInterval: 30_000,
   });
   const { latest, external, tested } = recoverySummary(instance);
-  const appReady =
-    instance.status === "running" &&
-    connectionsReady &&
-    connections.length > 0 &&
-    connections.every(
-      (link) =>
-        link.status === "ready" &&
-        link.verification?.ok &&
-        Date.parse(link.verification.checkedAt) >= Date.parse(link.updatedAt),
-    );
-  const needsAppUpdate = connections.some(link => link.status === "redeploy_required");
-  const needsConnectionUpdate = connections.some(link => ["needs_update", "error"].includes(link.status));
-  const waiting = connections.some(link => link.status === "pending");
-  const failedTest = connections.some(link => link.status === "ready" && link.verification?.ok === false);
+  const affected = connections.find(connectionBusy) ??
+    connections.find(link => connectionStep(link) !== "verified");
+  const appReady = connectionsReady && !!connections.length && !affected;
   function appGuidance() {
     if (!connectionsReady) return {
       detail: t("Connection status is unavailable.", "Der Verbindungsstatus ist nicht verfügbar."),
       label: t("View connections", "Verbindungen ansehen"),
     };
-    if (!connections.length) return {
-      detail: t("Connect your app to start using Supabase.", "Verbinde deine App, um Supabase zu nutzen."),
-      label: t("Set up connection", "Verbindung einrichten"),
-    };
-    if (instance.status !== "running" || connections.some(link => link.status === "unavailable")) return {
-      detail: t("Check the database status before updating your app.", "Prüfe den Datenbankstatus, bevor du die App aktualisierst."),
-      label: t("View connections", "Verbindungen ansehen"),
-    };
-    if (needsConnectionUpdate) return {
-      detail: t("Review the connection settings before deploying again.", "Prüfe vor der nächsten Veröffentlichung die Verbindungseinstellungen."),
-      label: t("Update connection", "Verbindung aktualisieren"),
-    };
-    if (needsAppUpdate) return {
-      detail: t("Your database is ready. Update your app once to activate the connection.", "Deine Datenbank ist bereit. Aktualisiere deine App einmal, um die Verbindung zu aktivieren."),
-      label: t("Update app", "App aktualisieren"),
-    };
-    if (waiting) return {
-      detail: t("Shelter is preparing the connection. You can leave this page.", "Shelter bereitet die Verbindung vor. Du kannst diese Seite schließen."),
-      label: t("View progress", "Fortschritt ansehen"),
-    };
-    if (appReady) return {
-      detail: t("All connected apps passed their last test.", "Alle verbundenen Apps haben den letzten Test bestanden."),
-      label: t("Checked", "Geprüft"),
-    };
-    return {
-      detail: failedTest
-        ? t("The last test failed. Review the affected app and try again.", "Der letzte Test ist fehlgeschlagen. Prüfe die betroffene App und teste erneut.")
-        : t("Check that your app can reach the database.", "Prüfe, ob deine App die Datenbank erreicht."),
-      label: t("Test connection", "Verbindung testen"),
-    };
+    if (!affected) return { detail: "", label: "" };
+    const progress = t("View progress", "Fortschritt ansehen");
+    switch (connectionStep(affected)) {
+      case "deploying": return { detail: t("Updating app", "App wird aktualisiert"), label: progress };
+      case "checking": return { detail: t("Testing connection", "Verbindung wird geprüft"), pending: true, label: progress };
+      case "wait": return { detail: t("Preparing the connection", "Verbindung wird vorbereitet"), label: progress };
+      case "rechecking": return { detail: connectionLabel(affected, t), pending: true, label: progress };
+      case "redeploy": return {
+        detail: t("Your database is ready. Update your app once to activate the connection.", "Deine Datenbank ist bereit. Aktualisiere deine App einmal, um die Verbindung zu aktivieren."),
+        label: t("Update app", "App aktualisieren"),
+      };
+      case "repair": return {
+        detail: t("Review the saved settings before publishing again.", "Prüfe vor der nächsten Veröffentlichung die gespeicherten Einstellungen."),
+        label: connectionLabel(affected, t),
+      };
+      case "review_address": return {
+        detail: t("Supabase is reachable. Check where users return after signing in.", "Supabase ist erreichbar. Prüfe, wohin Nutzer nach der Anmeldung zurückkehren."),
+        label: connectionLabel(affected, t),
+      };
+      case "review_test": return {
+        detail: t("The app is live. The last connection test failed.", "Die App ist online. Der letzte Verbindungstest ist fehlgeschlagen."),
+        label: connectionLabel(affected, t),
+      };
+      case "review_service": return {
+        detail: t("Check the database before updating this app.", "Prüfe erst den Datenbankstatus."),
+        label: t("View connections", "Verbindungen ansehen"),
+      };
+      default: return {
+        detail: t("The app is live. Test whether it can reach Supabase.", "Die App ist online. Prüfe, ob sie Supabase erreicht."),
+        label: t("Test connection", "Verbindung testen"),
+      };
+    }
   }
   const recent = (time: string | undefined, hours: number) => {
     const age = Date.now() - Date.parse(time ?? "");
     return age >= -30_000 && age <= hours * 60 * 60 * 1000;
   };
-  const protectionReady =
+  const protectionReady = !needsDatabaseStorage(instance.error) && !policy.data?.missedAt &&
     !latest?.verification?.error &&
     !external?.verification?.error &&
     external?.verification?.currentDestination === true &&
@@ -108,80 +101,64 @@ export function SupabaseOverview({
     recent(external?.verification?.offsiteAt ?? undefined, 48) &&
     recent(tested?.verification?.restoredAt ?? undefined, 8 * 24);
   const rows = [
-    {
+    ...(instance.status !== "running" && !instance.recheckAt ? [{
       icon: Database,
       title: t("Database & API", "Datenbank & API"),
-      detail:
-        instance.status === "running"
-          ? t(
-              "Your database is running and ready for requests.",
-              "Deine Datenbank läuft und kann Anfragen verarbeiten.",
-            )
-          : t(
-              "Open the activity log to see the current operation.",
-              "In den Aktivitäten siehst du den aktuellen Vorgang.",
-            ),
-      done: instance.status === "running",
-      label:
-        instance.status === "running"
-          ? t("Running", "Läuft")
-          : t("View activity", "Aktivitäten ansehen"),
+      detail: t("Open the activity log to see the last operation.", "In den Aktivitäten siehst du den letzten Vorgang."),
+      label: t("View activity", "Aktivitäten ansehen"),
       tab: "activity",
-    },
-    {
+      pending: false,
+    }] : []),
+    ...(instance.status === "running" && (!connectionsReady || affected) ? [{
       icon: AppWindow,
       title: t("App connections", "App-Verbindungen"),
       ...appGuidance(),
-      done: appReady,
       tab: "apps",
-    },
-    ...(instance.settings.smtp || instance.settings.smtpPending ? [{
+    }] : []),
+    ...(instance.settings.smtpPending ? [{
       icon: Mail,
       title: t("Sign-in emails", "Anmelde-E-Mails"),
-      pending: !!instance.settings.smtpPending,
-      detail: instance.settings.smtpPending
-        ? t("Applying sender settings.", "Die Absendereinstellungen werden übernommen.")
-        : t("The sender is configured. Send a test email to check delivery.",
-            "Der Absender ist eingerichtet. Prüfe die Zustellung mit einer Testmail."),
-      done: !!instance.settings.smtp && !instance.settings.smtpPending,
-      label: t("Configured","Eingerichtet"),
+      pending: true,
+      detail: t("Applying sender settings.", "Die Absendereinstellungen werden übernommen."),
+      label: t("View settings", "Einstellungen ansehen"),
       tab: "settings",
     }] : []),
-    {
+    ...(!protectionReady && !instance.recheckAt ? [{
       icon: ShieldCheck,
       title: t("Data protection", "Datensicherung"),
       detail: needsDatabaseStorage(instance.error)
         ? latest
           ? t("Test a compatible backup before restoring.", "Teste vor der Wiederherstellung ein passendes Backup.")
           : t("No compatible backup is listed. Check the original storage.", "Kein passendes Backup vorhanden. Prüfe den ursprünglichen Speicher.")
-        : !latest
-        ? t(
-            "Create your first recovery point and choose a backup schedule.",
-            "Erstelle den ersten Wiederherstellungspunkt und wähle einen Zeitplan.",
-          )
-        : protectionReady
-          ? t("A recent backup, external copy and restore test are available.", "Aktuelles Backup, externe Kopie und Wiederherstellungstest sind vorhanden.")
-          : latest.verification?.error
-            ? t("The latest backup check failed. Review the recovery point.", "Die letzte Backup-Prüfung ist fehlgeschlagen. Prüfe den Wiederherstellungspunkt.")
-            : t("Check the age of your backups, external copies and restore tests.", "Prüfe die Aktualität von Backups, externen Kopien und Wiederherstellungstests."),
-      done: protectionReady,
-      label: protectionReady
-        ? t("Protected", "Abgesichert")
-        : t("Review protection", "Absicherung prüfen"),
+        : policy.data?.missedAt
+          ? t("A scheduled backup was missed. Review the next window.", "Ein geplantes Backup ist ausgefallen. Prüfe das nächste Zeitfenster.")
+          : !latest
+            ? t("Create your first recovery point and choose a backup schedule.", "Erstelle den ersten Wiederherstellungspunkt und wähle einen Zeitplan.")
+            : latest.verification?.error
+              ? t("The latest backup check failed. Review the recovery point.", "Die letzte Backup-Prüfung ist fehlgeschlagen. Prüfe den Wiederherstellungspunkt.")
+              : t("Check the age of your backups, external copies and restore tests.", "Prüfe die Aktualität von Backups, externen Kopien und Wiederherstellungstests."),
+      label: t("Review protection", "Absicherung prüfen"),
       tab: "backups",
-    },
+      pending: false,
+    }] : []),
   ];
   return (
-    <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1.8fr)_minmax(16rem,1fr)]">
+    <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1.8fr)_minmax(16rem,1fr)] xl:grid-rows-[auto_1fr]">
       <Card>
         <CardHeader>
           <CardTitle>
             <h2 className="flex flex-wrap items-center justify-between gap-2">
-              {t("Service status", "Dienststatus")}
+              {t("Next steps", "Nächste Schritte")}
             </h2>
           </CardTitle>
         </CardHeader>
         <CardContent>
+          {!rows.length && <p className="flex items-center gap-2 text-sm" role="status">
+            {instance.recheckAt
+              ? t("Wait for the automatic check before making changes.", "Warte vor Änderungen die automatische Prüfung ab.")
+              : <><CheckCircle2 className="size-4 text-success" aria-hidden="true" />
+                {t("No open tasks", "Keine offenen Aufgaben")}</>}
+          </p>}
           <ul className="divide-y">
             {rows.map((row) => (
               <li
@@ -194,22 +171,19 @@ export function SupabaseOverview({
                 <div className="flex min-w-0 flex-1 flex-col gap-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <h3 className="text-sm font-medium">{row.title}</h3>
-                    {row.done && (
-                      <span className="flex items-center gap-1.5 text-xs text-success">
-                        <CheckCircle2 className="size-3.5" aria-hidden="true" />
-                        {row.label}
-                      </span>
-                    )}
+                    {row.tab === "apps" && connectionsReady && affected &&
+                      <span className="max-w-full rounded-md bg-muted px-2 py-1 text-xs [overflow-wrap:anywhere]">{affected.projectName}</span>}
                   </div>
                   <p className="max-w-lg text-sm leading-relaxed text-muted-foreground">
                     {row.detail}
                   </p>
-                  {!row.done && !row.pending && (
+                  {!row.pending && (
                     <div>
                       <Button
                         variant="outline"
                         size="sm"
-                        onClick={() => navigate(row.tab)}
+                        onClick={() => row.tab === "apps" && affected && connections.length > 1
+                          ? navigate("apps", affected.projectId) : navigate(row.tab)}
                       >
                         {row.label}
                         <ArrowRight data-icon="inline-end" />
@@ -222,17 +196,20 @@ export function SupabaseOverview({
           </ul>
         </CardContent>
       </Card>
-      <div className="flex min-w-0 flex-col gap-6">
+      <div className="flex min-w-0 flex-col gap-6 xl:row-span-2">
         <Card>
           <CardHeader>
             <CardTitle>
               {t("Recovery at a glance", "Absicherung im Blick")}
+              {protectionReady && <span className="ml-2 inline-flex items-center gap-1 text-xs text-success">
+                <CheckCircle2 className="size-3.5" />{t("Protected", "Abgesichert")}
+              </span>}
             </CardTitle>
           </CardHeader>
           <CardContent className="flex flex-col gap-4">
             <dl className="flex flex-col gap-3 text-sm">
               <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-                <dt className="text-muted-foreground">{t("Last backup", "Letztes Backup")}</dt>
+                <dt className="text-muted-foreground">{t("Local backup", "Lokales Backup")}</dt>
                 <dd>{latest
                   ? <time dateTime={latest.createdAt} title={new Date(latest.createdAt).toLocaleString(locale)}>
                       {formatRelative(latest.createdAt, locale)}
@@ -261,7 +238,9 @@ export function SupabaseOverview({
                 </dt>
                 <dd>
                   {external
-                    ? formatRelative(external.verification!.offsiteAt!, locale)
+                    ? <time dateTime={external.verification!.offsiteAt!} title={new Date(external.verification!.offsiteAt!).toLocaleString(locale)}>
+                        {formatRelative(external.verification!.offsiteAt!, locale)}
+                      </time>
                     : t("Missing", "Fehlt")}
                 </dd>
               </div>
@@ -271,15 +250,17 @@ export function SupabaseOverview({
                 </dt>
                 <dd>
                   {tested
-                    ? formatRelative(tested.verification!.restoredAt!, locale)
+                    ? <time dateTime={tested.verification!.restoredAt!} title={new Date(tested.verification!.restoredAt!).toLocaleString(locale)}>
+                        {formatRelative(tested.verification!.restoredAt!, locale)}
+                      </time>
                     : t("Not tested", "Nicht geprüft")}
                 </dd>
               </div>
             </dl>
-            <Button variant="outline" onClick={() => navigate("backups")}>
+            {protectionReady && <Button variant="outline" onClick={() => navigate("backups")}>
               <Cloud data-icon="inline-start" />
               {t("Manage backups", "Backups verwalten")}
-            </Button>
+            </Button>}
           </CardContent>
         </Card>
         <Card>
@@ -293,10 +274,7 @@ export function SupabaseOverview({
               </p>
             ) : !connections.length ? (
               <p className="text-sm text-muted-foreground">
-                {t(
-                  "Connect an app to use this database.",
-                  "Verbinde eine App mit dieser Datenbank.",
-                )}
+                {t("No apps connected yet", "Noch keine App verbunden")}
               </p>
             ) : (
               connections.map((link) => (
@@ -305,7 +283,10 @@ export function SupabaseOverview({
                   to={`/projects/${link.projectId}`}
                   className="flex items-center justify-between gap-3 text-sm hover:underline"
                 >
-                  <span className="truncate">{link.projectName}</span>
+                  <span className="grid min-w-0 gap-1">
+                    <span className="truncate">{link.projectName}</span>
+                    <span className="text-xs text-muted-foreground">{connectionLabel(link, t)}</span>
+                  </span>
                   <ArrowRight
                     className="size-4 shrink-0 text-muted-foreground"
                     aria-hidden="true"
@@ -313,14 +294,14 @@ export function SupabaseOverview({
                 </Link>
               ))
             )}
-            <Button variant="outline" onClick={() => navigate("apps")}>
+            {appReady && <Button variant="outline" onClick={() => navigate("apps")}>
               <AppWindow data-icon="inline-start" />
               {t("Manage connections", "Verbindungen verwalten")}
-            </Button>
+            </Button>}
           </CardContent>
         </Card>
       </div>
-      <Card className="xl:col-span-2">
+      <Card className="xl:col-start-1 xl:row-start-2">
         <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
           <CardTitle>{t("Recent activity", "Letzte Aktivitäten")}</CardTitle>
           <Button
