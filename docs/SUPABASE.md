@@ -155,7 +155,10 @@ from the current app network. It cannot establish that the app reads the variabl
 or that its row-level policies permit the intended queries. When the source
 analysis cannot confirm a variable, check the framework-specific names and the
 app's initialization code. After updating, sign in with a disposable user and
-exercise a representative query through the app. Rotation or restore can require
+exercise a representative query through the app. In a separate test environment,
+compare access as a guest and two distinct accounts. Check allowed and denied
+rows and private file downloads. Test sign-in and password reset with the exact
+callback paths before retiring a domain. Rotation or restore can require
 updating the connection and redeploying. If only a managed app key has
 changed, choose **Update app** on the project to open the review directly.
 Use **Update app and test** to confirm. Manually edited mappings and values

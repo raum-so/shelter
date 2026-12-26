@@ -619,6 +619,39 @@ it.runIf(process.env.SHELTER_TEST_SUPABASE_DOCKER === "1")(
         expect(Boolean((await file()).error)).toBe(true);
       }
 
+      // Exercise two real identities against the same table and private file.
+      // Fixtures live only in this throwaway instance. Keep tokens out of assertions.
+      const other = { email: "second@example.invalid", password: randomBytes(22).toString("hex") + "Aa1!" };
+      expect((await request(instance.api_hostname, "/auth/v1/admin/users", {
+        key: secrets.serviceKey, method: "POST", body: JSON.stringify({ ...other, email_confirm: true }),
+      })).status).toBe(200);
+      await sql(`
+        INSERT INTO public.shelter_probe VALUES (2,'second');
+        ALTER POLICY public_read ON public.shelter_probe USING (false);
+        ALTER POLICY signed_read ON public.shelter_probe USING (
+          (id=1 AND auth.jwt()->>'email'='probe@example.invalid') OR
+          (id=2 AND auth.jwt()->>'email'='second@example.invalid')
+        );
+        ALTER POLICY signed_file ON storage.objects USING (
+          bucket_id='probe' AND auth.jwt()->>'email'='probe@example.invalid'
+        );
+      `);
+      for (const [index, account] of [undefined, credentials, other].entries()) {
+        const client = createClient(origin, secrets.publishableKey, {
+          global: { fetch: transport },
+          auth: { autoRefreshToken: false, persistSession: false, detectSessionInUrl: false },
+        });
+        if (account) expect(!!(await client.auth.signInWithPassword(account)).data.session).toBe(true);
+        expect((await client.from("shelter_probe").select("id")).data).toEqual(index ? [{ id: index }] : []);
+        const file = await client.storage.from("probe").download("retained.json");
+        expect(!!file.error).toBe(index !== 1);
+        if (account) await client.auth.signOut({ scope: "local" });
+      }
+      await sql(`
+        DELETE FROM public.shelter_probe WHERE id=2;
+        ALTER POLICY public_read ON public.shelter_probe USING (true);
+      `);
+
       // Generate the same recovery link as Auth without a real mail service.
       // Never follow a returned URL. Send only the validated path to our gateway.
       const callback = "https://login.integration.invalid/reset";
