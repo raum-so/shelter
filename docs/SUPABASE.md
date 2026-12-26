@@ -184,7 +184,7 @@ needs an explicit allowed URL.
 Connections never copy the service-role key or database password, and they do not
 join application containers to the database's Docker network.
 
-## Review an import
+## Review a migration
 
 Use a disposable, unlinked destination with capacity for a second copy and a
 tested recovery path. In the instance settings, copy the read-only inventory

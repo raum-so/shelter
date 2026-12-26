@@ -116,14 +116,14 @@ export function SupabaseImport({ instance, busy }: { instance: SupabaseInstance;
         <CardHeader>
           <CardTitle>
             <CollapsibleTrigger className="flex w-full items-center justify-between gap-2 text-left">
-              {t("Check a Supabase migration", "Supabase-Umzug prüfen")}
+              {t("Review migration", "Umzug prüfen")}
               <ChevronDown className="size-4" />
             </CollapsibleTrigger>
           </CardTitle>
           <CardDescription>
             {t(
-              "Compare with an existing project before switching apps. This check is read-only.",
-              "Vergleiche ein bestehendes Projekt vor dem Wechsel. Die Prüfung liest nur Daten.",
+              "Compare inventories before switching apps. This check does not transfer data, files or functions.",
+              "Vergleiche vor dem Wechsel die Bestände. Diese Prüfung überträgt keine Daten, Dateien oder Funktionen.",
             )}
           </CardDescription>
         </CardHeader>
@@ -285,8 +285,8 @@ export function SupabaseImport({ instance, busy }: { instance: SupabaseInstance;
                 {!report.blockers.length && (
                   <p>
                     {t(
-                      "The inventory check passed. Verify the contents and access rules separately.",
-                      "Bestandsprüfung bestanden. Prüfe Inhalte und Zugriffsregeln separat.",
+                      "The inventory matches. Counts alone cannot confirm the contents, sign-in or access rules.",
+                      "Die Bestände stimmen überein. Gleiche Anzahlen bestätigen weder Inhalte noch Anmeldung oder Zugriffsregeln.",
                     )}
                   </p>
                 )}

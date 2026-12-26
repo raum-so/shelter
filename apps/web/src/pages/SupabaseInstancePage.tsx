@@ -92,7 +92,7 @@ function InstanceWorkspace({ id }: { id: string }) {
       guide: t("Save a copy of your data, check whether it can be restored or schedule automatic backups.", "Sichere deine Daten, teste die Wiederherstellung oder plane automatische Sicherungen."),
       help: t("A test checks a separate copy. Restoring replaces the current data with the selected backup.", "Ein Test prüft eine getrennte Kopie. Eine Wiederherstellung ersetzt die aktuellen Daten durch den gewählten Stand.") },
     { id: "settings", label: t("Settings", "Einstellungen"),
-      guide: t("Set up sign-in emails, review a data import and manage access to this database.", "Richte Anmelde-E-Mails ein, prüfe einen Datenimport und verwalte den Zugang zur Datenbank.") },
+      guide: t("Set up sign-in emails, review a migration and manage access to this database.", "Richte Anmelde-E-Mails ein, prüfe einen Umzug und verwalte den Zugang zur Datenbank.") },
     { id: "activity", label: t("Activity", "Aktivitäten"),
       guide: t("See which tasks finished, which are still running and where something went wrong.", "Hier siehst du, was erledigt ist, welche Aufgaben noch laufen und wo etwas schiefging.") },
   ] as const;
