@@ -1,9 +1,13 @@
 import fs from "node:fs";
+import { supabaseMemoryBudget } from "./supabase-readiness.js";
+import {DESTINATION_SQL,DestinationInventory} from "./supabase-import.js";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import type { AppConfig } from "../config.js";
+import type { Database } from "../lib/database.js";
 import {
   runCommand,
+  CommandTimeoutError,
   type CommandOptions,
   type CommandResult,
 } from "../lib/command.js";
@@ -23,6 +27,14 @@ export type SupabaseCommand = (
   args: string[],
   options?: CommandOptions,
 ) => Promise<CommandResult>;
+export class SupabaseServiceError extends Error {
+  constructor(readonly code: "SUPABASE_STATUS_UNAVAILABLE" | "SUPABASE_START_TIMEOUT" | "SUPABASE_IMAGE_UNAVAILABLE"
+      | "SUPABASE_MEMORY_REQUIRED" | "SUPABASE_MEMORY_BUSY" | "SUPABASE_CPU_REQUIRED" | "SUPABASE_DISK_REQUIRED"
+      | "SUPABASE_DATA_MISSING" | "SUPABASE_DATA_UNVERIFIED" | "SUPABASE_DATA_PROTECTED") {
+    super(code);
+    this.name = "SupabaseServiceError";
+  }
+}
 export class SupabaseNetworkCapacityError extends Error {
   constructor() {
     super("SUPABASE_NETWORK_CAPACITY");
@@ -64,9 +76,11 @@ interface ContainerInspection {
 }
 
 export class SupabaseRuntime {
+  private readonly isolated = new WeakSet<SupabaseInstance>();
   constructor(
     private readonly config: AppConfig,
     readonly command: SupabaseCommand = runCommand,
+    private readonly database?: Database,
   ) {}
   private async docker(args: string[], options: CommandOptions = {}) {
     return this.command("docker", args, {
@@ -74,6 +88,21 @@ export class SupabaseRuntime {
       maxOutputChars: 64_000,
       ...options,
     });
+  }
+  // The template pins immutable digests. A restore should work with those
+  // exact images cached, even if a registry or containerd lease is unavailable.
+  async ensureImage(image: string): Promise<void> {
+    if (!/^[-a-zA-Z0-9_./:]+@sha256:[a-f0-9]{64}$/.test(image))
+      throw new Error("Unpinned Supabase image");
+    const present = async () => {
+      const result = await this.docker(["image", "inspect", "--format", "{{.Id}}", image], { allowFailure: true });
+      return result.exitCode === 0 && /^sha256:[a-f0-9]{64}$/.test(result.stdout.trim());
+    };
+    if (await present()) return;
+    const pulled = await this.docker(["pull", image], { timeoutMs: 15 * 60_000, allowFailure: true });
+    if (pulled.exitCode === 0) return;
+    if (!/lease does not exist/i.test(pulled.stderr)) throw new SupabaseServiceError("SUPABASE_IMAGE_UNAVAILABLE");
+    if (!await present()) await this.docker(["pull", image], { timeoutMs: 15 * 60_000 });
   }
   private labels(instance: SupabaseInstance, extra: string) {
     return [
@@ -95,7 +124,7 @@ export class SupabaseRuntime {
     );
     if (result.exitCode !== 0) {
       if (/No such (object|container)/i.test(result.stderr)) return undefined;
-      throw new Error("Cannot inspect managed container");
+      throw new SupabaseServiceError("SUPABASE_STATUS_UNAVAILABLE");
     }
     const value = (JSON.parse(result.stdout) as ContainerInspection[])[0];
     if (
@@ -118,8 +147,10 @@ export class SupabaseRuntime {
           },
         );
         ready = probe.exitCode === 0;
-      } catch {
-        // A timed-out probe must not be mistaken for a healthy service.
+      } catch (error) {
+        if (error instanceof CommandTimeoutError)
+          throw new SupabaseServiceError("SUPABASE_STATUS_UNAVAILABLE");
+        throw error;
       }
       value.State.Health = { Status: ready ? "healthy" : "unhealthy" };
     }
@@ -286,14 +317,9 @@ export class SupabaseRuntime {
       !["x86_64", "aarch64", "arm64", "amd64"].includes(info.Architecture)
     )
       throw new Error("Supabase requires Linux amd64 or arm64");
-    if (
-      info.MemTotal < 7.5 * 1024 ** 3 ||
-      info.MemTotal < (reservedInstances * 5.5 + 2) * 1024 ** 3 ||
-      info.NCPU < 4
-    )
-      throw new Error(
-        "Supabase requires at least 8 GB RAM and 4 CPUs with capacity for existing instances",
-      );
+    if (info.NCPU < 4) throw new SupabaseServiceError("SUPABASE_CPU_REQUIRED");
+    if (info.MemTotal < supabaseMemoryBudget(reservedInstances))
+      throw new SupabaseServiceError("SUPABASE_MEMORY_REQUIRED");
     const stats = await this.docker([
       "stats",
       "--no-stream",
@@ -302,8 +328,9 @@ export class SupabaseRuntime {
     ]);
     let used = 0;
     for (const line of stats.stdout.split("\n")) {
+      if(!line.trim())continue;
       const [name, usage] = line.split("|");
-      if (name?.startsWith(supabaseNames(instance).prefix)) continue;
+      if (name?.startsWith(supabaseNames(instance).prefix + "-")) continue;
       const match = /^([0-9.]+)([KMGT]?i?B)/.exec((usage ?? "").trim());
       if (!match) throw new Error("Cannot determine available Docker memory");
       const units: Record<string, number> = {
@@ -323,9 +350,7 @@ export class SupabaseRuntime {
       used += Number(match[1]) * multiplier;
     }
     if (info.MemTotal - used < 6 * 1024 ** 3)
-      throw new Error(
-        "Insufficient available memory for Supabase and host reserve",
-      );
+      throw new SupabaseServiceError("SUPABASE_MEMORY_BUSY");
     await this.diskBudget(15 * 1024 ** 3);
   }
   async diskBudget(required: number) {
@@ -333,16 +358,70 @@ export class SupabaseRuntime {
       bigint: true,
     });
     if (stat.bavail * stat.bsize < BigInt(Math.ceil(required + 5 * 1024 ** 3)))
-      throw new Error("Insufficient free space for Supabase operation");
+      throw new SupabaseServiceError("SUPABASE_DISK_REQUIRED");
   }
-  async ensureVolumes(instance: SupabaseInstance) {
-    for (const volume of SUPABASE_VOLUMES)
+  private currentGeneration(instance: SupabaseInstance) {
+    return !!this.database?.sqlite
+      .prepare("SELECT 1 FROM supabase_instances WHERE id=? AND generation=?")
+      .get(instance.id, instance.generation);
+  }
+
+  private volumeKey(instance: SupabaseInstance) {
+    return "supabase.volumes." + instance.id;
+  }
+
+  // On a replacement host, SQLite and the archive can arrive before any
+  // Docker data. Never let a start or a backup initialize an empty database.
+  async checkDataVolumes(instance: SupabaseInstance, backup = false) {
+    const known = this.database?.getSetting(this.volumeKey(instance)) === instance.generation;
+    // Older installs may have a completed start but no saved loopback port.
+    const established = known || instance.database_port != null || instance.status === "running" ||
+      this.database?.sqlite.prepare(`
+        SELECT 1 FROM supabase_jobs j WHERE j.instance_id = ? AND j.action IN ('start','restore') AND j.status = 'ready'
+        AND NOT EXISTS (SELECT 1 FROM supabase_operations o WHERE o.job_id = j.id)
+        UNION ALL SELECT 1 FROM supabase_backups WHERE instance_id = ? AND status = 'ready' LIMIT 1
+      `).get(instance.id, instance.id);
+    const required = new Set<string>();
+    if (!established && !backup) return required;
+    for (const volume of ["db", "db-config", "storage", "snippets"]) required.add(volume);
+    const settings = JSON.parse(instance.settings_json) as SupabaseSettings;
+    // Older versions created the function volume only when first used.
+    if (known || (settings.functionsEnabled && !settings.functionsPending)) required.add("functions");
+    const names = supabaseNames(instance);
+    const result = await this.docker(["volume", "inspect", ...Array.from(required, v => names.volume(v))], {
+      allowFailure: true,
+    });
+    if (result.exitCode !== 0) {
+      if (/no such volume|volume \S+ not found/i.test(result.stderr))
+        throw new SupabaseServiceError("SUPABASE_DATA_MISSING");
+      throw new SupabaseServiceError("SUPABASE_STATUS_UNAVAILABLE");
+    }
+    const rows = JSON.parse(result.stdout) as { Name: string; Labels?: Record<string, string> | null }[];
+    for (const volume of required) {
+      const row = rows.find(v => v.Name === names.volume(volume));
+      if (!row || row.Labels?.["shelter.supabase"] !== instance.id ||
+          row.Labels["shelter.purpose"] !== "supabase-volume-" + volume)
+        throw new SupabaseServiceError("SUPABASE_DATA_UNVERIFIED");
+    }
+    return required;
+  }
+
+  async ensureVolumes(instance: SupabaseInstance, intent: "start" | "backup" | "restore" = "start") {
+    const current = this.currentGeneration(instance);
+    if (intent === "restore" && current)
+      throw new SupabaseServiceError("SUPABASE_DATA_PROTECTED");
+    const checked = intent === "restore" ? new Set<string>() : await this.checkDataVolumes(instance, intent === "backup");
+    for (const volume of SUPABASE_VOLUMES) {
+      if (checked.has(volume)) continue;
       await this.resource(
         instance,
         "volume",
         supabaseNames(instance).volume(volume),
         `supabase-volume-${volume}`,
       );
+    }
+    if (current && this.database?.getSetting(this.volumeKey(instance)) !== instance.generation)
+      this.database?.setSetting(this.volumeKey(instance), instance.generation);
   }
   async start(
     instance: SupabaseInstance,
@@ -362,18 +441,31 @@ export class SupabaseRuntime {
   async startIsolated(
     instance: SupabaseInstance,
     secrets: SupabaseSecrets,
+    storageTenant = instance.id,
   ): Promise<void> {
+    if (!/^sb_[a-f0-9]{32}$/.test(storageTenant)) throw new Error("Invalid storage tenant");
     await this.ensureTestNetworks(instance);
-    await this.startServices(instance, secrets, false, false);
+    await this.startServices(instance, secrets, false, false, storageTenant);
+    this.isolated.add(instance);
   }
   private async startServices(
     instance: SupabaseInstance,
     secrets: SupabaseSecrets,
     connectRouter: boolean,
     requirePublishedDatabase: boolean,
+    recoveryTenant?: string,
   ): Promise<number | undefined> {
     const names = supabaseNames(instance);
     const template = supabaseTemplate(instance, secrets);
+    if (recoveryTenant) {
+      // The isolated Docker identity differs from the original on-disk Storage namespace.
+      template.services.storage.environment!.TENANT_ID = recoveryTenant;
+      Object.assign(template.services.auth.environment!, {
+        GOTRUE_EXTERNAL_EMAIL_ENABLED:"true", GOTRUE_DISABLE_SIGNUP:"false",
+        GOTRUE_SMTP_PASS:"",GOTRUE_SMTP_USER:"",GOTRUE_SMTP_HOST:"localhost",
+        GOTRUE_SMTP_ADMIN_EMAIL:"probe@example.invalid",
+      });
+    }
     await this.resource(instance, "network", names.backend, "supabase-backend");
     await this.resource(
       instance,
@@ -445,9 +537,7 @@ export class SupabaseRuntime {
           existing = undefined;
         }
         if (!existing) {
-          await this.docker(["pull", definition.image], {
-            timeoutMs: 15 * 60_000,
-          });
+          await this.ensureImage(definition.image);
           const envFile = path.join(work, `${service}.env`);
           const entries = Object.entries(definition.environment ?? {});
           if (entries.some(([key, value]) => /[\r\n\0]/.test(`${key}${value}`)))
@@ -770,6 +860,7 @@ export class SupabaseRuntime {
   async removeFunction(instance: SupabaseInstance, name: string) {
     if (!/^[a-z][a-z0-9_-]{0,62}$/.test(name) || name === "main")
       throw new Error("Invalid function name");
+    await this.ensureVolumes(instance);
     const names = supabaseNames(instance),
       helper = `${names.prefix}-config-${randomUUID()}`;
     const manifest = JSON.parse(
@@ -819,6 +910,7 @@ export class SupabaseRuntime {
       body?: string | undefined;
       network?: string | undefined;
       validation?: string | undefined;
+      sampleBytes?: boolean;
     },
   ) {
     const names = supabaseNames(instance),
@@ -850,6 +942,7 @@ export class SupabaseRuntime {
               'data-binary = "@/work/body"',
             ]
           : []),
+        ...(input.sampleBytes ? ['range = "0-63"'] : []),
         "silent",
         "show-error",
         "max-time = 15",
@@ -932,6 +1025,7 @@ export class SupabaseRuntime {
   ) {
     const names = supabaseNames(instance),
       helper = `${names.prefix}-config-${randomUUID()}`;
+    await this.ensureVolumes(instance);
     const directory = fs.mkdtempSync(
       path.join(this.config.DATA_DIR, "supabase-validate-"),
     );
@@ -1115,16 +1209,21 @@ export class SupabaseRuntime {
   async healthy(instance: SupabaseInstance, service: ServiceName) {
     const deadline = Date.now() + 180_000;
     while (Date.now() < deadline) {
-      const value = await this.inspect(instance, service);
-      if (!value?.State.Running)
-        throw new Error(`Supabase ${service} did not start`);
-      if (!value.State.Health || value.State.Health.Status === "healthy")
-        return;
-      if (value.State.Health.Status === "unhealthy" && service !== "rest")
-        throw new Error(`Supabase ${service} health check failed`);
+      try {
+        const value = await this.inspect(instance, service);
+        if (!value || (!value.State.Running && value.State.Status !== "restarting"))
+          throw new Error(`Supabase ${service} did not start`);
+        // Docker can flag a slow first boot as unhealthy, then recover.
+        // Never start a dependent service until this one actually responds.
+        if (value.State.Running && value.State.Status !== "restarting" &&
+            (!value.State.Health || value.State.Health.Status === "healthy")) return;
+      } catch (error) {
+        if (!(error instanceof CommandTimeoutError) &&
+            !(error instanceof SupabaseServiceError && error.code === "SUPABASE_STATUS_UNAVAILABLE")) throw error;
+      }
       await new Promise((resolve) => setTimeout(resolve, 1000));
     }
-    throw new Error(`Supabase ${service} health check timed out`);
+    throw new SupabaseServiceError("SUPABASE_START_TIMEOUT");
   }
   async connectRouter(instance: SupabaseInstance) {
     const names = supabaseNames(instance);
@@ -1162,6 +1261,62 @@ export class SupabaseRuntime {
       { timeoutMs: 45_000 },
     );
     await this.docker(["rm", supabaseNames(instance).container("auth")]);
+  }
+  async inventory(instance:SupabaseInstance) {
+    const db = await this.inspect(instance,"db");
+    if (!db?.State.Running || db.Config.Labels["shelter.generation"]!==instance.generation)
+      throw new Error("Instance is not ready");
+    const result = await this.docker(["exec",db.Id,"psql","-X","-U","postgres","-d","postgres","-v","ON_ERROR_STOP=1",
+      "-qAt","-c","BEGIN READ ONLY; SET LOCAL statement_timeout = '15s'; "+DESTINATION_SQL+" COMMIT;"],
+      {timeoutMs:20000,maxOutputChars:65536});
+    return DestinationInventory.parse(JSON.parse(result.stdout.trim()));
+  }
+  async verifyIsolatedData(instance: SupabaseInstance, secrets: SupabaseSecrets) {
+    if (!this.isolated.has(instance)) throw new Error("An isolated recovery stack is required");
+    await this.ensureTestNetworks(instance);
+    const db = await this.inspect(instance,"db");
+    if (!db?.State.Running || db.Config.Labels["shelter.generation"] !== instance.generation ||
+        Object.values(db.NetworkSettings.Ports).flat().some(Boolean)) throw new Error("Unsafe recovery database");
+    const sql = async (statement: string) => (await this.docker([
+      "exec", db.Id, "psql", "-X", "-U", "postgres", "-d", "postgres", "-v", "ON_ERROR_STOP=1",
+      "-qAt", "-c", "BEGIN READ ONLY; SET LOCAL statement_timeout = '10s'; " + statement + "; COMMIT;",
+    ], {timeoutMs:15000,maxOutputChars:8192})).stdout.trim();
+    const sample = JSON.parse(await sql(`SELECT COALESCE((
+      SELECT json_build_object('bucket',bucket_id,'name',name) FROM storage.objects
+      WHERE name IS NOT NULL AND COALESCE(metadata->>'size','1') <> '0' LIMIT 1
+    ),'null'::json)`)) as {bucket:string;name:string}|null;
+    const service = secrets.serviceKey;
+    if (sample) {
+      // Treat names restored from a database as untrusted paths, including encoded separators.
+      const segments = [sample.bucket,...sample.name.split("/")];
+      if (segments.some(s=>!s || s === "." || s === ".." || /[\\\u0000-\u001f]/.test(s)) ||
+          !/^[a-zA-Z0-9_.-]+$/.test(sample.bucket)) throw new Error("Unsupported sample path");
+      const object = await this.request(instance, {
+        url: "http://storage:5000/object/" + segments.map(encodeURIComponent).join("/"),
+        token:service, sampleBytes:true,
+      });
+      if (![200,206].includes(object.status) || !object.body.length) throw new Error("Restored file unreadable");
+    }
+    const marker = randomUUID();
+    const credentials = {email:marker+"@example.invalid",password:randomUUID()+"Aa1!"};
+    const post = async (url:string,token:string,body:unknown) => {
+      const result = await this.request(instance,{url,token,method:"POST",body:JSON.stringify(body)});
+      if (result.status !== 200 && result.status !== 201) throw new Error("Isolated service check failed");
+      return result;
+    };
+    await post("http://auth:9999/admin/users",service,{...credentials,email_confirm:true});
+    const login = await post("http://auth:9999/token?grant_type=password",secrets.anonKey,credentials);
+    if (!JSON.parse(login.body).access_token) throw new Error("Sign-in check failed");
+    const bucket = "shelter-" + marker;
+    await post("http://storage:5000/bucket",service,{id:bucket,name:bucket,public:false});
+    const url = "http://storage:5000/object/"+bucket+"/probe.json";
+    await post(url,service,{marker});
+    const read = await this.request(instance,{url,token:service});
+    if (read.status !== 200 || JSON.parse(read.body).marker !== marker)
+      throw new Error("File roundtrip failed");
+    if (await sql("SELECT EXISTS (SELECT 1 FROM auth.users) AND EXISTS (SELECT 1 FROM storage.objects)") !== "t")
+      throw new Error("Missing recovery rows");
+    return {database:true,auth:true,storage:true,restoredFile:!!sample};
   }
   async revokeSessions(instance: SupabaseInstance) {
     const db = await this.inspect(instance, "db");
@@ -1233,6 +1388,7 @@ export class SupabaseRuntime {
     }
   }
   async discardVolumes(instance: SupabaseInstance) {
+    if (this.currentGeneration(instance)) throw new SupabaseServiceError("SUPABASE_DATA_PROTECTED");
     for (const volume of SUPABASE_VOLUMES) {
       const name = supabaseNames(instance).volume(volume);
       const result = await this.docker(["volume", "inspect", name], {
@@ -1256,7 +1412,7 @@ export class SupabaseRuntime {
     restore = false,
   ) {
     const names = supabaseNames(instance);
-    await this.ensureVolumes(instance);
+    await this.ensureVolumes(instance, restore ? "restore" : "backup");
     const image = (
       JSON.parse(
         fs.readFileSync(path.join(SUPABASE_ASSETS, "manifest.json"), "utf8"),

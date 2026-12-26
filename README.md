@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="apps/web/public/brand/shelter-icon-192.png" width="88" height="88" alt="Shelter frog" />
+  <img src="apps/web/public/brand/shelter-icon-192.png" width="88" height="88" alt="Shelter" />
   <h1>Shelter</h1>
   <p><strong>give your code a home</strong></p>
   <p>
@@ -46,24 +46,28 @@ Most deployment platforms trade ownership for convenience. Traditional self-host
 
 | Deploy | Route | Control |
 | --- | --- | --- |
-| GitHub, HTTPS Git, ZIP, or local folder | Cloudflare Tunnel, DNS, and Traefik from one panel | Your VPS, data, and credentials |
+| GitHub, HTTPS Git, individual files, ZIP, or local folder | Cloudflare Tunnel, DNS, and Traefik from one panel | Your VPS, data, and credentials |
 | Next.js, React, Astro, Node.js, static sites, and file storage | Multiple hostnames per project | SQLite, encrypted secrets, and portable backups |
 | Candidate health check before switching | No public application ports | Project CRUD, live logs, redeploys, and rollbacks |
 
 ### Highlights
 
 - **Git-native:** private and public GitHub repositories through a minimally scoped GitHub App, with optional push-to-deploy and manual redeploy.
-- **Upload-friendly:** ZIP files and complete folders are uploaded in chunks, validated, and versioned.
+- **File uploads** support individual files, complete folders and ZIP archives with validation and version history. Drop files or one ZIP into the upload area or use the file picker. Choose **Folder** to preserve subdirectories.
 - **Useful defaults:** live source analysis for Next.js, React, Astro, Node.js, Vite, static exports, and safe file collections, with custom Dockerfile support when needed.
 - **Safe activation:** a disposable, resource-bounded helper probes each candidate on its project-only network before Traefik receives the new route.
 - **Cloudflare integration:** OAuth, tunnels, zones, DNS, hostname availability, and multiple project domains in one place. [External customer domains](docs/EXTERNAL-DOMAINS.md) connect through Cloudflare for SaaS with ownership verification and automatic HTTPS. Use CNAME for subdomains and ALIAS or CNAME flattening for root domains. Shared applications and dedicated customer projects are both supported.
 - **Instant context:** successful website deployments receive an automatic screenshot preview in the project overview.
-- **Operator-ready:** dashboard, deployment logs, rollbacks, project deletion, encrypted variables, resource limits, and per-project runtime observability.
-- **Managed Supabase:** isolated self-hosted instances with separate API and protected Studio hostnames, persistent data, and encrypted cold backups. See [Supabase operations](docs/SUPABASE.md) for capacity requirements and supported features.
+- **Home** shows live projects, work in progress, recent deployments and any projects needing attention. Pin a project from its folder, list row or detail page. The account menu lets you set or remove a personal display name. Expand **Server & connections** for system details.
+- **Quick search** opens with **⌘ K** on macOS, **Ctrl K** elsewhere, or the search button on mobile. Search by project, domain, repository or page. Try **Codex**, **MCP**, **Supabase** or **Hugging Face**. Use the arrow keys to select, Enter to open and Escape to dismiss. Matching a domain opens its project inside Shelter.
+- **Operations** include paged deployment logs, rollbacks, project deletion, encrypted variables, resource limits and per-project runtime observability. Inspect server and project history with a pointer, touch or the arrow keys.
+- **[Web analytics](#web-analytics)** counts page requests and conversion goals on your VPS. Set up a success page or form endpoint in the panel without adding website code.
+- **Managed Supabase:** add a database from your app, review variable conflicts and publish with a connection check. Each instance has separate API and protected Studio hostnames, persistent data, and encrypted cold backups. See [Supabase operations](docs/SUPABASE.md) for capacity requirements and supported features.
+- **Private AI models (experimental):** check a public Hugging Face model against this server, test a real prediction, and connect a server app through a private, authenticated endpoint. See [model requirements](docs/MODELS.md).
 - **Shared outgoing email:** configure Resend, Zoho CPaaS, or another SMTPS provider once, verify the connection, and apply it to opted-in Supabase instances. See [global SMTP](docs/SMTP.md).
 - **Automation-ready:** scoped, expiring personal access tokens, a documented HTTP API, OpenAPI, and an installable `shelter` CLI.
 - **Verifiable releases:** immutable GitHub Releases, digest-pinned multi-platform images, signed provenance, downloadable SBOMs, and a fail-closed release installer.
-- **Workspace design:** neutral surfaces, locally served Geist typography, restrained controls and borders, and matching light, dark, and system themes. Shared forms, tabs, dialogs, and status treatments follow the [workspace design guide](docs/DESIGN.md). Navigation adapts to mobile screens. Preview the [dark](docs/images/workspace-dark.png) and [light](docs/images/workspace-light.png) dashboard with illustrative data.
+- **Workspace design** pairs illustrated project folders with local fonts, a responsive layout and light, dark and system themes. Browse the [desktop](docs/images/workspace-light.png), [dark](docs/images/workspace-dark.png) and [mobile](docs/images/workspace-mobile.png) examples in the [design guide](docs/DESIGN.md).
 - **Multilingual panel:** English and German with browser detection and a persistent language preference.
 
 ## Quick start
@@ -110,7 +114,7 @@ through Cloudflare, the panel domain, Cloudflare Access, optional GitHub and
 your first deployment. Progress is derived from the saved configuration and
 running projects, so it survives browser changes and interrupted setup.
 See the [setup guide screenshot](docs/images/setup-guide-light.png), captured
-with a disposable local account and no provider connections.
+with a disposable local account and simulated provider data.
 
 A Cloudflare account with an active zone is required for publishing, not for
 the local installation. GitHub is optional: uploads and public Git URLs work too.
@@ -129,7 +133,17 @@ See the [release guide](docs/RELEASES.md) for production updates and verificatio
 
 Open **Settings → API & CLI → AI agents** to download the self-contained Codex marketplace. The [setup and permissions guide](docs/CODEX.md) covers installation, pairing, existing tokens, other MCP clients and a private HTTP bridge.
 
-Start with read access to a single project. Ask Codex to identify the repository or diagnose the last failed deployment. The plugin can also manage deployments, previews, domains and Supabase through dedicated permissions and interactive confirmations. A Git deployment fetches the configured remote branch at build time. Keep credentials and variable values out of chat.
+Start with read access to a single project. Ask Codex to identify the repository or diagnose the last failed deployment. With separate grants it can publish a reviewed local folder, manage deployments, previews and primary domains, connect an app to Supabase, verify backups, read aggregate traffic and operate private models. The plugin requests approval before changes and follows the accepted operation. Git deployments fetch the configured remote branch at build time. Keep credentials and variable values out of chat.
+
+## Add a database
+
+Open your project and choose **Add database**. Choose a running Supabase instance or create a separate one. Review any existing variable names that would change. Connect only to stage the configuration, or approve an app update and a check together. Preview environments stay separate. The [Supabase guide](docs/SUPABASE.md) covers sign-in, redirects, import planning and isolated recovery tests.
+
+## Host an AI model (experimental)
+
+Under **Services**, add an AI model and choose a task. Try `Infin8-AI/laya` to classify text or `Qwen/Qwen3-0.6B-GGUF` to generate it. Paste the model page URL or repository name. Check the estimated RAM and disk space, review the license, then choose **Install and test**. Only a successful test makes a new model available. Connect a server app in a separate step. No public hostname or manual key exchange is needed.
+
+See the [model guide](docs/MODELS.md) for supported formats, private requests, capacity, verification and recovery. The [standalone classifier](apps/server/assets/inference/laya/README.md) remains available under the advanced classification options.
 
 ## API and CLI
 
@@ -212,6 +226,31 @@ Candidate health probes and screenshot captures run in disposable containers on 
 The worker samples host capacity, managed-container aggregates, and each active project's production runtime at the configured metrics interval (15 seconds by default). It stores at most the configured retention window in SQLite; Docker inspection is restricted to Shelter-owned containers whose project and active-deployment labels match database state. Host and project observability endpoints are administrator-session-only and never receive the Docker socket.
 
 Runtime output is collected by the worker on that same interval, separately from immutable build/deployment logs. Shelter keeps at most 5,000 runtime lines per project and serves at most 500 lines at a time for the active deployment. Exact configured environment-variable values are redacted before persistence, but applications can still emit derived, encoded, reformatted, or otherwise sensitive data. Treat runtime logs as sensitive administrator data and do not describe the interval-based view as instantaneous streaming.
+
+### Web analytics
+
+Open **Project → Web analytics**, select a public production domain and choose **Set up web analytics**. Collection is off by default. Enable **Discover pages and sources** to populate the page and traffic source lists automatically. Set up to 12 conversion goals separately. Existing domains keep their previous collection settings until you opt in. Use stable public paths without personal information. No script, tracking cookie, browser storage, DNS change or application redeploy is required.
+
+| What to measure | Example rule | How to interpret a hit |
+| --- | --- | --- |
+| Confirmation page | `GET /success` with status `200` | Someone loaded the document. Refreshing or opening it directly also counts. |
+| Form submission | `POST /api/signup` with status `201` | The endpoint returned the chosen status. Select the code your application actually returns. |
+
+Use **Test rule** to try sample paths and status codes locally. During the first day the goals list shows whether a real hit has arrived. Page goals automatically appear in the page list. A qualifying request increments the page count once and the matching goal once. The trend chart groups pages without a dedicated counter under **Other pages**. Discovery lists them individually in a separate report. Exact paths are case-sensitive, accept an optional trailing slash and ignore the query string.
+
+The **Pages** and **Traffic sources** lists use hourly totals, including the current hour, for the selected period. Search for paths or select a referrer or UTM dimension. Referrers show the registered domain, same-domain requests, or direct/unknown traffic when a browser sends no referrer. UTM shares use requests carrying that tag. Discovery starts when enabled and can miss requests during interruptions. Its totals can differ from the chart. The previous-period comparison applies to the counter chart only.
+
+Avoid personal data and secrets in public paths and campaign names. Shelter masks common identifiers and private path segments, groups excess values and ignores arbitrary query fields. Filtering cannot detect every sensitive value. See the [security model](SECURITY.md#web-analytics) before enabling discovery.
+
+Select a goal to see its hits per 100 page requests on that domain. This is a request frequency. Multiple submissions can produce more than 100 hits per 100 page requests. The figure is hidden when there are no measured page requests or the goal was added partway through the measured period.
+
+The worker polls private Traefik counters about every 30 seconds. Select a page or goal to filter the chart. The 24-hour, 7-day and 30-day views include deployment and rollback markers. **Previous period** compares two fully measured, equal periods under unchanged settings, excluding the unfinished minute or hour from both. The normal view includes the partial interval. After an interruption or counter reset, some hits can be lost. Check the last measurement time and coverage before drawing conclusions.
+
+Only successful top-level document requests reaching Traefik with `Sec-Fetch-Dest: document` count as page requests. Marked prefetches, API routes and reserved infrastructure paths are excluded. CDN or browser cache hits, clients without that header and client-only route changes can be missed. Some bots, retries, direct visits and reloads can count. For a single-page app, prefer a POST goal if the confirmation screen never requests a document. Counts describe requests and cannot identify people, reconstruct sessions, attribute a sale or verify payment.
+
+Use the settings button to pause, resume or clear statistics. Enabling domain password protection pauses collection until you remove protection and explicitly resume. You can still clear past statistics while protected. Removing a page folds earlier counts into **Other pages** once no GET goal uses that path. Removing or changing a goal's method, path or response code discards its old goal counts. Renaming a goal keeps them. Clearing statistics retains the rules. Deleting the domain deletes its statistics and rules. The worker prunes minute totals after 48 hours, discovery totals after 30 days and hourly counter totals after 90 days.
+
+For an existing installation, back up persistent state and update the API, worker and Traefik together using the matching Compose file. The SQLite schema change is additive. Keep the existing worker control IP consistent across services and leave ports 9100 and 4318 unpublished. If collection is delayed, check worker health and the installed Compose configuration. To roll back, pause analytics first and restore the previous matching release and routing configuration using the normal recovery procedure. See the [security model](SECURITY.md#web-analytics) and [panel API](docs/API.md#web-analytics-in-the-administrator-panel).
 
 ## Installation
 
@@ -469,15 +508,19 @@ Provide a public HTTPS repository URL and branch. Embedded credentials, custom p
 
 Public URL sources are analyzed after the worker has cloned the repository. Use the GitHub App repository picker when framework and monorepo detection should be visible before the project is created.
 
-### ZIP or folder
+### Files, folders and ZIP archives
 
-Upload a ZIP archive or select a folder in the browser. Folder uploads are compressed locally and sent in chunks with progress feedback. Archives are validated against path traversal, absolute paths, links, device files, excessive expanded size, and suspicious compression ratios.
+Open **New project → Upload** and select **Files**, **Folder** or **ZIP**. No Git connection is required. The panel packages individual files and folders in your browser and sends the archive in chunks with progress feedback. Archives are validated against path traversal, absolute paths, links, device files, excessive expanded size and suspicious compression ratios.
 
-Shelter analyzes the selected ZIP or folder before the upload starts. Only safe relative paths, project manifests, explicit `.env.example`/`.env.sample` files, and a bounded set of supported text source files are inspected; generated trees such as `node_modules`, `.next`, `dist`, and `build` are ignored. Real `.env` contents are never read and repository code is never executed by the analyzer. When a later upload appears to target a different app, root, runtime, or port, Shelter warns without silently changing the saved project settings.
+- Use **Files** for a single document or multiple files at the project root. For example, select `index.html`, `style.css` and an image together. If the single HTML entry has another name, **Use as index.html** renames the uploaded copy. The original file on disk stays unchanged. Selecting one ZIP switches to archive mode.
+- Use **Folder** or **ZIP** when your site uses subfolders such as `images/` or your project has a configured root directory. For a prebuilt site, select the output folder containing `index.html`.
+- Upload only files intended for the project. Exclude credentials and private environment files. The individual file picker rejects private `.env` files. Keep secrets in **Environment variables**.
+
+Shelter analyzes the selected files, ZIP or folder before the upload starts. Only safe relative paths, project manifests, explicit `.env.example`/`.env.sample` files, and a bounded set of supported text source files are inspected; generated trees such as `node_modules`, `.next`, `dist`, and `build` are ignored. Real `.env` contents are never read and repository code is never executed by the analyzer. When a later upload appears to target a different app, root, runtime, or port, Shelter warns without silently changing the saved project settings.
 
 If an upload contains only safe public assets such as images, media, or documents and no application entry point, Shelter publishes it as file storage. Original paths are preserved, directory browsing and dotfiles stay private, and unknown paths return `404` instead of an SPA fallback.
 
-An upload project keeps its most recently accepted source archive. Use **Upload new source** from the project to replace it and trigger a new deployment without creating another project.
+An upload project keeps its most recently accepted source archive. Use **Upload new version** to replace the entire source and trigger a new deployment. Include all files the new version needs. A failed transfer can be retried from the same selection.
 
 ### Build detection
 
@@ -491,7 +534,7 @@ With **Detect automatically**, Shelter recognizes common projects from their fil
 | Node.js | `package.json` with start/build scripts | Node server |
 | Vite | Vite dependency or config | Static output |
 | Static site/export | HTML files or known output directory | Static web server |
-| File storage | Safe asset-only ZIP or folder upload without an app entry point | Direct static files with private directory listings |
+| File storage | Supported public documents, images or media without an app entry point | Direct static files with directory listings disabled |
 | Custom | `Dockerfile` | User-defined image |
 
 GitHub repositories are analyzed as soon as a repository and branch are selected. In a monorepo, Shelter lists the detected applications and applies the chosen root and preset only to fields that have not already been edited manually. Analysis is advisory and is validated again from the checked-out source before each build.
@@ -506,7 +549,7 @@ Production environment changes are rejected while any production deployment is q
 
 Variables are encrypted under `APP_SECRET` at rest. Saved values are not returned to the browser. The worker supplies them to automatic builds using a BuildKit secret and to running containers as environment variables.
 
-During GitHub, ZIP, and folder setup, Shelter detects bounded static references such as `process.env.KEY`, `import.meta.env.KEY`, Deno/Bun environment access, explicit example files, and common Zod/`createEnv` declarations. The setup separates required values from suggestions, server-only secrets from public client variables, and build-time from runtime use. High-confidence required values are requested before the first deployment, every finding links back to its source path and line, and a suspected false positive can be explicitly skipped. Dynamic lookups remain advisory and may need to be added manually.
+During GitHub and upload setup, Shelter detects bounded static references such as `process.env.KEY`, `import.meta.env.KEY`, Deno/Bun environment access, explicit example files, and common Zod/`createEnv` declarations. The setup separates required values from suggestions, server-only secrets from public client variables, and build-time from runtime use. High-confidence required values are requested before the first deployment, every finding links back to its source path and line, and a suspected false positive can be explicitly skipped. Dynamic lookups remain advisory and may need to be added manually.
 
 The project setup, production environment, and pull-request preview environment can also import pasted `.env` content. Parsing happens locally in the browser, supports comments, `export`, quoted values, and multiline quoted values, and never evaluates variable expansion or repository code. The import preview exposes key names only; matching form entries are replaced while unrelated variables remain unchanged. Nothing is persisted until the operator explicitly saves the surrounding form.
 
@@ -515,6 +558,14 @@ Builds run through Shelter's dedicated `docker-container` BuildKit builder rathe
 File-storage runtimes never receive project environment variables because they do not execute application code.
 
 `NEXT_PUBLIC_*` and similar variables are public by design and must not contain secrets. Trusted build code can still print or persist any value it receives; see [SECURITY.md](SECURITY.md#project-variables).
+
+### Application resources
+
+Project RAM and CPU controls display server capacity, current available memory,
+and the limits configured for other projects. Their sliders follow the calculated
+project budget instead of a fixed 6 GB endpoint; exact values remain editable.
+These are planning budgets rather than reservations. Keep enough capacity for the
+OS, Shelter, and builds, and deploy again to apply saved application limits.
 
 ### Domains
 
@@ -530,6 +581,12 @@ Before creating a record, Shelter checks:
 
 Each domain is routed through the same Cloudflare Tunnel to Traefik. A domain needs an active deployment before it can serve an application.
 
+Under **Project → Domains → Choose primary domain**, choose the main website address, check the source domains and save. For example, a request to `www.example.com/success?ref=mail` can redirect to `https://example.com/success?ref=mail`. The project and dashboard links prefer the primary address. A primary domain with no sources changes the preferred link only.
+
+Forwarding is optional and applies only to selected active hostnames in the same project. Other managed addresses are preselected for a new managed primary. Select customer domains explicitly. New domains stay independent. The change updates Traefik locally and requires no DNS change or project deployment. Use **Edit redirects** to switch destinations, remove individual redirects or select **No primary domain** to turn forwarding off. Change or clear the primary before deleting it. Unavailable destinations leave their forwarding addresses offline until the destination recovers or you change the configuration.
+
+Redirects are temporary so browsers can follow later changes. Traefik uses 302 for GET and 307 for other methods. Review the destination carefully because query parameters and submitted data can travel to it. Source password checks remain active. The primary enforces its own access policy. Certificate challenges keep their existing route. Web analytics pauses on forwarding addresses and retains previous counts. Enable analytics on the primary to measure requests arriving there. Resuming on a former forwarding address is manual.
+
 Existing MX and TXT records do not block a project domain, including an apex domain used for email. Shelter leaves these records untouched and creates only the proxied CNAME for the tunnel. Existing A, AAAA, CNAME, NS, and other DNS record types at the same hostname still block the availability check and are not overwritten.
 
 The **Access & visibility** section configures each hostname independently:
@@ -542,7 +599,7 @@ The **Access & visibility** section configures each hostname independently:
 ## Project lifecycle
 
 - **Edit settings:** source routing, build type, paths, port, health check, and auto-deploy.
-- **Replace source:** upload a new ZIP or folder for upload-backed projects.
+- **Replace source** with files, a ZIP archive or a folder for upload-backed projects.
 - **Redeploy:** fetch the latest configured Git branch or rebuild the current uploaded source.
 - **Rollback:** reactivate a previously successful deployment.
 - **Observe:** inspect active-container CPU and memory against project limits, network and block I/O, uptime, restarts, OOM and health state, bounded history, and near-live runtime output.
@@ -562,8 +619,8 @@ Open **Settings → Branding** to configure one identity for the whole installat
 The profile applies to the panel, login, browser metadata, web app manifest, public
 site-password pages, and newly generated GitHub App names. Existing GitHub App
 registrations are not renamed. Without a custom image, a custom platform name
-uses an initial instead of the default mascot. A newly installed browser app uses
-the current identity; already installed apps may retain cached icons or names.
+uses its initial. New installations use the same default symbol as shelter.host.
+Already installed browser apps may retain cached icons or names.
 
 Preview changes before saving. **Export saved profile** downloads a portable,
 versioned JSON file with embedded images and no credentials or project settings.
@@ -575,7 +632,7 @@ not supported. Imports cannot alter authentication, routing, or provider setting
 
 Concurrent edits fail with a conflict instead of overwriting another saved
 profile. **Restore defaults** restores the original identity after confirmation.
-An untouched saved legacy default follows the current neutral theme without rewriting stored settings. Custom identities and palettes keep their configured appearance.
+An untouched saved default follows the current theme without rewriting stored settings. Custom identities and palettes keep their configured appearance.
 
 Branding lives in the existing SQLite data volume and is included in normal
 backups. Technical identifiers, API paths, CLI/package names, Docker resources,
@@ -597,7 +654,7 @@ Start from `.env.example`. The most commonly changed settings are:
 | `BUILD_TIMEOUT_MINUTES` | `30` | Docker build timeout |
 | `GIT_TIMEOUT_MINUTES` | `10` | Git clone timeout |
 | `BUILD_CACHE_MAX_GB` | `8` | Dedicated BuildKit builder-cache target |
-| `BUILD_MEMORY` | `2g` | Dedicated BuildKit builder memory limit |
+| `BUILD_MEMORY` | `2g` | Dedicated BuildKit memory default and operator ceiling for panel choices |
 | `BUILD_MEMORY_SWAP` | `2g` | Dedicated BuildKit builder memory-plus-swap limit |
 | `BUILD_CPUS` | `1.0` | Dedicated BuildKit builder CPU limit |
 | `BUILD_PIDS_LIMIT` | `1024` | Dedicated BuildKit builder PID limit |
@@ -615,6 +672,22 @@ Start from `.env.example`. The most commonly changed settings are:
 
 The control subnet and fixed service IPs are also configurable. If the default `10.253.253.0/24` overlaps a VPS, VPN, or cloud network, change `CONTROL_SUBNET` and all four `*_CONTROL_IP` values together.
 
+**Settings → Builds** lets the administrator choose shared build RAM from 1 GB
+through 6 GB, up to the operator's `BUILD_MEMORY` ceiling. The server default
+preserves the configured value, including budgets outside those panel choices.
+The current administrator password is required, and deployments and project
+deletions must finish first. The worker applies the change before the next
+build, preserves the BuildKit cache, and confirms the applied limit in the
+panel. If resizing fails, the worker continues unrelated tasks and retries.
+A pending budget must be validated before a build proceeds. App memory and
+CPU limits are under **Project → Settings → Advanced settings**.
+
+To allow 6 GB, set `BUILD_MEMORY=6g` and `BUILD_MEMORY_SWAP=6g` in the VPS `.env`
+and recreate API and worker. Check available host RAM first. The swap variable
+remains the operator's total RAM-plus-swap budget; the panel only changes RAM.
+If the operator later reduces the ceiling below a saved choice, the worker
+uses the new server default. Panel changes persist across restarts and upgrades.
+
 Apply supported `.env` changes with:
 
 ```sh
@@ -625,7 +698,7 @@ Do not change `APP_SECRET` without a data migration. Existing Cloudflare tokens,
 
 ## Backup and restore
 
-A complete backup must keep these items together:
+Keep these control-plane items together for each backup
 
 - `.env`, especially the unchanged `APP_SECRET`,
 - the volume mounted at `/data`,
@@ -634,9 +707,17 @@ A complete backup must keep these items together:
 
 Together they contain control-plane credentials, source archives, project variables, previews, routes, and the connector token. Encrypt backups, restrict access, define retention, and test restores on an isolated host.
 
+Managed services also use separate Docker volumes. Before the control-plane
+backup, [create and verify a recovery point for each Supabase instance](docs/SUPABASE.md#backup-restore-and-archival).
+Its encrypted archive is included in the data volume. A consistent copy of the
+database files, Auth, functions and Storage objects requires this separate step.
+Stop writes until the final backup and cutover if you cannot tolerate data loss.
+Keep an independent copy of the recovery material. For [AI models](docs/MODELS.md#updates-and-recovery),
+keep the pinned files available or plan for a new download and test.
+
 ### Consistent backup
 
-Run only when no deployment is active:
+Wait for deployments, service changes and maintenance to finish first.
 
 ```sh
 docker pull alpine:3.22
@@ -681,7 +762,11 @@ docker compose up -d
 curl --fail http://127.0.0.1:7080/api/healthz
 ```
 
-Redeploy every project on a new VPS so application images and stable containers are recreated.
+On a new VPS, first verify the worker, routes and saved settings. Restore
+each missing database from its matching recovery point. Check a known row and
+a private file. Review model storage, start the required models and verify a
+prediction. Redeploy projects to recreate application images and containers,
+then test app connections before switching traffic.
 
 ## Update
 
@@ -914,13 +999,13 @@ A real end-to-end smoke test requires a disposable VPS, an active Cloudflare zon
 - one dedicated local BuildKit builder and cache per Shelter installation,
 - GitHub App support for private repositories, but no other private Git providers, SSH keys, or deploy tokens,
 - pull-request previews are GitHub-App only; there is no general branch-per-environment model,
-- no Shelter-managed persistent application volumes or database services,
+- no general persistent volumes for application containers. Managed Supabase data and private model weights use separate service volumes,
 - HTTP applications only; no TCP or UDP proxying,
 - domains must be active zones in the connected Cloudflare account,
 - no Cloudflare for SaaS custom hostnames for customer-owned accounts,
 - deployment switches avoid planned downtime, but a VPS, Docker daemon, Traefik, or storage failure can still interrupt service because there is no multi-node high availability,
 - one administrator and no user management,
-- no integrated complete-backup workflow in the panel.
+- the panel manages Supabase backups. The control plane still needs its own backup procedure.
 
 ## Community
 

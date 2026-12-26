@@ -26,6 +26,13 @@ function updateButton(html: string) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('panel update availability and progress', () => {
+  it('keeps shell commands in closed admin instructions when the updater is unavailable', () => {
+    const html = render({ updaterReady: false });
+    expect(html).toMatch(/<details class="[^"]+"><summary[^>]*>Befehle für Administratoren/);
+    expect(html).toContain('./ops/enable-panel-updates.sh');
+    expect(html).toContain('./ops/deploy-release.sh --tag v0.7.2');
+  });
+
   it('shows both versions, an actionable update and escaped provider notes in German', () => {
     const html = render();
     expect(html).toContain('0.7.1'); expect(html).toContain('0.7.2');

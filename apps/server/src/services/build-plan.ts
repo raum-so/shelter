@@ -579,12 +579,19 @@ function generateStaticDockerfile(
       ""
     ].join("\n"), { mode: 0o600 });
   } else {
+    // ZIPs often carry 0600 permissions. Keep the sources root-owned and grant
+    // nginx read access only to public web assets, never all private files.
+    const publicAssets = [
+      "html", "htm", "css", "js", "mjs", "wasm", "jpg", "jpeg", "png", "gif", "svg", "webp", "avif",
+      "ico", "woff", "woff2", "ttf", "otf", "pdf", "mp4", "webm", "wav", "mp3"
+    ].map((extension) => `-iname '*.${extension}'`).join(" -o ");
     fs.writeFileSync(dockerfilePath, [
       "FROM nginxinc/nginx-unprivileged:1.29-alpine",
       "USER root",
       `RUN echo ${nginxConfigBase64} | base64 -d > /etc/nginx/conf.d/default.conf`,
       `COPY . ${staticRoot}`,
-      "USER 101",
+      `RUN find /usr/share/nginx/html -type f ! -perm -004 \\( ${publicAssets} \\) -exec chgrp 101 {} + -exec chmod g+r {} +`,
+      "USER 101:101",
       "EXPOSE 8080",
       ""
     ].join("\n"), { mode: 0o600 });

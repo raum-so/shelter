@@ -1,20 +1,25 @@
+import { isWorkerOnline } from "../lib/worker-heartbeat.js";
 import { allowAgentRead, visibleProject, visibleProjects } from "../services/agent-read.js";
 import fs from "node:fs";
 import type { ExternalDomains } from "../services/external-domains.js";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import type { AppConfig } from "../config.js";
+import {queueReviewedRollback} from "../services/rollback-review.js";
+import { assertInferenceCapacity } from "../services/inference-capacity.js";
+import { projectResources } from "../services/project-resources.js";
+import { parseDockerMemoryBytes, type AppConfig } from "../config.js";
 import type { Database } from "../lib/database.js";
 import { presentDeployment, presentProject } from "../lib/presenters.js";
 import { badRequest, conflict, HttpError, notFound } from "../lib/errors.js";
 import { decryptString, encryptString, hashPassword, newId, normalizeHostname, toSlug, validEnvironmentKey } from "../lib/security.js";
 import { isValidStaticBasePath, STATIC_BASE_PATH_ERROR } from "../lib/static-base-path.js";
 import type { DeploymentRow, ProjectRow } from "../types/models.js";
-import { requireScopedAuth, requireScopedMutation, requireSessionMutationAuth } from "../services/auth.js";
+import { requireScopedAuth, requireScopedMutation, requireSessionAuth, requireSessionMutationAuth, sessionAuthentication } from "../services/auth.js";
 import type { CloudflareService } from "../services/cloudflare.js";
 import type { ProjectDeletionService } from "../services/project-deletion.js";
 import { MAX_PROJECT_PREVIEW_BYTES, projectPreviewImagePath, projectPreviewState } from "../services/project-preview.js";
 import { panelHostnames } from "../services/panel-domains.js";
+import { forwardingInput, setDomainForwarding } from "../services/domain-forwarding.js";
 import { reconcileRouting } from "../services/routing.js";
 import type { UploadService } from "../services/uploads.js";
 import type { GitHubService } from "../services/github.js";
@@ -33,17 +38,17 @@ const RelativePath = z.string().min(1).max(240).refine((value) => {
 const reservedEnvironmentKeys = new Set(["PORT", "HOSTNAME", "NODE_ENV"]);
 const MAX_ENVIRONMENT_BYTES = 256 * 1024;
 const StaticBasePath = z.union([z.string(), z.null()]).refine(isValidStaticBasePath, STATIC_BASE_PATH_ERROR);
-const MemoryLimit = z.string().trim().regex(/^\d+(?:\.\d+)?[bkmgBKMG]?$/).refine((value) => {
+const MemoryLimit = z.string().trim().max(64).regex(/^\d+(?:\.\d+)?[bkmgBKMG]?$/).refine((value) => {
   const unit = value.at(-1)?.toLowerCase();
   const number = Number(unit && /[bkmg]/.test(unit) ? value.slice(0, -1) : value);
   const multiplier = unit === "g" ? 1024 ** 3 : unit === "m" ? 1024 ** 2 : unit === "k" ? 1024 : 1;
   const bytes = number * multiplier;
-  return Number.isFinite(bytes) && bytes >= 64 * 1024 ** 2 && bytes <= 64 * 1024 ** 3;
-}, "Arbeitsspeicher-Limit muss zwischen 64 MiB und 64 GiB liegen");
-const CpuLimit = z.string().trim().regex(/^\d+(?:\.\d+)?$/).refine((value) => {
+  return Number.isFinite(bytes) && bytes >= 64 * 1024 ** 2 && Number.isSafeInteger(Math.ceil(bytes));
+}, "Arbeitsspeicher-Limit muss mindestens 64 MiB betragen und endlich sein");
+const CpuLimit = z.string().trim().max(64).regex(/^\d+(?:\.\d+)?$/).refine((value) => {
   const number = Number(value);
-  return Number.isFinite(number) && number >= 0.1 && number <= 64;
-}, "CPU-Limit muss zwischen 0.1 und 64 liegen");
+  return Number.isFinite(number) && number >= 0.1 && number <= 1_000_000;
+}, "CPU-Limit muss mindestens 0.1 betragen und endlich sein");
 
 function presentApiProject(config: AppConfig, ...args: Parameters<typeof presentProject>): ReturnType<typeof presentProject> {
   const project = presentProject(...args);
@@ -122,6 +127,7 @@ const GitHubLinkSchema = z.object({
 }).strict();
 
 const UploadProjectSchema = CommonProjectSchema.extend({
+  runtimeProfile: z.literal("inference-cpu").optional(),
   uploadId: z.string().min(1),
   sourceLabel: z.string().max(255).optional()
 });
@@ -354,6 +360,16 @@ export function createGitProject(config: AppConfig, database: Database, body: un
   return { project, deployment };
 }
 
+export function applyDomainForwarding(config:AppConfig, database:Database, projectId:string, body:unknown) {
+  const input = forwardingInput.parse(body);
+  return database.sqlite.transaction(() => {
+    const project = mutableProject(database, projectId);
+    setDomainForwarding(database, project.id, input);
+    reconcileRouting(config, database);
+    return {ok:true};
+  }).immediate();
+}
+
 export function deployCurrent(database: Database, projectId: string, body: unknown) {
   const input = DeployProjectSchema.parse(body);
   const queueCurrentSource = database.sqlite.transaction(() => {
@@ -505,6 +521,9 @@ export async function removeProjectDomain(
   if (claimed.kind === "not_found") {
     throw new HttpError(404, "NOT_FOUND", "Domain nicht gefunden");
   }
+  if (claimed.kind === "primary_domain") {
+    throw conflict("Wähle zuerst eine andere Hauptdomain oder deaktiviere die Weiterleitung", "PRIMARY_DOMAIN_IN_USE");
+  }
   if (claimed.kind === "domain_pending") {
     throw new HttpError(409, "DOMAIN_MUTATION_ACTIVE", "Die Domain wird gerade verändert");
   }
@@ -528,6 +547,103 @@ export async function removeProjectDomain(
   return { ok: true };
 }
 
+type UploadReceipt = (project: ProjectRow, deployment: DeploymentRow) => void;
+
+export async function publishUpload(config:AppConfig,database:Database,uploads:UploadService,body:unknown, receipt?:UploadReceipt) {
+    const input = UploadProjectSchema.parse(body);
+    assertStaticBasePathCompatible(input.staticBasePath, input.buildType);
+    const candidateUpload = uploads.consume(input.uploadId);
+    const sourceAnalysis = await analyzeUploadedSource(candidateUpload.archive_path!);
+    const createUploadedProject = database.sqlite.transaction(() => {
+      // Keep consuming the upload and creating its project in one database
+      // transaction so cleanup cannot remove the archive in between.
+      const upload = uploads.consume(input.uploadId);
+      const attached = database.sqlite.prepare("SELECT id FROM projects WHERE source_archive = ? LIMIT 1")
+        .get(upload.archive_path) as { id: string } | undefined;
+      if (attached) throw conflict("Dieser Upload ist bereits einem Projekt zugeordnet", "UPLOAD_ALREADY_ATTACHED");
+      const project = buildProject(config, database, input, {
+        source_type: "upload",
+        repository_url: null,
+        repository_branch: null,
+        source_archive: upload.archive_path,
+        source_analysis_json: sourceAnalysis ? JSON.stringify(sourceAnalysis) : null
+      });
+      if (input.runtimeProfile) {
+        assertInferenceCapacity(config, database);
+        project.memory_limit = "4g";
+        project.cpu_limit = "2";
+      }
+      const environment = initialEnvironmentRows(config, project.id, input.environment);
+      database.createProject(project);
+      if (environment.length > 0) database.replaceEnvironment(project.id, environment);
+      const deployment=queueDeployment(database,project,input.uploadId);
+      receipt?.(project,deployment);
+      return {project,deployment};
+    });
+    return createUploadedProject.immediate();
+}
+
+export async function replaceUploadedSource(database:Database,uploads:UploadService,projectId:string,body:unknown, receipt?:UploadReceipt,check?:()=>void) {
+    const input = ReplaceUploadSourceSchema.parse(body);
+    const candidateUpload = uploads.consume(input.uploadId);
+    const sourceAnalysis = await analyzeUploadedSource(candidateUpload.archive_path!);
+    const replaceSource = database.sqlite.transaction(() => {
+      check?.();
+      const project = mutableProject(database, projectId);
+      if (project.source_type !== "upload") {
+        throw badRequest("Quelldateien können nur bei direkt hochgeladenen Projekten ersetzt werden", "SOURCE_TYPE_MISMATCH");
+      }
+
+      const staticBasePath = input.staticBasePath === undefined ? project.static_base_path : input.staticBasePath;
+      assertStaticBasePathCompatible(staticBasePath, project.build_type);
+      const upload = uploads.consume(input.uploadId);
+      const existingDeployment = project.source_archive === upload.archive_path && project.static_base_path === staticBasePath
+        ? database.findDeploymentBySourceSnapshot(project.id, input.uploadId, staticBasePath)
+        : undefined;
+      if (existingDeployment) return { project, deployment: existingDeployment };
+
+      if (database.listDeployments(project.id, 20).some((deployment) => ["queued", "preparing", "building", "checking", "switching"].includes(deployment.status))) {
+        throw conflict("Für dieses Projekt läuft bereits ein Deployment", "DEPLOYMENT_ACTIVE");
+      }
+
+      const attached = database.sqlite.prepare("SELECT id FROM projects WHERE source_archive = ? AND id != ? LIMIT 1")
+        .get(upload.archive_path, project.id) as { id: string } | undefined;
+      if (attached) throw conflict("Dieser Upload ist bereits einem anderen Projekt zugeordnet", "UPLOAD_ALREADY_ATTACHED");
+
+      const updated = database.updateProject(project.id, {
+        source_archive: upload.archive_path,
+        static_base_path: staticBasePath,
+        source_analysis_json: sourceAnalysis ? JSON.stringify(sourceAnalysis) : null
+      });
+      if (!updated) {
+        mutableProject(database, project.id);
+        throw conflict("Projektstatus hat sich während der Änderung geändert", "PROJECT_MUTATION_CONFLICT");
+      }
+      const deployment = queueDeployment(database, updated, input.uploadId, true);
+      receipt?.(updated,deployment);
+      return { project: updated, deployment };
+    });
+
+    return replaceSource.immediate();
+}
+
+// Pins are private panel preferences. They do not change a project's timestamp or permissions.
+const pinsKey = (userId: string) => `workspace.pins.${userId}`;
+
+function projectPins(database: Database, userId: string, projects: ProjectRow[]): string[] {
+  const raw = database.getSetting(pinsKey(userId));
+  if (!raw) return [];
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(value)) return [];
+  const visible = new Set(projects.map(project => project.id));
+  return [...new Set(value.filter((id): id is string => typeof id === "string" && visible.has(id)))];
+}
+
 export function registerProjectRoutes(
   app: FastifyInstance,
   config: AppConfig,
@@ -540,7 +656,7 @@ export function registerProjectRoutes(
 ): void {
   database.recoverPendingDomains();
 
-  app.get("/api/overview", { preHandler: requireScopedAuth("projects:read") }, async (_request, reply) => {
+  app.get("/api/overview", { preHandler: requireScopedAuth("projects:read") }, async (request, reply) => {
     reply.header("cache-control", "no-store");
     const cloudflareState = cloudflare.state();
     const projects = database.listProjects();
@@ -551,8 +667,9 @@ export function registerProjectRoutes(
       if (!latestByProject.has(deployment.project_id)) latestByProject.set(deployment.project_id, deployment);
     }
     const heartbeat = database.getSetting("worker.heartbeat");
-    const workerOnline = heartbeat ? Date.now() - new Date(heartbeat).getTime() < 15_000 : false;
+    const workerOnline = isWorkerOnline(heartbeat);
     return {
+      ...(request.auth?.kind === "session" ? { pinnedProjectIds: projectPins(database, request.auth.user.id, projects) } : {}),
       stats: {
         projects: projects.length,
         deployments: deployments.length,
@@ -626,6 +743,30 @@ export function registerProjectRoutes(
     };
   });
 
+  app.put<{ Params: { id: string }; Body: unknown }>("/api/projects/:id/pin", {
+    preHandler: requireSessionMutationAuth, bodyLimit: 1024
+  }, async (request, reply) => {
+    const { user } = sessionAuthentication(request);
+    const { pinned } = z.object({ pinned: z.boolean() }).strict().parse(request.body);
+    reply.header("cache-control", "no-store");
+    return database.sqlite.transaction(() => {
+      const projects = database.listProjects();
+      const id = request.params.id;
+      if (!projects.some(project => project.id === id)) throw notFound("Projekt nicht gefunden");
+      const ids = projectPins(database, user.id, projects);
+      if (ids.includes(id) === pinned) return { pinnedProjectIds: ids };
+      const pinnedProjectIds = pinned ? [id, ...ids] : ids.filter(existing => existing !== id);
+      if (pinnedProjectIds.length) database.setSetting(pinsKey(user.id), JSON.stringify(pinnedProjectIds));
+      else database.deleteSetting(pinsKey(user.id));
+      return { pinnedProjectIds };
+    }).immediate();
+  });
+
+  app.get<{ Params: { id: string } }>("/api/projects/:id/resources", { preHandler: requireSessionAuth }, async (request, reply) => {
+    reply.header("cache-control", "no-store");
+    return projectResources(config, database, mutableProject(database, request.params.id));
+  });
+
   app.get<{ Params: { id: string } }>("/api/projects/:id/preview", { preHandler: requireScopedAuth("projects:read") }, async (request, reply) => {
     const project = database.getProject(request.params.id);
     if (!project) return reply.code(404).send({ error: "Projekt nicht gefunden", code: "NOT_FOUND" });
@@ -693,72 +834,16 @@ export function registerProjectRoutes(
 
   app.post<{ Body: unknown }>("/api/projects/upload", { preHandler: requireScopedMutation("uploads:write") }, async (request, reply) => {
     const input = UploadProjectSchema.parse(request.body);
-    assertStaticBasePathCompatible(input.staticBasePath, input.buildType);
-    const candidateUpload = uploads.consume(input.uploadId);
-    const sourceAnalysis = await analyzeUploadedSource(candidateUpload.archive_path!);
-    const createUploadedProject = database.sqlite.transaction(() => {
-      // Keep consuming the upload and creating its project in one database
-      // transaction so cleanup cannot remove the archive in between.
-      const upload = uploads.consume(input.uploadId);
-      const attached = database.sqlite.prepare("SELECT id FROM projects WHERE source_archive = ? LIMIT 1")
-        .get(upload.archive_path) as { id: string } | undefined;
-      if (attached) throw conflict("Dieser Upload ist bereits einem Projekt zugeordnet", "UPLOAD_ALREADY_ATTACHED");
-      const project = buildProject(config, database, input, {
-        source_type: "upload",
-        repository_url: null,
-        repository_branch: null,
-        source_archive: upload.archive_path,
-        source_analysis_json: sourceAnalysis ? JSON.stringify(sourceAnalysis) : null
-      });
-      const environment = initialEnvironmentRows(config, project.id, input.environment);
-      database.createProject(project);
-      if (environment.length > 0) database.replaceEnvironment(project.id, environment);
-      return { project, deployment: queueDeployment(database, project, input.uploadId) };
-    });
-    const { project, deployment } = createUploadedProject.immediate();
+    if (input.runtimeProfile) {
+      if (request.auth?.kind !== "session") throw new HttpError(403, "SESSION_REQUIRED", "Browser session required");
+      if (input.buildType !== "dockerfile") throw badRequest("Dockerfile required", "INVALID_RUNTIME_PROFILE");
+    }
+    const {project,deployment} = await publishUpload(config,database,uploads,input);
     await reply.code(201).send({ project: presentApiProject(config, project, [], [deployment]), deployment: presentDeployment(deployment) });
   });
 
   app.put<{ Params: { id: string }; Body: unknown }>("/api/projects/:id/source", { preHandler: requireScopedMutation("uploads:write") }, async (request, reply) => {
-    const input = ReplaceUploadSourceSchema.parse(request.body);
-    const candidateUpload = uploads.consume(input.uploadId);
-    const sourceAnalysis = await analyzeUploadedSource(candidateUpload.archive_path!);
-    const replaceSource = database.sqlite.transaction(() => {
-      const project = mutableProject(database, request.params.id);
-      if (project.source_type !== "upload") {
-        throw badRequest("Quelldateien können nur bei direkt hochgeladenen Projekten ersetzt werden", "SOURCE_TYPE_MISMATCH");
-      }
-
-      const staticBasePath = input.staticBasePath === undefined ? project.static_base_path : input.staticBasePath;
-      assertStaticBasePathCompatible(staticBasePath, project.build_type);
-      const upload = uploads.consume(input.uploadId);
-      const existingDeployment = project.source_archive === upload.archive_path && project.static_base_path === staticBasePath
-        ? database.findDeploymentBySourceSnapshot(project.id, input.uploadId, staticBasePath)
-        : undefined;
-      if (existingDeployment) return { project, deployment: existingDeployment };
-
-      if (database.listDeployments(project.id, 20).some((deployment) => ["queued", "preparing", "building", "checking", "switching"].includes(deployment.status))) {
-        throw conflict("Für dieses Projekt läuft bereits ein Deployment", "DEPLOYMENT_ACTIVE");
-      }
-
-      const attached = database.sqlite.prepare("SELECT id FROM projects WHERE source_archive = ? AND id != ? LIMIT 1")
-        .get(upload.archive_path, project.id) as { id: string } | undefined;
-      if (attached) throw conflict("Dieser Upload ist bereits einem anderen Projekt zugeordnet", "UPLOAD_ALREADY_ATTACHED");
-
-      const updated = database.updateProject(project.id, {
-        source_archive: upload.archive_path,
-        static_base_path: staticBasePath,
-        source_analysis_json: sourceAnalysis ? JSON.stringify(sourceAnalysis) : null
-      });
-      if (!updated) {
-        mutableProject(database, project.id);
-        throw conflict("Projektstatus hat sich während der Änderung geändert", "PROJECT_MUTATION_CONFLICT");
-      }
-      const deployment = queueDeployment(database, updated, input.uploadId, true);
-      return { project: updated, deployment };
-    });
-
-    const result = replaceSource.immediate();
+    const result=await replaceUploadedSource(database,uploads,request.params.id,request.body);
     await reply.code(202).send({
       project: presentApiProject(config,
         result.project,
@@ -808,6 +893,16 @@ export function registerProjectRoutes(
     );
     const changesDeploymentConfiguration = Object.keys(input).some((key) => key !== "name");
     if (changesDeploymentConfiguration) assertNoActiveDeployment(database, current.id);
+    const resourceCapacity = projectResources(config, database, current).capacity;
+    const memory = input.memoryLimit === undefined ? null : parseDockerMemoryBytes(input.memoryLimit);
+    const cpu = input.cpuLimit === undefined ? null : Number(input.cpuLimit);
+    // Preserve existing installations and permit reductions even after a VPS downsizing.
+    const memoryCeiling = resourceCapacity?.memory.totalBytes ?? 64 * 1024 ** 3;
+    const cpuCeiling = resourceCapacity?.cpu.totalCores ?? 64;
+    if ((memory !== null && memory > Math.max(memoryCeiling, parseDockerMemoryBytes(current.memory_limit)))
+      || (cpu !== null && cpu > Math.max(cpuCeiling, Number(current.cpu_limit)))) {
+      throw badRequest("Resource limit exceeds the server capacity", resourceCapacity ? "PROJECT_RESOURCE_CAPACITY_EXCEEDED" : "PROJECT_RESOURCE_CAPACITY_UNAVAILABLE");
+    }
     const updates: Parameters<Database["updateProject"]>[1] = {};
     if (input.name !== undefined) updates.name = input.name;
     if (input.repositoryUrl !== undefined) updates.repository_url = input.repositoryUrl;
@@ -938,8 +1033,8 @@ export function registerProjectRoutes(
 
   app.post<{ Params: { id: string }; Body: unknown }>("/api/projects/:id/rollback", { preHandler: requireScopedMutation("deployments:write") }, async (request, reply) => {
     const project = mutableProject(database, request.params.id);
-    const input = z.object({ deploymentId: z.string() }).parse(request.body);
-    const result = database.queueRollbackDeployment(input.deploymentId, project.id);
+    const input = z.object({ deploymentId: z.string(),revision:z.string().regex(/^[a-f0-9]{64}$/).optional() }).parse(request.body);
+    const result = queueReviewedRollback(database,project.id,input.deploymentId,input.revision);
     if (result.kind === "invalid_target") {
       return reply.code(400).send({ error: "Deployment ist nicht für einen Rollback verfügbar", code: "INVALID_ROLLBACK" });
     }
@@ -954,6 +1049,15 @@ export function registerProjectRoutes(
 
   app.put<{ Params: { id: string }; Body: unknown }>("/api/projects/:id/environment", { preHandler: requireScopedMutation("environment:write") }, async (request, reply) => {
     return replaceProductionEnvironment(config, database, request.params.id, request.body);
+  });
+
+  app.put<{ Params: { id: string } }>("/api/projects/:id/domain-forwarding", {
+    preHandler: requireSessionMutationAuth,
+    bodyLimit: 256 * 1024,
+    config: { rateLimit: { max: 20, timeWindow: "1 minute" } }
+  }, async (request, reply) => {
+    reply.header("cache-control", "no-store");
+    return applyDomainForwarding(config,database,request.params.id,request.body);
   });
 
   app.post<{ Params: { id: string }; Body: unknown }>("/api/projects/:id/domains", { preHandler: requireScopedMutation("domains:write") }, async (request, reply) => {

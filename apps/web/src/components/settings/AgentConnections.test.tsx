@@ -30,6 +30,7 @@ function panel(pair = true, tokens: ApiTokenSummary[] = [], initialPath?: string
   clients.push(client);
   client.setQueryData(['api-tokens'], tokens);
   client.setQueryData(['projects'], [{ id: projectId, name: 'Site' }, { id: 'prj_other', name: 'Other' }]);
+  client.setQueryData(['models'], {models:[{id:'mdl_qa',desired:{repository:'example/tiny'}}]});
   client.setQueryData(['supabase-instances'], { instances: [{ id: 'sb_sample', name: 'Sample DB' }] });
   vi.spyOn(api, 'apiTokens').mockResolvedValue(tokens);
   const grant = vi.spyOn(api, 'grantAgent').mockResolvedValue({ apiToken: agent });
@@ -46,6 +47,15 @@ function panel(pair = true, tokens: ApiTokenSummary[] = [], initialPath?: string
   return { user, grant, reveal, revoke, click };
 }
 
+it('opens the installation instructions from search without starting authorization', async () => {
+  const { grant } = panel(false, [], '/settings/api#codex');
+  const summary = screen.getByText('Install the Codex plugin');
+  expect(summary.closest('details')?.open).toBe(true);
+  expect(screen.getByRole('link', { name: 'Download plugin' })).toBeDefined();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(grant).not.toHaveBeenCalled();
+});
+
 it('copies only the two installation commands and links the local marketplace download', async () => {
   const { user, click } = panel(false);
   await user.click(screen.getByText('Install the Codex plugin'));
@@ -58,6 +68,8 @@ it('opens browser consent directly and reviews both future access grants indepen
   const requestId = 'oauth_' + '1'.repeat(32);
   const { user, click, grant } = panel(false, [], '/settings/api?agent=oauth&request=' + requestId);
   expect(screen.queryByLabelText('Pairing code')).toBeNull();
+  expect(screen.queryByText(/Step 2 of 3/)).toBeNull();
+  expect(screen.getByText('Connect Codex')).toBeDefined();
   const projects = screen.getByRole('checkbox', { name: 'All current and future projects' });
   const databases = screen.getByRole('checkbox', { name: 'All current and future databases' });
   expect(projects.getAttribute('aria-checked')).toBe('false');
@@ -110,6 +122,42 @@ it('clears expired codes and shows a retry path without revealing a bearer', asy
   expect(await screen.findByText(/Invalid or expired code/)).toBeDefined();
   expect((screen.getByLabelText('Pairing code') as HTMLInputElement).value).toBe('');
   expect(reveal).not.toHaveBeenCalled();
+});
+
+it('offers scoped service profiles and removes model access when changing profile', async()=>{
+  const {user,click}=panel();
+  await user.selectOptions(screen.getByLabelText('Connection method'),'manual');
+  await click('Continue');
+  await user.click(screen.getByText('Customize permissions'));
+  const profile=screen.getByLabelText('Permissions');
+  const enabled=(name:string)=>screen.getByRole('checkbox',{name}).getAttribute('aria-checked')==='true';
+  await user.selectOptions(profile,'models');
+  expect(screen.getByRole('group',{name:'AI models'})).toBeDefined();
+  await user.click(screen.getByRole('checkbox',{name:/example\/tiny/}));
+  for (const name of ['Deploy to production','Check, install and stop models','Connect models to apps','Run model examples']) expect(enabled(name)).toBe(true);
+  for (const name of ['Delete projects','Delete models','Restore databases','Set variables']) expect(enabled(name)).toBe(false);
+  await user.selectOptions(profile,'database');
+  expect(screen.queryByRole('checkbox',{name:/example\/tiny/})).toBeNull();
+  expect(screen.getByRole('button',{name:'Continue'}).hasAttribute('disabled')).toBe(true);
+  for (const name of ['Deploy to production','Set variables','Manage databases and backups']) expect(enabled(name)).toBe(true);
+  for(const name of ['Manage domains and DNS','Restore databases','Copy backups to saved external storage','Run model examples','Delete projects']) expect(enabled(name)).toBe(false);
+  await user.selectOptions(profile,'observer');
+  expect(enabled('Deploy to production')).toBe(false);
+});
+it('keeps copying an archive separate from restoring or configuring databases', async () => {
+  const { user, click } = panel();
+  await user.selectOptions(screen.getByLabelText('Connection method'), 'manual');
+  await click('Continue');
+  await user.click(screen.getByRole('checkbox', {name:/Sample DB/}));
+  await user.click(screen.getByText('Customize permissions'));
+  const copy=screen.getByRole('checkbox',{name:'Copy backups to saved external storage'});
+  const database=screen.getByRole('checkbox',{name:'Manage databases and backups'});
+  expect(copy.getAttribute('aria-checked')).toBe('false');
+  await user.click(copy);
+  expect(database.getAttribute('aria-checked')).toBe('true');
+  expect(screen.getByRole('checkbox',{name:'Restore databases'}).getAttribute('aria-checked')).toBe('false');
+  await user.click(database);
+  expect(copy.getAttribute('aria-checked')).toBe('false');
 });
 
 it('requires explicit restore permission and reveals a manual token only once', async () => {

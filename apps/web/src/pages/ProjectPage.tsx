@@ -1,10 +1,15 @@
+import { SectionTabs } from '@/components/SectionTabs';
+import { ProjectPin } from '@/components/ProjectPin';
+import { ProjectMark } from '@/components/ProjectMark';
+import { ProjectModel } from "@/components/services/ProjectModel";
+import { useModels } from "@/components/services/ModelList";
+import { ProjectDatabase } from "@/components/services/ProjectDatabase";
 import { SupabaseConnections } from "@/components/services/SupabaseConnections";
 import { ExternalCustomerDomains } from "../components/ExternalDomains";
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { motion } from 'motion/react';
 import {
   AlertTriangle,
-  Activity,
   ArrowLeft,
   Box,
   CheckCircle2,
@@ -13,6 +18,8 @@ import {
   Clock3,
   Copy,
   ExternalLink,
+  GitBranch,
+  GitCommitHorizontal,
   Globe2,
   KeyRound,
   LoaderCircle,
@@ -30,10 +37,14 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner';
 import { api } from '../api/client';
 import { NavigationGuard } from '../components/NavigationGuard';
+import { CpuLimitControl, MemoryLimitControl } from '../components/ResourceLimitControl';
+import { formatMemoryLimit, memoryLimitBytes } from '../utils/resource-limits';
+import { FieldGroup } from '../components/ui/field';
 import { ProjectGitHubConnection } from '../components/ProjectGitHubConnection';
 import { ProjectPullRequestPreviews } from '../components/ProjectPullRequestPreviews';
 import { ProjectPreviewCard } from '../components/ProjectPreviewCard';
 import { ProjectObservabilityTab } from '../components/ProjectObservabilityTab';
+import { ProjectAnalyticsTab } from '../components/analytics/ProjectAnalyticsTab';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { EnvironmentImportDialog } from '../components/EnvironmentImportDialog';
 import { StaticBasePathControl } from '../components/StaticBasePathControl';
@@ -75,7 +86,7 @@ import {
 import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
 import { RadioGroup, RadioGroupItem } from '../components/ui/radio-group';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs';
+import { Tabs, TabsContent } from '../components/ui/tabs';
 import type { Domain, EnvironmentVariable, Project } from '../types';
 import { formatDate, formatDuration, formatRelative } from '../utils/format';
 import {
@@ -92,12 +103,14 @@ import {
   projectRuntimeKind,
   usesManagedFileStorageRuntime,
 } from '../utils/project-runtime';
+import { cn } from '@/lib/utils';
 import { BRAND_NAME } from '../lib/brand';
 import { localize, useI18n } from '@/i18n';
 
 type ProjectTab =
   | 'overview'
   | 'observability'
+  | 'analytics'
   | 'deployments'
   | 'previews'
   | 'domains'
@@ -123,6 +136,7 @@ interface ProjectSettingsDraft {
 const projectTabs: ProjectTab[] = [
   'overview',
   'observability',
+  'analytics',
   'deployments',
   'previews',
   'domains',
@@ -197,15 +211,12 @@ function repositoryUrlError(value: string) {
   }
 }
 
-function memoryLimitError(value: string) {
+function memoryLimitError(value: string, maximum = 64 * 1024 ** 3) {
   const normalized = value.trim();
   if (!/^\d+(?:\.\d+)?[bkmgBKMG]?$/.test(normalized)) return localize('Example: 512m or 2g.', 'Beispiel: 512m oder 2g.');
-  const unit = normalized.at(-1)?.toLowerCase();
-  const number = Number(unit && /[bkmg]/.test(unit) ? normalized.slice(0, -1) : normalized);
-  const multiplier = unit === 'g' ? 1024 ** 3 : unit === 'm' ? 1024 ** 2 : unit === 'k' ? 1024 : 1;
-  const bytes = number * multiplier;
-  return bytes < 64 * 1024 ** 2 || bytes > 64 * 1024 ** 3
-    ? localize('Allowed range: 64 MiB to 64 GiB.', 'Erlaubt sind 64 MiB bis 64 GiB.')
+  const bytes = memoryLimitBytes(normalized) ?? 0;
+  return bytes < 64 * 1024 ** 2 || bytes > maximum
+    ? localize('Use at least 64 MB and stay within the server capacity.', 'Verwende mindestens 64 MB und bleibe innerhalb der Serverkapazität.')
     : undefined;
 }
 
@@ -245,32 +256,13 @@ function unavailabilityTitle(reason?: string) {
   return localize('Hostname is already in use', 'Hostname ist bereits belegt');
 }
 
-function SectionHeading({
-  eyebrow,
-  title,
-  description,
-  action,
-}: {
-  eyebrow: string;
-  title: string;
-  description?: React.ReactNode;
-  action?: React.ReactNode;
-}) {
-  return (
-    <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-      <div>
-        <span className="text-sm font-medium text-muted-foreground">{eyebrow}</span>
-        <h2 className="mt-1 text-xl font-semibold tracking-tight">{title}</h2>
-        {description && <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-muted-foreground">{description}</p>}
-      </div>
-      {action && <div className="shrink-0">{action}</div>}
-    </div>
-  );
+export function ProjectPage() {
+  const { id = '' } = useParams();
+  return <ProjectWorkspace key={id} id={id} />;
 }
 
-export function ProjectPage() {
+function ProjectWorkspace({ id }: { id: string }) {
   const { t, locale } = useI18n();
-  const { id = '' } = useParams();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -314,12 +306,11 @@ export function ProjectPage() {
     if (tab === 'overview') next.delete('tab');
     else next.set('tab', tab);
     setSearchParams(next, { replace });
+    // Tab presses already have focus. For links inside a panel, restore focus
+    // to the chosen tab without moving the page as users switch sections.
     window.requestAnimationFrame(() => {
-      const tabRoot = document.getElementById('project-tabs');
-      const activeTrigger = tabRoot?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
-      tabRoot?.scrollIntoView({ block: 'start', behavior: 'smooth' });
-      activeTrigger?.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' });
-      activeTrigger?.focus({ preventScroll: true });
+      const current = document.querySelector<HTMLElement>('#project-tabs [role="tab"][aria-selected="true"]');
+      if (current && current !== document.activeElement) current.focus();
     });
   }, [searchParams, setSearchParams]);
 
@@ -338,6 +329,15 @@ export function ProjectPage() {
     },
   });
   const project = projectQuery.data;
+  const [advancedSettings, setAdvancedSettings] = useState(false);
+  const resourcesQuery = useQuery({ queryKey: ['project-resources', id], queryFn: () => api.projectResources(id), enabled: Boolean(id) && activeTab === 'settings' && advancedSettings, refetchInterval: 15_000 });
+  const capacity = resourcesQuery.data?.capacity;
+  const maximumMemory = Math.max(memoryLimitBytes(project?.memoryLimit ?? '1g') ?? 0, capacity?.memory.totalBytes ?? 64 * 1024 ** 3);
+  const maximumCpu = Math.max(Number(project?.cpuLimit ?? '1'), capacity?.cpu.totalCores ?? 64);
+  const memoryBudget = capacity ? Math.floor(capacity.memory.maximumBytes / 1024 ** 2) : undefined;
+  const cpuBudget = capacity ? Math.floor(capacity.cpu.maximumCores * 100) / 100 : undefined;
+  const memoryCopy = (bytes: number) => formatMemoryLimit(`${bytes}b`, locale);
+
   const deletionFailed = project?.status === 'deletion_failed' || project?.deletionStatus === 'failed';
   const deployments = project?.deployments ?? [];
   const latestDeployment = project?.currentDeployment ?? deployments[0];
@@ -351,6 +351,8 @@ export function ProjectPage() {
   );
   const settingsSupportsStaticBasePath = settings.buildType !== 'node' && settings.buildType !== 'dockerfile';
   const fileStorage = Boolean(project && isFileStorageProject(project));
+  const models = useModels(!!project && !fileStorage && !deletionFailed && (activeTab === 'overview' || activeTab === 'settings'));
+  const boundModel = models.data?.models?.find(model => model.bindings.some(binding => binding.projectId === id));
   const managedFileStorageRuntime = project
     ? usesManagedFileStorageRuntime(project, settings.buildType)
     : false;
@@ -383,16 +385,6 @@ export function ProjectPage() {
   }, [project, t]);
 
   useEffect(() => {
-    if (!project?.id) return undefined;
-    const frame = window.requestAnimationFrame(() => {
-      document
-        .querySelector<HTMLElement>('#project-tabs [role="tab"][aria-selected="true"]')
-        ?.scrollIntoView({ block: 'nearest', inline: 'center' });
-    });
-    return () => window.cancelAnimationFrame(frame);
-  }, [activeTab, project?.id]);
-
-  useEffect(() => {
     if (!project) return;
     if (settingsInitialized.current === project.id) return;
     settingsInitialized.current = project.id;
@@ -416,7 +408,8 @@ export function ProjectPage() {
   }, [deletionFailed, setActiveTab]);
 
   useEffect(() => {
-    if (project && activeTab === 'previews' && (project.sourceType !== 'git' || fileStorage)) {
+    if (project && ((activeTab === 'previews' && (project.sourceType !== 'git' || fileStorage))
+      || (activeTab === 'analytics' && fileStorage))) {
       setActiveTab('overview', true);
     }
   }, [activeTab, fileStorage, project, setActiveTab]);
@@ -457,7 +450,7 @@ export function ProjectPage() {
       toast.success(t('Deployment queued', 'Deployment eingereiht'), {
         description: project?.sourceType === 'git'
           ? t('The current state of “{branch}” is fetched fresh from the repository.', 'Der aktuelle Stand von „{branch}“ wird frisch aus dem Repository geladen.', { branch: manualDeployBranch })
-          : t('The build starts as soon as the worker is available.', 'Der Build startet, sobald der Worker frei ist.'),
+          : t('The build starts as soon as the build service is available.', 'Der Build startet, sobald der Build-Dienst frei ist.'),
       });
       navigate(`/projects/${id}/deployments/${queued.id}`);
     },
@@ -489,6 +482,7 @@ export function ProjectPage() {
       setDomainFormOpen(false);
       setDomainToReplace(undefined);
       queryClient.removeQueries({ queryKey: ['cloudflare-hostname-availability'] });
+      void queryClient.invalidateQueries({ queryKey: ['project-domains', id] });
       invalidateProject();
       toast.success(t('Domain connected', 'Domain verbunden'), { description: domain.hostname });
     },
@@ -568,7 +562,11 @@ export function ProjectPage() {
     }),
   });
 
-  const primaryUrl = project?.url ?? safeUrl(project?.domains?.find((domain) => domain.status === 'active')?.hostname ?? project?.domains?.find(domain => domain.connection !== 'external')?.hostname);
+  const primaryDomain = project?.domains?.find(domain => domain.isPrimary);
+  const primaryUrl = primaryDomain
+    ? (primaryDomain.status === 'active' ? safeUrl(primaryDomain.hostname) : undefined)
+    : safeUrl(project?.domains?.find(domain => domain.status === 'active' && !domain.redirectToDomainId)?.hostname)
+      ?? (!project?.domains?.length ? project?.url : undefined);
   const environmentErrors = useMemo(() => {
     const knownKeys = new Set(project?.environmentKeys ?? []);
     const keys = environment.map((variable) => variable.key.trim());
@@ -625,12 +623,14 @@ export function ProjectPage() {
         ? t("The health-check path must begin with '/' and contain at most 200 characters.", "Der Healthcheck-Pfad muss mit '/' beginnen und höchstens 200 Zeichen lang sein.")
         : undefined,
       staticBasePath: settingsStaticBasePathError,
-      memoryLimit: memoryLimitError(settings.memoryLimit),
-      cpuLimit: !/^\d+(?:\.\d+)?$/.test(settings.cpuLimit.trim()) || Number(settings.cpuLimit) < 0.1 || Number(settings.cpuLimit) > 64
-        ? t('Allowed range: 0.1 to 64 CPUs.', 'Erlaubt sind 0.1 bis 64 CPUs.')
+      memoryLimit: memoryLimitError(settings.memoryLimit, maximumMemory),
+      cpuLimit: !/^\d+(?:\.\d+)?$/.test(settings.cpuLimit.trim()) || Number(settings.cpuLimit) < 0.1 || Number(settings.cpuLimit) > maximumCpu
+        ? t('Use at least 0.1 vCPU and stay within the server capacity.', 'Verwende mindestens 0,1 vCPU und bleibe innerhalb der Serverkapazität.')
         : undefined,
     };
-  }, [managedFileStorageRuntime, project?.github, project?.sourceType, settings, settingsStaticBasePathError, t]);
+  }, [managedFileStorageRuntime, maximumMemory, maximumCpu, project?.github, project?.sourceType, settings, settingsStaticBasePathError, t]);
+  const advancedError = settingsErrors.rootDirectory || settingsErrors.dockerfilePath || settingsErrors.port
+    || settingsErrors.healthcheckPath || settingsErrors.staticBasePath || settingsErrors.memoryLimit || settingsErrors.cpuLimit;
   const settingsValid = Object.values(settingsErrors).every((error) => !error);
   const settingsDirty = project ? (
     settings.name !== project.name
@@ -742,14 +742,15 @@ export function ProjectPage() {
       </div>
     );
   }
-  if (projectQuery.isError || !project) {
+  if (!project) {
     return (
       <div className="grid gap-6">
-        <Button asChild variant="ghost" className="w-fit">
-          <Link to="/projects"><ArrowLeft /> {t('Back to project list', 'Zur Projektliste')}</Link>
-        </Button>
+        <PageIntro
+          eyebrow={<Link className="inline-flex items-center gap-1.5" to="/projects"><ArrowLeft className="size-3.5" />{t('Back to project list', 'Zur Projektliste')}</Link>}
+          title={t('Project unavailable', 'Projekt nicht verfügbar')}
+        />
         <ErrorState
-          title={t('Project not found', 'Projekt nicht gefunden')}
+          title={t('Could not load project', 'Projekt konnte nicht geladen werden')}
           message={projectQuery.error instanceof Error ? projectQuery.error.message : t('This project is unavailable.', 'Dieses Projekt ist nicht verfügbar.')}
           action={<Button onClick={() => projectQuery.refetch()}>{t('Try again', 'Erneut versuchen')}</Button>}
         />
@@ -759,11 +760,12 @@ export function ProjectPage() {
 
   const tabs: Array<{ id: ProjectTab; label: string; count?: number }> = [
     { id: 'overview', label: t('Overview', 'Übersicht') },
-    { id: 'observability', label: 'Observability' },
+    ...(!fileStorage ? [{ id: 'analytics' as const, label: t('Web analytics', 'Webanalyse') }] : []),
+    { id: 'observability', label: t('Health & logs', 'Status & Logs') },
     { id: 'deployments', label: fileStorage ? t('Versions', 'Versionen') : 'Deployments', count: deployments.length },
-    ...(!fileStorage && project.sourceType === 'git' ? [{ id: 'previews' as const, label: t('Previews', 'Previews') }] : []),
+    ...(!fileStorage && project.sourceType === 'git' ? [{ id: 'previews' as const, label: t('Previews', 'Vorschauen') }] : []),
     { id: 'domains', label: 'Domains', count: project.domains?.length ?? 0 },
-    { id: 'environment', label: t('Environment', 'Umgebung'), count: project.environmentKeys?.length ?? 0 },
+    { id: 'environment', label: t('Variables', 'Variablen'), count: project.environmentKeys?.length ?? 0 },
     { id: 'settings', label: t('Settings', 'Einstellungen') },
   ];
   return (
@@ -783,16 +785,22 @@ export function ProjectPage() {
       />
 
       <PageIntro
+        mark={<ProjectMark id={project.id} className="size-11 rounded-2xl sm:size-13" />}
         eyebrow={<Link to="/projects" className="inline-flex items-center gap-1.5 hover:text-foreground"><ArrowLeft className="size-3.5" aria-hidden="true" />{t('All projects', 'Alle Projekte')}</Link>}
         title={project.name}
+        besideTitle={<><StatusBadge status={project.status} /><ProjectPin project={project} /></>}
         description={project.sourceType === 'git' ? (
-          <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-1">
-            <span>{project.github?.fullName ?? displayRepository(project.repositoryUrl)}</span>
-            <span aria-hidden="true">·</span>
-            <span>{t('Branch', 'Branch')} <code className="font-mono text-foreground">{manualDeployBranch}</code></span>
-            <span aria-hidden="true">·</span>
+          <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+            <span className="truncate" title={project.github?.fullName ?? displayRepository(project.repositoryUrl)}>
+              {project.github?.fullName ?? displayRepository(project.repositoryUrl)}
+            </span>
+            <span className="inline-flex min-w-0 max-w-full items-center gap-1">
+              <GitBranch className="size-3.5 shrink-0" aria-hidden="true" />
+              <span className="sr-only">Branch </span>
+              <code className="truncate font-mono text-foreground" title={manualDeployBranch}>{manualDeployBranch}</code>
+            </span>
             <span>{project.github
-              ? t(`Auto-deploy ${project.github.autoDeploy ? 'on' : 'off'}`, `Auto-Deploy ${project.github.autoDeploy ? 'an' : 'aus'}`)
+              ? project.github.autoDeploy ? t('Auto-deploy on', 'Auto-Deploy an') : t('Auto-deploy off', 'Auto-Deploy aus')
               : t('Manual only', 'Nur manuell')}</span>
           </span>
         ) : fileStorage
@@ -800,37 +808,42 @@ export function ProjectPage() {
           : t('Directly uploaded project', 'Direkt hochgeladenes Projekt')}
         actions={
           <>
-            <StatusBadge status={project.status} />
             {primaryUrl && !deletionFailed && (
               <Button asChild variant="outline">
-                <a href={primaryUrl} target="_blank" rel="noreferrer">{fileStorage ? t('Open storage', 'Ablage öffnen') : t('Open website', 'Website öffnen')} <ExternalLink /></a>
+                <a href={primaryUrl} target="_blank" rel="noreferrer">{fileStorage ? t('Open storage', 'Ablage öffnen') : t('Visit', 'Öffnen')} <ExternalLink data-icon="inline-end" /></a>
               </Button>
             )}
             {project.sourceType === 'upload' ? (
               deletionFailed ? (
-                <Button disabled><UploadCloud /> {t('Upload new version', 'Neue Version hochladen')}</Button>
+                <Button disabled><UploadCloud /> {t('Upload version', 'Version hochladen')}</Button>
               ) : (
-                <Button asChild><Link to={`/projects/${project.id}/upload`}><UploadCloud /> {t('Upload new version', 'Neue Version hochladen')}</Link></Button>
+                <Button asChild><Link to={`/projects/${project.id}/upload`}><UploadCloud /> {t('Upload version', 'Version hochladen')}</Link></Button>
               )
             ) : project.sourceType === 'git' ? (
               <Button
                 onClick={() => deploy.mutate(undefined)}
                 loading={deploy.isPending}
                 disabled={deploymentActive || deletionFailed}
-                aria-label={t(`Deploy the latest state of branch ${manualDeployBranch}`, `Aktuellen Stand von Branch ${manualDeployBranch} deployen`)}
+                aria-label={t('Deploy latest from branch {branch}', 'Veröffentlichen · Aktueller Stand von Branch {branch}', { branch: manualDeployBranch })}
                 title={t(`Fetches the latest commit from “${manualDeployBranch}” and starts a deployment`, `Lädt den neuesten Commit von „${manualDeployBranch}“ und startet ein Deployment`)}
               >
-                {!deploy.isPending && <Rocket />} {t('Deploy latest', 'Aktuellen Stand deployen')}
+                {!deploy.isPending && <Rocket />} {t('Deploy latest', 'Veröffentlichen')}
               </Button>
             ) : null}
           </>
         }
       />
 
+      {projectQuery.isError && <ErrorState
+        title={t('Project data could not be refreshed', 'Projektdaten konnten nicht aktualisiert werden')}
+        message={t('Showing the last known state. Check for changes before saving.', 'Der letzte bekannte Stand wird angezeigt. Prüfe vor dem Speichern, ob sich etwas geändert hat.')}
+        action={<Button variant="outline" loading={projectQuery.isFetching} onClick={() => void projectQuery.refetch()}>{t('Retry', 'Erneut versuchen')}</Button>}
+      />}
+
       {project.sourceType === 'git' && deploy.isError && (
         <Alert variant="destructive">
           <AlertTriangle />
-          <AlertTitle>{t(`Could not deploy “${manualDeployBranch}”`, `„${manualDeployBranch}“ konnte nicht deployed werden`)}</AlertTitle>
+          <AlertTitle>{t(`Could not deploy “${manualDeployBranch}”`, `„${manualDeployBranch}“ konnte nicht veröffentlicht werden`)}</AlertTitle>
           <AlertDescription>{deploy.error instanceof Error ? deploy.error.message : t('Please try again.', 'Bitte versuche es erneut.')}</AlertDescription>
           <Button
             variant="outline"
@@ -862,18 +875,8 @@ export function ProjectPage() {
       )}
 
       <Tabs id="project-tabs" value={activeTab} onValueChange={(value) => setActiveTab(value as ProjectTab)} className="min-w-0 scroll-mt-20 gap-6">
-        <div className="tab-scrollbar -mx-4 max-w-[calc(100%+2rem)] overflow-x-auto overflow-y-hidden px-4 sm:-mx-6 sm:max-w-[calc(100%+3rem)] sm:px-6 lg:mx-0 lg:max-w-full lg:px-0">
-          <TabsList variant="line" className="!h-11 min-w-max justify-start gap-2 border-b px-0">
-            {tabs.map((tab) => (
-              <TabsTrigger key={tab.id} value={tab.id} className="h-10 min-w-fit px-3 text-sm after:!bottom-0">
-                {tab.label}
-                {tab.count !== undefined && (
-                  <Badge variant="secondary" className="h-5 min-w-5 px-1.5 text-[0.65rem]">{tab.count}</Badge>
-                )}
-              </TabsTrigger>
-            ))}
-          </TabsList>
-        </div>
+        <SectionTabs label={t('Project sections', 'Projektbereiche')} items={tabs}
+          selected={activeTab} onSelect={setActiveTab} />
 
         <TabsContent value="overview" className="grid min-w-0 gap-5">
           <motion.div className="grid min-w-0 gap-5" initial={{ opacity: 0, y: 5 }} animate={{ opacity: 1, y: 0 }}>
@@ -890,7 +893,9 @@ export function ProjectPage() {
               <Alert role="status">
                 <LoaderCircle className="animate-spin" />
                 <AlertTitle>{t('Deployment in progress', 'Deployment läuft')}</AlertTitle>
-                <AlertDescription>{t('The current production version stays online until the new build is ready.', 'Die aktuelle Produktionsversion bleibt online, bis der neue Build bereit ist.')}</AlertDescription>
+                <AlertDescription>{project.activeDeploymentId
+                  ? t('The current production version stays online until the new build is ready.', 'Die aktuelle Produktionsversion bleibt online, bis der neue Build bereit ist.')
+                  : t('Your first version goes live after it passes the health check.', 'Die erste Version geht nach dem erfolgreichen Healthcheck live.')}</AlertDescription>
                 <Button asChild variant="outline" size="sm" className="col-start-2 mt-2 w-fit">
                   <Link to={`/projects/${project.id}/deployments/${latestDeployment.id}`}>{t('Follow live output', 'Live-Ausgabe verfolgen')}</Link>
                 </Button>
@@ -904,162 +909,130 @@ export function ProjectPage() {
                   <Button asChild size="sm" className="col-start-2 mt-2 w-fit"><Link to={`/projects/${project.id}/upload`}>{t('Upload version', 'Version hochladen')}</Link></Button>
                 ) : (
                   <Button size="sm" className="col-start-2 mt-2 w-fit" onClick={() => deploy.mutate(undefined)} loading={deploy.isPending} disabled={deploymentActive}>
-                    {!deploy.isPending && <Rocket />} {t('Deploy latest', 'Aktuellen Stand deployen')}
+                    {!deploy.isPending && <Rocket />} {t('Deploy latest', 'Veröffentlichen')}
                   </Button>
                 )}
               </Alert>
-            ) : !deletionFailed && !primaryUrl ? (
-              <Alert>
-                <Globe2 />
-                <AlertTitle>{t('Not publicly available yet', 'Noch nicht öffentlich erreichbar')}</AlertTitle>
-                <AlertDescription>{t('The project is ready. Connect a domain from your Cloudflare account.', 'Das Projekt ist bereit. Verbinde jetzt eine Domain aus deinem Cloudflare-Account.')}</AlertDescription>
-                <Button variant="outline" size="sm" className="col-start-2 mt-2 w-fit" onClick={() => setActiveTab('domains')}><Plus /> {t('Connect domain', 'Domain verbinden')}</Button>
-              </Alert>
+
             ) : null}
 
-            <div className={`grid min-w-0 gap-5 ${project.activeDeploymentId && !deletionFailed ? '2xl:grid-cols-[minmax(0,1.65fr)_minmax(21rem,0.7fr)] 2xl:items-start' : ''}`}>
-              <aside className={`grid min-w-0 gap-5 ${project.activeDeploymentId && !deletionFailed ? '2xl:sticky 2xl:top-6 2xl:col-start-2 2xl:row-start-1' : 'xl:grid-cols-3'}`} aria-label={t('Production status and project information', 'Produktionsstatus und Projektinformationen')}>
-                <Card className="min-w-0">
-                  <CardHeader className="border-b">
+            <div className={cn('grid min-w-0 items-start gap-5', project.activeDeploymentId && !deletionFailed && 'lg:grid-cols-[minmax(0,1.7fr)_minmax(20rem,1fr)]')}>
+              {project.activeDeploymentId && !deletionFailed && (
+                <ProjectPreviewCard project={project} publicUrl={primaryUrl} />
+              )}
+
+              <aside className={cn('grid min-w-0 gap-4', (!project.activeDeploymentId || deletionFailed) && 'xl:grid-cols-3')} aria-label={t('Production status and project information', 'Produktionsstatus und Projektinformationen')}>
+                <Card className="gap-3">
+                  <CardHeader className="flex items-center justify-between gap-2">
                     <CardTitle>{t('Production', 'Produktion')}</CardTitle>
-                    <CardDescription>{deletionFailed
-                      ? t('Public routing paused', 'Öffentliches Routing pausiert')
-                      : primaryUrl
-                        ? t('Current public address', 'Aktuelle öffentliche Adresse')
-                        : t('No domain connected yet', 'Noch keine Domain verbunden')}</CardDescription>
-                    <CardAction><StatusBadge status={project.status} /></CardAction>
+                    <Button size="sm" variant="ghost" onClick={() => setActiveTab('domains')}>
+                      {t('Domains', 'Domains')} <ChevronRight data-icon="inline-end" />
+                    </Button>
                   </CardHeader>
-                  <CardContent className="grid gap-4">
+                  <CardContent className="grid gap-3">
                     {deletionFailed ? (
-                      <div className="flex items-start gap-3 text-sm text-muted-foreground">
+                      <div className="flex items-start gap-2 text-sm text-muted-foreground">
                         <ShieldAlert className="mt-0.5 size-4 shrink-0 text-destructive" />
-                        <p>{t('No public traffic until the safe cleanup has completed.', 'Kein öffentlicher Traffic, bis der sichere Cleanup abgeschlossen ist.')}</p>
+                        <p>{t('Public routing is paused until cleanup finishes.', 'Das öffentliche Routing pausiert bis zum Abschluss der Bereinigung.')}</p>
                       </div>
                     ) : primaryUrl ? (
-                      <div className="grid min-w-0 gap-3">
-                        <div className="flex min-w-0 items-center gap-3">
-                          <span className="grid size-9 shrink-0 place-items-center rounded-lg border bg-muted/40"><Globe2 className="size-4 text-muted-foreground" /></span>
-                          <div className="min-w-0">
-                            <span className="block text-xs text-muted-foreground">{t('Public URL', 'Öffentliche URL')}</span>
-                            <a className="block truncate font-mono text-sm font-semibold hover:underline" href={primaryUrl} target="_blank" rel="noreferrer">
-                              {primaryUrl.replace(/^https?:\/\//, '')}
-                            </a>
-                          </div>
-                        </div>
-                        <div className="grid grid-cols-2 gap-2">
-                          <Button variant="outline" size="sm" onClick={copyUrl}><Copy /> {t('Copy', 'Kopieren')}</Button>
-                          <Button asChild size="sm"><a href={primaryUrl} target="_blank" rel="noreferrer">{t('Open', 'Öffnen')} <ExternalLink /></a></Button>
-                        </div>
+                      <div className="flex min-w-0 items-center gap-2">
+                        <Globe2 className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                        <a className="min-w-0 flex-1 truncate font-mono text-sm hover:underline" href={primaryUrl} title={primaryUrl} target="_blank" rel="noreferrer">
+                          {primaryUrl.replace(/^https?:\/\//, '')}
+                        </a>
+                        <Button variant="ghost" size="icon-sm" aria-label={t('Copy public URL', 'Öffentliche URL kopieren')} title={t('Copy public URL', 'Öffentliche URL kopieren')} onClick={copyUrl}>
+                          <Copy aria-hidden="true" />
+                        </Button>
                       </div>
+                    ) : project.domains?.length ? (
+                      <p className="text-sm text-muted-foreground">{primaryDomain
+                        ? t('The primary domain is inactive. Check its status in Domains.', 'Die Hauptdomain ist inaktiv. Prüfe ihren Status unter Domains.')
+                        : t('No domain is active. Check the connection in Domains.', 'Keine Domain ist aktiv. Prüfe die Verbindung unter Domains.')}</p>
                     ) : (
-                      <div className="grid gap-3">
-                        <p className="text-sm text-muted-foreground">{t('A Cloudflare route makes this project publicly available.', 'Eine Cloudflare-Route macht dieses Projekt öffentlich erreichbar.')}</p>
-                        <Button variant="outline" size="sm" className="w-fit" onClick={() => setActiveTab('domains')}><Plus /> {t('Connect domain', 'Domain verbinden')}</Button>
-                      </div>
+                      <Button variant="outline" size="sm" className="w-fit" onClick={() => setActiveTab('domains')}><Plus data-icon="inline-start" /> {t('Connect domain', 'Domain verbinden')}</Button>
                     )}
-                    <div className="grid gap-1.5 border-t pt-3 text-xs text-muted-foreground">
-                      <span>{project.domains?.length ?? 0} {(project.domains?.length ?? 0) === 1 ? 'Domain' : 'Domains'}</span>
-                      <span>{project.activeDeploymentId
-                        ? t('Production deployment active', 'Produktions-Deployment aktiv')
-                        : t('No production deployment yet', 'Noch kein Produktions-Deployment')}</span>
-                      {project.activeDeploymentId && <code className="w-fit rounded bg-muted px-1.5 py-0.5 font-mono">{project.activeDeploymentId.slice(0, 8)}</code>}
-                    </div>
+                    {project.activeDeploymentId && !deletionFailed ? (
+                      <div className="flex items-center justify-between gap-3 border-t pt-3 text-xs">
+                        <span className="text-muted-foreground">{t('Active deployment', 'Aktives Deployment')}</span>
+                        <Link className="inline-flex items-center gap-1 font-mono font-medium hover:underline" to={`/projects/${project.id}/deployments/${project.activeDeploymentId}`}>
+                          {project.activeDeploymentId.slice(0, 8)} <ChevronRight className="size-3.5" aria-hidden="true" />
+                        </Link>
+                      </div>
+                    ) : !deletionFailed && <p className="text-xs text-muted-foreground">{t('No active deployment', 'Kein aktives Deployment')}</p>}
+                    {!fileStorage && !deletionFailed && <ProjectDatabase project={project}/>}
+                    {!fileStorage && !deletionFailed && <ProjectModel app={project} models={models.data?.models ?? []} query={models}/>}
+
                   </CardContent>
                 </Card>
 
-                <Card className="min-w-0">
-                <CardHeader className="border-b">
-                  <CardTitle>{t('Latest deployment', 'Letztes Deployment')}</CardTitle>
-                  <CardDescription>{latestDeployment ? formatRelative(latestDeployment.createdAt ?? latestDeployment.startedAt, locale) : t('No activity yet', 'Noch keine Aktivität')}</CardDescription>
-                  <CardAction><Button variant="ghost" size="sm" onClick={() => setActiveTab('deployments')}>{t('View all', 'Alle ansehen')} <ChevronRight /></Button></CardAction>
-                </CardHeader>
-                <CardContent className="p-2">
-                  {latestDeployment ? (
-                    <Link
-                      to={`/projects/${project.id}/deployments/${latestDeployment.id}`}
-                      className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-4 rounded-lg p-3 outline-none transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/40"
-                    >
-                      <span className="min-w-0">
-                        <span className="mb-2 flex flex-wrap items-center gap-2">
-                          <StatusBadge status={latestDeployment.status} />
-                          {project.activeDeploymentId === latestDeployment.id && <Badge variant="secondary">{t('Production', 'Produktion')}</Badge>}
-                        </span>
-                        <strong className="block truncate text-sm font-medium">{deploymentSourceLabel(latestDeployment, project)}</strong>
-                        <small className="mt-1 block truncate text-xs text-muted-foreground">{formatDate(latestDeployment.startedAt ?? latestDeployment.createdAt, locale)} · {formatDuration(latestDeployment.durationSeconds)}</small>
-                      </span>
-                      <ChevronRight className="size-4 text-muted-foreground" />
-                    </Link>
-                  ) : (
-                    <Empty className="min-h-36">
-                      <EmptyMedia variant="icon"><Box /></EmptyMedia>
-                      <EmptyHeader><EmptyTitle>{t('No deployment yet', 'Noch kein Deployment')}</EmptyTitle></EmptyHeader>
-                    </Empty>
-                  )}
-                </CardContent>
-                </Card>
-
-                <Card className="min-w-0">
-                  <CardHeader className="border-b">
-                    <CardTitle>{t('Configuration', 'Konfiguration')}</CardTitle>
-                    <CardDescription>{t('The most important build settings', 'Die wichtigsten Build-Einstellungen')}</CardDescription>
-                    <CardAction><Button variant="ghost" size="sm" onClick={() => setActiveTab('settings')}>{t('Edit', 'Bearbeiten')}</Button></CardAction>
+                <Card className="gap-3">
+                  <CardHeader className="flex flex-wrap items-center justify-between gap-2">
+                    <CardTitle>{t('Latest deployment', 'Letztes Deployment')}</CardTitle>
+                    <Button variant="ghost" size="sm" onClick={() => setActiveTab('deployments')}>{t('View all', 'Alle ansehen')} <ChevronRight data-icon="inline-end" /></Button>
                   </CardHeader>
                   <CardContent>
-                    <dl className="grid gap-4 text-sm">
-                      <div className="flex items-start justify-between gap-4"><dt className="text-muted-foreground">{t('Source', 'Quelle')}</dt><dd className="max-w-[65%] truncate text-right font-medium">{project.sourceType === 'git' ? t('Git repository', 'Git-Repository') : fileStorage ? t('File upload', 'Datei-Upload') : t('Direct upload', 'Direkt-Upload')}</dd></div>
-                      {project.sourceType === 'git' && <div className="flex items-start justify-between gap-4"><dt className="text-muted-foreground">Branch</dt><dd className="max-w-[65%] truncate text-right font-mono font-medium">{manualDeployBranch}</dd></div>}
-                      <div className="flex items-start justify-between gap-4"><dt className="text-muted-foreground">Build</dt><dd className="max-w-[65%] truncate text-right font-medium">{displayBuildType(project)}</dd></div>
-                      {supportsStaticBasePath && <div className="flex items-start justify-between gap-4"><dt className="text-muted-foreground">{t('Hosting path', 'Hosting-Pfad')}</dt><dd className="max-w-[65%] truncate text-right font-mono font-medium">{project.staticBasePath ?? t('Automatic', 'Automatisch')}</dd></div>}
+                    {latestDeployment ? (
+                      <Link
+                        to={`/projects/${project.id}/deployments/${latestDeployment.id}`}
+                        className="group grid min-w-0 gap-2 rounded-sm focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring"
+                      >
+                        <span className="flex flex-wrap items-center gap-2">
+                          <StatusBadge status={latestDeployment.status} />
+                          <span className="text-xs text-muted-foreground" title={formatDate(latestDeployment.createdAt ?? latestDeployment.startedAt, locale)}>
+                            {formatRelative(latestDeployment.createdAt ?? latestDeployment.startedAt, locale)}
+                          </span>
+                        </span>
+                        <span className="line-clamp-2 text-sm font-medium group-hover:underline [overflow-wrap:anywhere]">
+                          {latestDeployment.commitMessage || deploymentSourceLabel(latestDeployment, project)}
+                        </span>
+                        <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+                          <GitCommitHorizontal className="size-3.5 shrink-0" aria-hidden="true" />
+                          <code>{(latestDeployment.commitSha || latestDeployment.id).slice(0, 8)}</code>
+                          {latestDeployment.commitMessage && <span className="truncate">· {deploymentSourceLabel(latestDeployment, project)}</span>}
+                          {latestDeployment.durationSeconds != null && <span className="ml-auto shrink-0 tabular-nums">{formatDuration(latestDeployment.durationSeconds)}</span>}
+                        </span>
+                      </Link>
+                    ) : (
+                      <p className="text-sm text-muted-foreground">{t('No deployment yet', 'Noch kein Deployment')}</p>
+                    )}
+                  </CardContent>
+                </Card>
+
+                <Card className="gap-3">
+                  <CardHeader className="flex items-center justify-between gap-2">
+                    <CardTitle>{t('Configuration', 'Konfiguration')}</CardTitle>
+                    <Button variant="ghost" size="sm" onClick={() => setActiveTab('settings')}>{t('Edit', 'Bearbeiten')} <ChevronRight data-icon="inline-end" /></Button>
+                  </CardHeader>
+                  <CardContent>
+                    <dl className="grid grid-cols-1 gap-3 text-sm">
+                      <div className="flex items-start justify-between gap-4"><dt className="text-muted-foreground">{t('Source', 'Quelle')}</dt><dd className="text-right font-medium">{project.sourceType === 'git' ? t('Git repository', 'Git-Repository') : fileStorage ? t('File upload', 'Datei-Upload') : t('Direct upload', 'Direkt-Upload')}</dd></div>
+                      {project.sourceType === 'git' && <div className="flex items-start justify-between gap-4"><dt className="text-muted-foreground">Branch</dt><dd title={manualDeployBranch} className="min-w-0 truncate text-right font-mono">{manualDeployBranch}</dd></div>}
+                      <div className="flex items-start justify-between gap-4"><dt className="text-muted-foreground">Build</dt><dd className="text-right font-medium [overflow-wrap:anywhere]">{displayBuildType(project)}</dd></div>
+                      {supportsStaticBasePath && <div className="flex items-start justify-between gap-4"><dt className="text-muted-foreground">{t('Hosting path', 'Hosting-Pfad')}</dt><dd className="min-w-0 truncate text-right font-mono" title={project.staticBasePath ?? undefined}>{project.staticBasePath ?? t('Automatic', 'Automatisch')}</dd></div>}
                     </dl>
                   </CardContent>
                 </Card>
               </aside>
-
-              {project.activeDeploymentId && !deletionFailed && (
-                <div className="min-w-0 2xl:col-start-1 2xl:row-start-1">
-                  <ProjectPreviewCard project={project} publicUrl={primaryUrl} />
-                </div>
-              )}
             </div>
           </motion.div>
         </TabsContent>
 
+        {!fileStorage && (
+          <TabsContent value="analytics">
+            <ProjectAnalyticsTab key={project.id} project={project} onOpenDomains={() => setActiveTab('domains')} />
+          </TabsContent>
+        )}
+
         <TabsContent value="observability" className="grid min-w-0 gap-5">
           <motion.section initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.2 }} className="grid min-w-0 gap-5">
-            <SectionHeading
-              eyebrow={t('Production runtime', 'Produktions-Laufzeit')}
-              title={t('Project observability', 'Projekt-Observability')}
-              description={t('Resource usage, container health, and near-live output for the active deployment.', 'Ressourcennutzung, Containerzustand und nahezu aktuelle Ausgabe des aktiven Deployments.')}
-              action={<Badge variant="outline" className="gap-2"><Activity className="size-3.5" /> {t('Worker-collected', 'Vom Worker erfasst')}</Badge>}
-            />
+            <h2 className="sr-only">{t('Project observability', 'Projektüberwachung')}</h2>
             <ProjectObservabilityTab project={project} onOpenSettings={() => setActiveTab('settings')} />
           </motion.section>
         </TabsContent>
 
         <TabsContent value="deployments" className="grid min-w-0 gap-5">
           <motion.section className="grid min-w-0 gap-5" initial={{ opacity: 0, y: 5 }} animate={{ opacity: 1, y: 0 }}>
-            <SectionHeading
-              eyebrow={fileStorage ? t('File storage', 'Dateiablage') : 'Builds'}
-              title={fileStorage ? t('Version history', 'Versionsverlauf') : 'Deployments'}
-              description={fileStorage
-                ? t('Every upload or republish creates a separate version with status and full output.', 'Jeder Upload oder jede erneute Veröffentlichung erstellt eine eigene Version mit Status und vollständiger Ausgabe.')
-                : project.sourceType === 'git'
-                  ? <>{t('The button fetches the latest commit from the saved branch', 'Der Button lädt den neuesten Commit des gespeicherten Branches')} <code className="font-mono text-foreground">{manualDeployBranch}</code>. {t('Auto-deploy remains independent of this.', 'Auto-Deploy bleibt davon unabhängig.')}</>
-                  : t('Every build has its own detail page with status, metadata, and full output.', 'Jeder Build hat eine eigene Detailseite mit Status, Metadaten und vollständiger Ausgabe.')}
-              action={project.sourceType === 'upload' ? (
-                <div className="flex flex-wrap gap-2">
-                  <Button variant="outline" onClick={() => deploy.mutate(undefined)} loading={deploy.isPending} disabled={deploymentActive || deletionFailed}>
-                    {fileStorage ? t('Republish current files', 'Aktuelle Dateien neu veröffentlichen') : t('Redeploy current source', 'Aktuelle Quelle neu deployen')}
-                  </Button>
-                  {deletionFailed ? <Button disabled><UploadCloud /> {t('New version', 'Neue Version')}</Button> : <Button asChild><Link to={`/projects/${project.id}/upload`}><UploadCloud /> {t('New version', 'Neue Version')}</Link></Button>}
-                </div>
-              ) : project.sourceType === 'git' ? (
-                <Button onClick={() => deploy.mutate(undefined)} loading={deploy.isPending} disabled={deploymentActive || deletionFailed}>
-                  {!deploy.isPending && <Rocket />} {t('Deploy latest', 'Aktuellen Stand deployen')}
-                </Button>
-              ) : null}
-            />
-
             {project.sourceType === 'upload' && deploy.isError && (
               <Alert variant="destructive">
                 <AlertTriangle />
@@ -1087,10 +1060,17 @@ export function ProjectPage() {
                         `${deployments.length} ${deployments.length === 1 ? 'Build' : 'Builds'} für dieses Projekt`,
                       )}
                 </CardDescription>
+                {project.sourceType === 'upload' && (
+                  <CardAction>
+                    <Button variant="outline" size="sm" onClick={() => deploy.mutate(undefined)} loading={deploy.isPending} disabled={deploymentActive || deletionFailed}>
+                      {fileStorage ? t('Republish current files', 'Aktuelle Dateien neu veröffentlichen') : t('Redeploy current source', 'Aktuelle Quelle neu deployen')}
+                    </Button>
+                  </CardAction>
+                )}
               </CardHeader>
               <CardContent className="p-2">
                 {deployments.length > 0 ? (
-                  <ol className="grid gap-1">
+                  <ol className="grid divide-y">
                     {deployments.map((deployment) => (
                       <li key={deployment.id}>
                         <Link
@@ -1110,8 +1090,8 @@ export function ProjectPage() {
                                 <Badge variant="outline" className="border-destructive/30 text-destructive">{t('Recovery failed', 'Wiederherstellung fehlgeschlagen')}</Badge>
                               )}
                             </span>
-                            <strong className="block truncate text-sm font-medium">{deploymentSourceLabel(deployment, project)}</strong>
-                            {deployment.commitMessage && <small className="mt-1 block truncate text-xs text-muted-foreground">{deployment.commitMessage}</small>}
+                            <strong className="block truncate text-sm font-medium">{deployment.commitMessage || deploymentSourceLabel(deployment, project)}</strong>
+                            {deployment.commitMessage && <small className="mt-1 block truncate text-xs text-muted-foreground">{deploymentSourceLabel(deployment, project)}</small>}
                             <small className="mt-1 block truncate font-mono text-xs text-muted-foreground">{deployment.commitSha?.slice(0, 8) ?? deployment.id.slice(0, 8)}{deployment.commitAuthor ? ` · ${deployment.commitAuthor}` : ''} · {formatRelative(deployment.createdAt ?? deployment.startedAt, locale)}</small>
                             {deployment.status === 'failed' && deployment.error && <small className="mt-1 block truncate text-xs text-destructive">{deployment.error}</small>}
                           </span>
@@ -1140,7 +1120,7 @@ export function ProjectPage() {
                         <Button asChild><Link to={`/projects/${project.id}/upload`}>{t('Upload version', 'Version hochladen')}</Link></Button>
                       ) : project.sourceType === 'git' ? (
                         <Button onClick={() => deploy.mutate(undefined)} loading={deploy.isPending} disabled={deploymentActive || deletionFailed}>
-                          {!deploy.isPending && <Rocket />} {t('Deploy latest', 'Aktuellen Stand deployen')}
+                          {!deploy.isPending && <Rocket />} {t('Deploy latest', 'Veröffentlichen')}
                         </Button>
                       ) : null}
                     </EmptyContent>
@@ -1155,6 +1135,7 @@ export function ProjectPage() {
           <TabsContent value="previews" forceMount className="grid min-w-0 gap-5 data-[state=inactive]:hidden">
             <motion.section className="grid min-w-0 gap-5" initial={{ opacity: 0, y: 5 }} animate={{ opacity: 1, y: 0 }}>
               <ProjectPullRequestPreviews
+                key={project.id}
                 project={project}
                 active={activeTab === 'previews'}
                 highlightedPreviewId={searchParams.get('preview')}
@@ -1206,7 +1187,7 @@ export function ProjectPage() {
                         >
                           <RadioGroupItem id="domain-mode-apex" value="apex" className="mt-0.5" />
                           <span className="grid gap-1">
-                            <strong className="text-sm font-medium">{t('Apex domain', 'Hauptdomain')}</strong>
+                            <strong className="text-sm font-medium">{t('Apex domain', 'Stammdomain')}</strong>
                             <span className="text-xs font-normal leading-relaxed text-muted-foreground">{t(`Use ${selectedZone?.name ?? 'domain.tld'} directly`, `Direkt ${selectedZone?.name ?? 'domain.tld'} verwenden`)}</span>
                           </span>
                         </Label>
@@ -1307,15 +1288,7 @@ export function ProjectPage() {
         </TabsContent>
 
         <TabsContent value="environment">
-          {!fileStorage && <Card className="mb-6"><CardContent><SupabaseConnections project={{ id: project.id, name: project.name }} /></CardContent></Card>}
           <motion.section className="grid gap-5" initial={{ opacity: 0, y: 5 }} animate={{ opacity: 1, y: 0 }}>
-            <SectionHeading
-              eyebrow={t('Configuration', 'Konfiguration')}
-              title={t('Environment variables', 'Umgebungsvariablen')}
-              description={fileStorage
-                ? t('Values remain encrypted and available for a later application runtime.', 'Werte bleiben verschlüsselt und für eine spätere App-Laufzeit verfügbar.')
-                : t('Values are stored encrypted and take effect with the next deployment.', 'Werte werden verschlüsselt gespeichert und mit dem nächsten Deployment wirksam.')}
-            />
             {fileStorage && (
               <Alert role="note">
                 <KeyRound />
@@ -1326,23 +1299,15 @@ export function ProjectPage() {
                 )}</AlertDescription>
               </Alert>
             )}
-            <Alert role="note">
-              <ShieldAlert />
-              <AlertTitle>{t('Secret values stay private', 'Secret-Werte bleiben privat')}</AlertTitle>
-              <AlertDescription>{t('Existing values are never sent back to the browser. An empty value field leaves a secret unchanged.', 'Bestehende Werte werden nie an den Browser zurückgesendet. Ein leeres Wertefeld lässt ein Secret unverändert.')}</AlertDescription>
-            </Alert>
-
             <Card>
               <CardHeader className="border-b">
-                <CardTitle>{t('Runtime environment', 'Runtime-Umgebung')}</CardTitle>
-                <CardDescription>{fileStorage
-                  ? t('Manage encrypted values for a future application runtime.', 'Verwalte verschlüsselte Werte für eine spätere App-Laufzeit.')
-                  : t('Changes take effect with the next deployment.', 'Änderungen werden mit dem nächsten Deployment wirksam.')}</CardDescription>
-                <CardAction><Badge variant="secondary"><KeyRound /> {t('encrypted', 'verschlüsselt')}</Badge></CardAction>
+                <CardTitle>{t('Environment variables', 'Umgebungsvariablen')}</CardTitle>
+                <CardDescription>{t('Saved values stay private. Leave a value blank to keep it unchanged.', 'Gespeicherte Werte bleiben privat. Lass ein Wertefeld leer, um den bisherigen Wert zu behalten.')}</CardDescription>
+                <CardAction><Badge variant="secondary"><KeyRound /> {t('Encrypted', 'Verschlüsselt')}</Badge></CardAction>
               </CardHeader>
               <CardContent className="grid gap-4">
                 {environment.length > 0 ? environment.map((variable, index) => (
-                  <div className="grid gap-3 border-b py-4 first:pt-0 last:border-b-0 sm:grid-cols-[minmax(10rem,0.8fr)_minmax(12rem,1.2fr)_auto] sm:items-start" key={`${variable.key}-${index}`}>
+                  <div className="grid min-w-0 gap-3 border-b py-4 first:pt-0 last:border-b-0 sm:grid-cols-[minmax(10rem,0.8fr)_minmax(12rem,1.2fr)_auto] sm:items-start" key={`${index}-${project.environmentKeys?.[index] ?? 'new'}`}>
                     <div className="grid gap-2">
                       <Label htmlFor={`environment-key-${index}`} className="text-sm font-medium">Variable</Label>
                       <Input
@@ -1413,19 +1378,23 @@ export function ProjectPage() {
                 )}
               </CardContent>
               <CardFooter className="flex flex-col items-stretch justify-between gap-3 sm:flex-row sm:items-center">
-                <span className="flex items-center gap-2 text-xs text-muted-foreground"><KeyRound className="size-3.5" /> {t('Secrets are stored encrypted', 'Secrets werden verschlüsselt gespeichert')}</span>
+                <span className="text-xs text-muted-foreground">{fileStorage
+                  ? t('Stored for a future runtime.', 'Für eine spätere App-Laufzeit gespeichert.')
+                  : t('Changes apply to the next deployment.', 'Änderungen gelten beim nächsten Deployment.')}</span>
                 <Button onClick={() => saveEnvironment.mutate()} loading={saveEnvironment.isPending} disabled={!environmentValid || !environmentDirty || deletionFailed}>{t('Save changes', 'Änderungen speichern')}</Button>
               </CardFooter>
             </Card>
+            {!fileStorage && <Card><CardContent><SupabaseConnections project={{ id: project.id, name: project.name }} /></CardContent></Card>}
           </motion.section>
         </TabsContent>
 
-        <TabsContent value="settings">
+        <TabsContent value="settings" forceMount={githubSettingsDirty || undefined} className="data-[state=inactive]:hidden">
           <motion.section className="grid gap-5" initial={{ opacity: 0, y: 5 }} animate={{ opacity: 1, y: 0 }}>
-            <SectionHeading eyebrow={t('Project management', 'Projektverwaltung')} title={t('Settings', 'Einstellungen')} description={t('Edit project, source, build, and runtime. Changes become active with the next deployment.', 'Bearbeite Projekt, Quelle, Build und Laufzeit. Änderungen werden mit dem nächsten Deployment aktiv.')} />
+            <h2 className="sr-only">{t('Project settings', 'Projekteinstellungen')}</h2>
 
             {project.sourceType === 'git' && (
               <ProjectGitHubConnection
+                key={project.id}
                 project={project}
                 disabled={project.status === 'deploying' || deletionFailed}
                 onUpdated={(updated) => {
@@ -1441,8 +1410,8 @@ export function ProjectPage() {
             <form className="grid gap-5" onSubmit={(event) => { event.preventDefault(); if (settingsValid && settingsDirty) saveSettings.mutate(); }}>
               <Card>
                 <CardHeader className="border-b">
-                  <CardTitle>{t('Project and source', 'Projekt und Quelle')}</CardTitle>
-                  <CardDescription>{t('Name and origin of this project.', 'Name und Ursprung dieses Projekts.')}</CardDescription>
+                  <CardTitle>{t('Project settings', 'Projekteinstellungen')}</CardTitle>
+                  <CardDescription>{t('Changes take effect on the next deployment.', 'Änderungen werden bei der nächsten Veröffentlichung übernommen.')}</CardDescription>
                 </CardHeader>
                 <CardContent className="grid gap-5 sm:grid-cols-2">
                   <Field
@@ -1496,149 +1465,160 @@ export function ProjectPage() {
                       </div>
                     </div>
                   )}
-                  {project.sourceType === 'upload' && (
-                    <div className="grid gap-2 sm:col-span-2">
-                      <Label>{t('Source files', 'Quelldateien')}</Label>
-                      <div className="flex flex-col gap-3 rounded-lg border bg-muted/20 p-4 sm:flex-row sm:items-center sm:justify-between">
-                        <div>
-                          <strong className="text-sm font-medium">{t('Directly uploaded archive', 'Direkt hochgeladenes Archiv')}</strong>
-                          <p className="mt-1 text-xs text-muted-foreground">{t('Replace the files with a new, validated upload.', 'Ersetze die Dateien über einen neuen, geprüften Upload.')}</p>
-                        </div>
-                        <Button asChild variant="outline" className="shrink-0">
-                          <Link to={`/projects/${project.id}/upload`}><UploadCloud /> {t('Upload new version', 'Neue Version hochladen')}</Link>
-                        </Button>
-                      </div>
-                    </div>
-                  )}
                 </CardContent>
-              </Card>
-
-              <Card>
-                <CardHeader className="border-b">
-                  <CardTitle>{t('Build and runtime', 'Build und Laufzeit')}</CardTitle>
-                  <CardDescription>{t('Controls detection, build context, and health checks.', 'Steuert Erkennung, Build-Kontext und Healthcheck.')}</CardDescription>
-                </CardHeader>
-                <CardContent className="grid gap-5 sm:grid-cols-2">
-                  <SelectField
-                    id="project-settings-build-type"
-                    label={t('Build type', 'Build-Typ')}
-                    value={settings.buildType}
-                    onChange={(event) => {
-                      const buildType = event.target.value as ProjectBuildType;
-                      setSettings((current) => ({
-                        ...current,
-                        buildType,
-                        staticBasePath: buildType === 'node' || buildType === 'dockerfile' ? null : current.staticBasePath,
-                      }));
-                    }}
-                    disabled={saveSettings.isPending || project.status === 'deploying' || deletionFailed}
-                  >
-                    <option value="auto">{t('Detect automatically', 'Automatisch erkennen')}</option>
-                    <option value="static">{t('Static website', 'Statische Website')}</option>
-                    <option value="node">Node.js / Next.js</option>
-                    <option value="dockerfile">Dockerfile</option>
-                  </SelectField>
-                  <Field
-                    id="project-settings-root-directory"
-                    label={t('Project directory', 'Projektverzeichnis')}
-                    value={settings.rootDirectory}
-                    onChange={(event) => setSettings((current) => ({ ...current, rootDirectory: event.target.value }))}
-                    error={settingsErrors.rootDirectory}
-                    hint={t('Relative to the repository or archive root, usually .', 'Relativ zum Repository- oder Archiv-Root, meist .')}
-                    autoCapitalize="none"
-                    autoCorrect="off"
-                    spellCheck={false}
-                    disabled={saveSettings.isPending || project.status === 'deploying' || deletionFailed}
-                  />
-                  {settings.buildType === 'dockerfile' && (
-                    <Field
-                      id="project-settings-dockerfile"
-                      label={t('Dockerfile path', 'Dockerfile-Pfad')}
-                      value={settings.dockerfilePath}
-                      onChange={(event) => setSettings((current) => ({ ...current, dockerfilePath: event.target.value }))}
-                      error={settingsErrors.dockerfilePath}
-                      autoCapitalize="none"
-                      autoCorrect="off"
-                      spellCheck={false}
-                      disabled={saveSettings.isPending || project.status === 'deploying' || deletionFailed}
-                    />
-                  )}
-                  {managedFileStorageRuntime ? (
-                    <Alert role="note" className="sm:col-span-2">
-                      <Box />
-                      <AlertTitle>{t('Managed file runtime', 'Verwaltete Datei-Laufzeit')}</AlertTitle>
-                      <AlertDescription>{t(
-                        'Shelter serves this file storage through its fixed internal web runtime on port 8080 and checks /. Application port and health-check path cannot be changed for this runtime.',
-                        'Shelter stellt diese Dateiablage über seine feste interne Web-Laufzeit auf Port 8080 bereit und prüft /. Anwendungs-Port und Healthcheck-Pfad sind für diese Laufzeit nicht änderbar.',
-                      )}</AlertDescription>
-                    </Alert>
-                  ) : (
-                    <>
-                      <Field
-                        id="project-settings-port"
-                        label={t('Application port', 'Anwendungs-Port')}
-                        type="number"
-                        min={1}
-                        max={65_535}
-                        step={1}
-                        value={settings.port}
-                        onChange={(event) => setSettings((current) => ({ ...current, port: event.target.value }))}
-                        error={settingsErrors.port}
-                        hint={t('Fallback for Node and Docker runtimes', 'Fallback für Node- und Docker-Laufzeiten')}
+                <CardContent className="border-t pt-4">
+                  <button type="button" className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-sm text-left focus-visible:outline-2 focus-visible:outline-ring"
+                    aria-expanded={advancedSettings} aria-controls="advanced-project-settings"
+                    onClick={() => setAdvancedSettings(open => !open)}>
+                    <span className="font-medium">{advancedSettings ? t('Hide advanced settings', 'Erweiterte Einstellungen ausblenden') : t('Advanced settings', 'Erweiterte Einstellungen')}</span>
+                    <ChevronRight className={cn('size-4 shrink-0 text-muted-foreground', advancedSettings && 'rotate-90')} aria-hidden="true" />
+                  </button>
+                  <p className="mt-1 text-sm text-muted-foreground">{t('Build, routing and app limits', 'Build, Routing und App-Limits')}</p>
+                  {advancedError && !advancedSettings && <p role="alert" className="mt-2 text-sm text-destructive">
+                    {t('Check advanced settings before saving.', 'Prüfe vor dem Speichern die erweiterten Einstellungen.')} {advancedError}
+                  </p>}
+                </CardContent>
+                <div id="advanced-project-settings" hidden={!advancedSettings}>
+                  {advancedSettings && <div className="grid gap-6">
+                    <section className="grid gap-5 border-t pt-5">
+                    <CardHeader>
+                      <CardTitle>{t('Build and routing', 'Build und Routing')}</CardTitle>
+                      <CardDescription>{t('Controls detection, build context, and health checks.', 'Steuert Erkennung, Build-Kontext und Healthcheck.')}</CardDescription>
+                    </CardHeader>
+                    <CardContent className="grid gap-5 sm:grid-cols-2">
+                      <SelectField
+                        id="project-settings-build-type"
+                        label={t('Build type', 'Build-Typ')}
+                        value={settings.buildType}
+                        onChange={(event) => {
+                          const buildType = event.target.value as ProjectBuildType;
+                          setSettings((current) => ({
+                            ...current,
+                            buildType,
+                            staticBasePath: buildType === 'node' || buildType === 'dockerfile' ? null : current.staticBasePath,
+                          }));
+                        }}
                         disabled={saveSettings.isPending || project.status === 'deploying' || deletionFailed}
-                      />
+                      >
+                        <option value="auto">{t('Detect automatically', 'Automatisch erkennen')}</option>
+                        <option value="static">{t('Static website', 'Statische Website')}</option>
+                        <option value="node">Node.js / Next.js</option>
+                        <option value="dockerfile">Dockerfile</option>
+                      </SelectField>
                       <Field
-                        id="project-settings-healthcheck"
-                        label={t('Health check path', 'Healthcheck-Pfad')}
-                        value={settings.healthcheckPath}
-                        onChange={(event) => setSettings((current) => ({ ...current, healthcheckPath: event.target.value }))}
-                        error={settingsErrors.healthcheckPath}
-                        placeholder="/"
+                        id="project-settings-root-directory"
+                        label={t('Project directory', 'Projektverzeichnis')}
+                        value={settings.rootDirectory}
+                        onChange={(event) => setSettings((current) => ({ ...current, rootDirectory: event.target.value }))}
+                        error={settingsErrors.rootDirectory}
+                        hint={t('Relative to the repository or archive root, usually .', 'Relativ zum Repository- oder Archiv-Root, meist .')}
                         autoCapitalize="none"
                         autoCorrect="off"
                         spellCheck={false}
                         disabled={saveSettings.isPending || project.status === 'deploying' || deletionFailed}
                       />
-                    </>
-                  )}
-                  <Field
-                    id="project-settings-memory"
-                    label={t('Memory limit', 'Arbeitsspeicher-Limit')}
-                    value={settings.memoryLimit}
-                    onChange={(event) => setSettings((current) => ({ ...current, memoryLimit: event.target.value }))}
-                    error={settingsErrors.memoryLimit}
-                    hint={t('For example 512m or 2g', 'Zum Beispiel 512m oder 2g')}
-                    autoCapitalize="none"
-                    spellCheck={false}
-                    disabled={saveSettings.isPending || project.status === 'deploying' || deletionFailed}
-                  />
-                  <Field
-                    id="project-settings-cpu"
-                    label={t('CPU limit', 'CPU-Limit')}
-                    type="number"
-                    min="0.1"
-                    step="0.1"
-                    value={settings.cpuLimit}
-                    onChange={(event) => setSettings((current) => ({ ...current, cpuLimit: event.target.value }))}
-                    error={settingsErrors.cpuLimit}
-                    hint={t('For example 0.5 or 2', 'Zum Beispiel 0.5 oder 2')}
-                    disabled={saveSettings.isPending || project.status === 'deploying' || deletionFailed}
-                  />
-                  {settingsSupportsStaticBasePath && (
-                    <StaticBasePathControl
-                      id="settings-static-base-path"
-                      value={settings.staticBasePath}
-                      onChange={(staticBasePath) => setSettings((current) => ({ ...current, staticBasePath }))}
-                      disabled={saveSettings.isPending || project.status === 'deploying' || deletionFailed}
-                      className="sm:col-span-2"
-                    />
-                  )}
-                </CardContent>
-                <CardFooter className="flex flex-col items-stretch justify-between gap-3 border-t bg-muted/20 sm:flex-row sm:items-center">
-                  <span className="text-xs leading-relaxed text-muted-foreground">
+                      {settings.buildType === 'dockerfile' && (
+                        <Field
+                          id="project-settings-dockerfile"
+                          label={t('Dockerfile path', 'Dockerfile-Pfad')}
+                          value={settings.dockerfilePath}
+                          onChange={(event) => setSettings((current) => ({ ...current, dockerfilePath: event.target.value }))}
+                          error={settingsErrors.dockerfilePath}
+                          autoCapitalize="none"
+                          autoCorrect="off"
+                          spellCheck={false}
+                          disabled={saveSettings.isPending || project.status === 'deploying' || deletionFailed}
+                        />
+                      )}
+                      {managedFileStorageRuntime ? (
+                        <Alert role="note" className="sm:col-span-2">
+                          <Box />
+                          <AlertTitle>{t('Managed file runtime', 'Verwaltete Datei-Laufzeit')}</AlertTitle>
+                          <AlertDescription>{t(
+                            'Shelter serves this file storage through its fixed internal web runtime on port 8080 and checks /. Application port and health-check path cannot be changed for this runtime.',
+                            'Shelter stellt diese Dateiablage über seine feste interne Web-Laufzeit auf Port 8080 bereit und prüft /. Anwendungs-Port und Healthcheck-Pfad sind für diese Laufzeit nicht änderbar.',
+                          )}</AlertDescription>
+                        </Alert>
+                      ) : (
+                        <>
+                          <Field
+                            id="project-settings-port"
+                            label={t('Application port', 'Anwendungs-Port')}
+                            type="number"
+                            min={1}
+                            max={65_535}
+                            step={1}
+                            value={settings.port}
+                            onChange={(event) => setSettings((current) => ({ ...current, port: event.target.value }))}
+                            error={settingsErrors.port}
+                            hint={t('Fallback for Node and Docker runtimes', 'Fallback für Node- und Docker-Laufzeiten')}
+                            disabled={saveSettings.isPending || project.status === 'deploying' || deletionFailed}
+                          />
+                          <Field
+                            id="project-settings-healthcheck"
+                            label={t('Health check path', 'Healthcheck-Pfad')}
+                            value={settings.healthcheckPath}
+                            onChange={(event) => setSettings((current) => ({ ...current, healthcheckPath: event.target.value }))}
+                            error={settingsErrors.healthcheckPath}
+                            placeholder="/"
+                            autoCapitalize="none"
+                            autoCorrect="off"
+                            spellCheck={false}
+                            disabled={saveSettings.isPending || project.status === 'deploying' || deletionFailed}
+                          />
+                        </>
+                      )}
+                      {settingsSupportsStaticBasePath && (
+                        <StaticBasePathControl
+                          id="settings-static-base-path"
+                          value={settings.staticBasePath}
+                          onChange={(staticBasePath) => setSettings((current) => ({ ...current, staticBasePath }))}
+                          disabled={saveSettings.isPending || project.status === 'deploying' || deletionFailed}
+                          className="sm:col-span-2"
+                        />
+                      )}
+                    </CardContent>
+                    </section>
+
+                    <section className="grid gap-5 border-t pt-5">
+                    <CardHeader>
+                      <CardTitle>{t('App resources', 'App-Ressourcen')}</CardTitle>
+                      <CardDescription>{t('Memory and CPU for the running app. Build memory is managed separately in Settings → Builds.', 'Arbeitsspeicher und CPU für die laufende App. Build-Arbeitsspeicher wird separat unter Einstellungen → Builds verwaltet.')}</CardDescription>
+                    </CardHeader>
+                    <CardContent className="grid gap-5">
+                      {capacity ? <>
+                        <dl className="grid grid-cols-2 gap-4 rounded-xl bg-muted/30 p-4 sm:grid-cols-3">
+                          {[
+                            [t('Server RAM', 'Server-RAM'), memoryCopy(capacity.memory.totalBytes)],
+                            [t('Project RAM budget', 'RAM-Spielraum für dieses Projekt'), memoryCopy(capacity.memory.maximumBytes)],
+                            [t('Other project RAM limits', 'RAM-Limits anderer Projekte'), memoryCopy(capacity.memory.otherProjectLimitsBytes)],
+                            [t('Server CPU', 'Server-CPU'), `${capacity.cpu.totalCores} vCPU`],
+                            [t('Project CPU budget', 'CPU-Spielraum für dieses Projekt'), `${new Intl.NumberFormat(locale, { maximumFractionDigits: 2 }).format(capacity.cpu.maximumCores)} vCPU`],
+                            [t('Other project CPU limits', 'CPU-Limits anderer Projekte'), `${new Intl.NumberFormat(locale, { maximumFractionDigits: 2 }).format(capacity.cpu.otherProjectLimitsCores)} vCPU`],
+                          ].map(([label, value], index) => <div key={label} className={['order-1 sm:order-none', 'order-3 sm:order-none', 'order-5 sm:order-none', 'order-2 sm:order-none', 'order-4 sm:order-none', 'order-6 sm:order-none'][index]}><dt className="text-xs text-muted-foreground">{label}</dt><dd className="mt-1 font-mono text-base font-medium">{value}</dd></div>)}
+                        </dl>
+                        <p className="text-sm text-muted-foreground">{t('Currently available RAM: {free}. System headroom: {system}. CPU load: {cpu}%. Budgets account for other configured project limits; CPU time is shared and limits do not reserve resources.', 'Aktuell verfügbares RAM: {free}. Puffer für das System: {system}. CPU-Auslastung: {cpu}%. Der Spielraum berücksichtigt die konfigurierten Limits anderer Projekte; CPU-Zeit wird geteilt und Limits reservieren keine Ressourcen.', { free: memoryCopy(capacity.memory.availableBytes), system: memoryCopy(capacity.memory.systemHeadroomBytes), cpu: new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(capacity.cpu.usagePercent) })}</p>
+                      </> : <p role="status" className="text-sm text-muted-foreground">{resourcesQuery.isPending
+                        ? t('Reading server capacity …', 'Serverkapazität wird gelesen …')
+                        : t('No recent server measurements are available. Existing limits remain editable; the project budget cannot be calculated yet.', 'Es liegen keine aktuellen Servermessungen vor. Bestehende Limits bleiben bearbeitbar; der Projekt-Spielraum kann noch nicht berechnet werden.')}</p>}
+                      <FieldGroup className="grid gap-5 sm:grid-cols-2">
+                        <MemoryLimitControl maximum={maximumMemory / 1024 ** 2} budget={memoryBudget} id="project-settings-memory" label={t('Memory', 'Arbeitsspeicher')} value={settings.memoryLimit}
+                          onChange={(memoryLimit) => setSettings((current) => ({ ...current, memoryLimit }))}
+                          error={settingsErrors.memoryLimit} disabled={saveSettings.isPending || project.status === 'deploying' || deletionFailed} />
+                        <CpuLimitControl maximum={maximumCpu} budget={cpuBudget} id="project-settings-cpu" label={t('CPU limit', 'CPU-Limit')} value={settings.cpuLimit}
+                          onChange={(cpuLimit) => setSettings((current) => ({ ...current, cpuLimit }))}
+                          error={settingsErrors.cpuLimit} disabled={saveSettings.isPending || project.status === 'deploying' || deletionFailed} />
+                      </FieldGroup>
+                    </CardContent>
+                    </section>
+                  </div>}
+                </div>
+                <CardFooter className="flex-col items-stretch justify-between sm:flex-row sm:items-center">
+                  <span className="text-sm leading-relaxed text-muted-foreground">
+                    {settingsDirty && <Badge variant="secondary" className="mr-2">{t('Unsaved changes', 'Ungespeicherte Änderungen')}</Badge>}
                     {project.status === 'deploying'
                       ? t('Build settings are locked during a deployment.', 'Build-Einstellungen sind während eines Deployments gesperrt.')
-                      : t('The running version stays unchanged until you deploy again.', 'Die laufende Version bleibt unverändert, bis du neu deployst.')}
+                      : t('Saving keeps your live version online.', 'Beim Speichern bleibt die aktuelle Version online.')}
                   </span>
                   <Button
                     type="submit"
@@ -1662,10 +1642,13 @@ export function ProjectPage() {
                 <CardDescription className="max-w-3xl leading-relaxed">{deletionFailed
                   ? t('The project remains disconnected from public routing until all managed resources have been cleaned up safely.', 'Das Projekt bleibt vom öffentlichen Routing getrennt, bis alle verwalteten Ressourcen sicher bereinigt wurden.')
                   : t('Removes the application, deployments, logs, secrets, source data, and all DNS records managed by Shelter for this project.', 'Entfernt Anwendung, Deployments, Logs, Secrets, Quelldaten und alle von Shelter verwalteten DNS-Einträge dieses Projekts.')}</CardDescription>
-                <CardAction><ShieldAlert className="size-4 text-destructive" aria-hidden="true" /></CardAction>
-                <Button className="mt-3 w-fit" variant="danger" onClick={() => { deleteProject.reset(); setDeleteConfirmation(''); setDeleteOpen(true); }}>
+                <CardAction className="hidden sm:block"><ShieldAlert className="size-4 text-destructive" aria-hidden="true" /></CardAction>
+                {boundModel ? <p className="mt-3 text-sm text-muted-foreground">
+                  {t('Disconnect the AI model before deleting this app.', 'Trenne das KI-Modell, bevor du diese App löschst.')}{" "}
+                  <Link className="underline underline-offset-4" to={'/services/models/'+boundModel.id+'?tab=apps'}>{t('Manage connection','Verbindung verwalten')}</Link>
+                </p> : <Button className="mt-3 w-fit" variant="danger" onClick={() => { deleteProject.reset(); setDeleteConfirmation(''); setDeleteOpen(true); }}>
                   <Trash2 /> {deletionFailed ? t('Retry cleanup…', 'Cleanup wiederholen …') : t('Delete project…', 'Projekt löschen …')}
-                </Button>
+                </Button>}
               </CardHeader>
             </Card>
           </motion.section>

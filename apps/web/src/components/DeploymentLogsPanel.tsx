@@ -1,5 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import {
+  ChevronLeft,
+  ChevronRight,
   Copy,
   LoaderCircle,
   Pause,
@@ -25,9 +27,16 @@ import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip';
 import { useI18n } from '@/i18n';
 
 export function DeploymentLogsPanel({ deployment }: { deployment?: Deployment }) {
+  // A new route must never briefly render the previous deployment's stream.
+  return <DeploymentOutput key={deployment?.id} deployment={deployment} />;
+}
+
+function DeploymentOutput({ deployment }: { deployment: Deployment | undefined }) {
   const { t } = useI18n();
   const [streamedLines, setStreamedLines] = useState<Array<{ id?: number; line: string }>>([]);
   const [following, setFollowing] = useState(true);
+  const [pages, setPages] = useState([0]);
+  const after = pages.at(-1) ?? 0;
   const [wrapLines, setWrapLines] = useState(false);
   const [streamError, setStreamError] = useState(false);
   const [streamRevision, setStreamRevision] = useState(0);
@@ -35,19 +44,13 @@ export function DeploymentLogsPanel({ deployment }: { deployment?: Deployment })
   const streamCursor = useRef(0);
   const active = Boolean(deployment && activeDeploymentStates.has(deployment.status));
   const logs = useQuery({
-    queryKey: ['deployment-logs', deployment?.id],
-    queryFn: () => api.deploymentLogs(deployment!.id),
+    // The final status can arrive before the last SSE event. Fetch an
+    // authoritative archive page even when the live snapshot is fresh.
+    queryKey: ['deployment-logs', deployment?.id, active ? 'live' : 'archive', after],
+    queryFn: () => api.deploymentLogs(deployment!.id, after),
     enabled: Boolean(deployment?.id),
     refetchInterval: false,
   });
-
-  useEffect(() => {
-    setStreamedLines([]);
-    streamCursor.current = 0;
-    setFollowing(true);
-    setStreamError(false);
-    setStreamRevision(0);
-  }, [deployment?.id]);
 
   useEffect(() => {
     if (logs.isSuccess) streamCursor.current = Math.max(streamCursor.current, logs.data.lastId);
@@ -61,6 +64,7 @@ export function DeploymentLogsPanel({ deployment }: { deployment?: Deployment })
       (line, logId) => {
         if (logId && logId <= streamCursor.current) return;
         if (logId) streamCursor.current = logId;
+        setStreamError(false);
         setStreamedLines((current) => [...current.slice(-499), { id: logId, line }]);
       },
       () => setStreamError(true),
@@ -68,39 +72,47 @@ export function DeploymentLogsPanel({ deployment }: { deployment?: Deployment })
     );
   }, [deployment?.id, active, logs.isSuccess, logs.data?.lastId, streamRevision]);
 
-  useEffect(() => {
-    if (following && viewportRef.current) viewportRef.current.scrollTop = viewportRef.current.scrollHeight;
-  }, [following, streamedLines.length, logs.data?.content]);
-
   const content = [
     logs.data?.content,
-    ...streamedLines
+    ...(active ? streamedLines : [])
       .filter((entry) => !entry.id || entry.id > (logs.data?.lastId ?? 0))
       .map((entry) => entry.line),
   ].filter(Boolean).join('\n');
+  const paged = !active && (after > 0 || logs.data?.hasMore);
+
+  useEffect(() => {
+    const viewport = viewportRef.current;
+    if (!viewport || !logs.isSuccess) return;
+    if (active && following) viewport.scrollTop = viewport.scrollHeight;
+  }, [active, following, streamedLines, wrapLines, logs.data, logs.isSuccess]);
+
+  useEffect(() => {
+    if (!active && viewportRef.current) viewportRef.current.scrollTop = 0;
+  }, [active, after]);
 
   async function copyLogs() {
     if (!content) return;
     try {
       await navigator.clipboard.writeText(content);
-      toast.success(t('Build logs copied', 'Build-Logs kopiert'));
+      toast.success(paged ? t('Log page copied', 'Log-Seite kopiert') : t('Build logs copied', 'Build-Logs kopiert'));
     } catch {
       toast.error(t('Build logs could not be copied', 'Build-Logs konnten nicht kopiert werden'));
     }
   }
 
   return (
-    <Card className="w-full min-w-0 max-w-full gap-0 overflow-hidden border-black/20 bg-terminal py-0 text-terminal-foreground">
-      <CardHeader className="flex min-h-13 grid-cols-[1fr_auto] items-center gap-3 border-b border-white/10 px-4 py-3">
-        <CardTitle className="truncate font-mono text-xs text-white/80">{t('Build output', 'Build-Ausgabe')}</CardTitle>
+    <Card aria-labelledby="deployment-logs-title" className="w-full min-w-0 max-w-full gap-0 overflow-hidden bg-terminal py-0 text-terminal-foreground">
+      <CardHeader className="flex min-h-13 flex-wrap items-center justify-between gap-2 border-b border-terminal-foreground/15 px-4 py-3">
+        <CardTitle><h2 id="deployment-logs-title">{t('Build output', 'Build-Ausgabe')}</h2></CardTitle>
         <div className="flex items-center gap-1">
           <Tooltip>
             <TooltipTrigger asChild>
               <Button
                 variant="ghost"
                 size="icon-sm"
-                className={cn('text-white/55 hover:bg-white/10 hover:text-white', wrapLines && 'bg-white/10 text-white')}
+                className={cn('text-terminal-foreground/75 hover:bg-white/10 hover:text-white', wrapLines && 'bg-white/10 text-white')}
                 onClick={() => setWrapLines((value) => !value)}
+                aria-pressed={wrapLines}
                 aria-label={wrapLines ? t('Disable line wrapping', 'Zeilenumbruch deaktivieren') : t('Enable line wrapping', 'Zeilenumbruch aktivieren')}
               >
                 <WrapText aria-hidden="true" />
@@ -113,44 +125,46 @@ export function DeploymentLogsPanel({ deployment }: { deployment?: Deployment })
               <Button
                 variant="ghost"
                 size="icon-sm"
-                className="text-white/55 hover:bg-white/10 hover:text-white"
+                className="text-terminal-foreground/75 hover:bg-white/10 hover:text-white"
                 onClick={copyLogs}
                 disabled={!content}
-                aria-label={t('Copy logs', 'Logs kopieren')}
+                aria-label={paged ? t('Copy this page', 'Diese Seite kopieren') : t('Copy logs', 'Logs kopieren')}
               >
                 <Copy aria-hidden="true" />
               </Button>
             </TooltipTrigger>
-            <TooltipContent>{t('Copy logs', 'Logs kopieren')}</TooltipContent>
+            <TooltipContent>{paged ? t('Copy this page', 'Diese Seite kopieren') : t('Copy logs', 'Logs kopieren')}</TooltipContent>
           </Tooltip>
           <Badge
             variant="outline"
             className={cn(
-              'ml-1 border-white/15 bg-white/5 font-mono text-[0.62rem] text-white/65',
+              'ml-1 border-terminal-foreground/20 bg-terminal font-mono text-[0.65rem] text-terminal-foreground/80',
               active && 'border-terminal-foreground/25 bg-terminal-foreground/10 text-terminal-foreground',
             )}
           >
-            <span className={cn('size-1.5 rounded-full bg-current', active && 'status-pulse')} aria-hidden="true" />
-            {active ? 'LIVE' : t('ARCHIVE', 'ARCHIV')}
+            <span className={cn('size-1.5 rounded-full bg-current', active && !streamError && 'status-pulse')} aria-hidden="true" />
+            {active ? streamError ? 'OFFLINE' : 'LIVE' : t('ARCHIVE', 'ARCHIV')}
           </Badge>
         </div>
       </CardHeader>
 
       <div
         ref={viewportRef}
-        className="terminal-scrollbar relative h-[min(32rem,55svh)] min-h-80 w-full min-w-0 max-w-full overflow-x-auto overflow-y-auto px-4 py-4 font-mono text-xs leading-6 text-white/72"
+        className="terminal-scrollbar relative h-[clamp(15rem,55svh,32rem)] w-full min-w-0 max-w-full overflow-x-auto overflow-y-auto px-4 py-4 font-mono text-xs leading-6 text-terminal-foreground/90"
+        role="region"
         aria-label={t('Deployment logs', 'Deployment-Logs')}
         tabIndex={0}
         onScroll={(event) => {
+          if (!active) return;
           const element = event.currentTarget;
           const atBottom = element.scrollHeight - element.scrollTop - element.clientHeight < 32;
           setFollowing(atBottom);
         }}
       >
         {!deployment ? (
-          <p className="text-white/45">{t('No logs are available for this deployment.', 'Für dieses Deployment sind keine Logs verfügbar.')}</p>
+          <p className="text-terminal-foreground/70">{t('No logs are available for this deployment.', 'Für dieses Deployment sind keine Logs verfügbar.')}</p>
         ) : logs.isLoading ? (
-          <p className="flex items-center gap-2 text-white/45"><LoaderCircle className="size-3.5 animate-spin" /> {t('Loading logs …', 'Logs werden geladen …')}</p>
+          <p className="flex items-center gap-2 text-terminal-foreground/70"><LoaderCircle className="size-3.5 animate-spin" /> {t('Loading logs …', 'Logs werden geladen …')}</p>
         ) : logs.isError ? (
           <div className="flex flex-col items-start gap-3 text-terminal-foreground">
             <span>{logs.error instanceof Error ? logs.error.message : t('Logs could not be loaded.', 'Logs konnten nicht geladen werden.')}</span>
@@ -159,36 +173,46 @@ export function DeploymentLogsPanel({ deployment }: { deployment?: Deployment })
             </Button>
           </div>
         ) : content ? (
-          <pre className={cn('m-0 min-w-max font-inherit', wrapLines && 'min-w-0 whitespace-pre-wrap break-words')}>{content}</pre>
+          <pre className={cn('m-0 min-w-max font-inherit', wrapLines && 'min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]')}>{content}</pre>
         ) : (
-          <p className="text-white/45">{t('No output yet.', 'Noch keine Ausgabe.')}</p>
-        )}
-
-        {!following && content && (
-          <Button
-            variant="outline"
-            size="sm"
-            className="sticky bottom-2 left-1/2 -translate-x-1/2 border-white/15 bg-terminal/95 text-white shadow-lg hover:bg-white/10"
-            onClick={() => setFollowing(true)}
-          >
-            <Play /> {t('Follow live', 'Live folgen')}
-          </Button>
+          <p className="text-terminal-foreground/70">{after ? t('End of output.', 'Ende der Ausgabe.') : t('No output yet.', 'Noch keine Ausgabe.')}</p>
         )}
       </div>
 
-      <CardFooter className="flex min-h-10 flex-wrap justify-between gap-2 border-t border-white/10 bg-white/3 px-4 py-2 font-mono text-[0.62rem] tracking-wide text-white/40">
-        <span>{deployment ? `DEPLOY ${deployment.id.slice(0, 8).toUpperCase()}` : t('NO DEPLOYMENT', 'KEIN DEPLOYMENT')}</span>
-        <span className="flex min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-1">
-          {streamError && active && (
-            <button className="max-w-full text-left text-terminal-foreground underline underline-offset-2" type="button" onClick={() => { setStreamError(false); setStreamRevision((value) => value + 1); }}>
-              {t('Stream interrupted · reconnect', 'Stream unterbrochen · neu verbinden')}
-            </button>
-          )}
-          <span className="flex items-center gap-1.5">
-            {following ? <Play className="size-3" /> : <Pause className="size-3" />}
-            {following ? t('FOLLOWING', 'FOLGT') : t('PAUSED', 'PAUSIERT')}
-          </span>
-        </span>
+      <CardFooter className="min-h-12 justify-between gap-2 border-terminal-foreground/15 bg-terminal px-4 py-2 text-xs text-terminal-foreground/75">
+        {paged ? (
+          <>
+            <Button variant="ghost" size="sm" disabled={pages.length === 1 || logs.isFetching} onClick={() => setPages(current => current.slice(0, -1))}>
+              <ChevronLeft data-icon="inline-start" /> {t('Previous', 'Zurück')}
+            </Button>
+            <span role="status">{t('Page {number}', 'Seite {number}', { number: pages.length })}</span>
+            <Button variant="ghost" size="sm" disabled={!logs.data?.hasMore || logs.isFetching} onClick={() => {
+              if (logs.data?.hasMore) setPages(current => [...current, logs.data.lastId]);
+            }}>
+              {t('Next', 'Weiter')} <ChevronRight data-icon="inline-end" />
+            </Button>
+          </>
+        ) : (
+          <>
+            <span className="font-mono">{deployment ? deployment.id.slice(0, 12) : t('No deployment', 'Kein Deployment')}</span>
+            {!active && content && (
+              <span className="tabular-nums">{content.includes('\n')
+                ? t('{count} lines', '{count} Zeilen', { count: content.split('\n').length })
+                : t('1 line', '1 Zeile')}</span>
+            )}
+            {active && streamError && (
+              <button className="text-left text-terminal-foreground underline underline-offset-2" type="button" onClick={() => { setStreamError(false); setStreamRevision(value => value + 1); }}>
+                {t('Stream interrupted · reconnect', 'Stream unterbrochen · neu verbinden')}
+              </button>
+            )}
+            {active && !streamError && (
+              <Button variant="ghost" size="sm" aria-pressed={following} onClick={() => setFollowing(value => !value)}>
+                {following ? <Pause data-icon="inline-start" /> : <Play data-icon="inline-start" />}
+                {following ? t('Pause scrolling', 'Scrollen pausieren') : t('Follow live', 'Live folgen')}
+              </Button>
+            )}
+          </>
+        )}
       </CardFooter>
     </Card>
   );

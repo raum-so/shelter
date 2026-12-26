@@ -9,7 +9,7 @@ describe('isLikelyFileStorageFolder', () => {
   it('recognizes media and document folders', () => {
     expect(isLikelyFileStorageFolder([
       file('campaign/cover.jpg'),
-      file('campaign/gallery/frog.avif'),
+      file('campaign/gallery/meadow.avif'),
       file('campaign/press-kit.pdf'),
       file('campaign/README'),
     ])).toBe(true);

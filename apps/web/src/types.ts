@@ -1,3 +1,14 @@
+export interface BuildResourceState {
+  memoryLimit: string | null;
+  effectiveMemory: string;
+  maximumMemory: string;
+  availableOptions: string[];
+  appliedMemory: string | null;
+  pending: boolean;
+  workerOnline: boolean;
+  busy: boolean;
+}
+
 export type ProjectStatus = 'live' | 'deploying' | 'failed' | 'stopped' | 'draft' | string;
 export type DeploymentStatus =
   | 'queued'
@@ -14,6 +25,7 @@ export type DeploymentStatus =
   | string;
 
 export type DeploymentFailureKind =
+  | 'capacity'
   | 'timeout'
   | 'cancelled'
   | 'build'
@@ -44,7 +56,8 @@ export interface Session {
 export type AgentScope =
   | 'agent:read' | 'agent:runtime' | 'agent:host' | 'agent:deploy' | 'agent:cancel'
   | 'agent:rollback' | 'agent:preview' | 'agent:environment' | 'agent:domains'
-  | 'agent:create' | 'agent:delete' | 'agent:supabase' | 'agent:restore';
+  | 'agent:create' | 'agent:delete' | 'agent:supabase' | 'agent:restore' | 'agent:backup-copy' | 'agent:analytics' | 'agent:upload'
+  | 'agent:model-read' | 'agent:model-provision' | 'agent:model-invoke' | 'agent:model-bind' | 'agent:model-delete';
 
 export type ApiTokenScope =
   | AgentScope
@@ -60,6 +73,7 @@ export interface ApiTokenSummary {
   allInstances?: boolean;
   projectIds?: string[];
   instanceIds?: string[];
+  modelIds?: string[];
   projectId?: string | null;
   id: string;
   name: string;
@@ -86,6 +100,7 @@ export interface AgentGrantInput extends Omit<CreateApiTokenInput, 'access' | 'p
   allInstances?: boolean;
   projectIds: string[];
   instanceIds: string[];
+  modelIds?: string[];
   permissions: AgentScope[];
 }
 
@@ -121,7 +136,14 @@ export interface ExternalDomainDetails {
   records: Array<{ type: 'TXT' | 'CNAME' | 'ALIAS'; name: string; value: string }>;
 }
 
+export interface DomainForwarding {
+  primaryDomainId: string | null;
+  redirectDomainIds: string[];
+}
+
 export interface Domain {
+  isPrimary?: boolean;
+  redirectToDomainId?: string | null;
   connection?: 'cloudflare' | 'external';
   external?: ExternalDomainDetails;
   id: string;
@@ -143,7 +165,25 @@ export interface DomainAccessInput {
   seoIndexing: boolean;
 }
 
+export interface DeploymentProgress {
+  state:'waiting'|'capacity'|'stalled'|'working'|'finished'|'offline';
+  phase:string;
+  attempt:number;
+  reason:'memory'|'disk'|'measurements'|'docker'|null;
+  lastProgressAt:string;
+  waitMs:number;
+}
+export interface RollbackReview {
+  revision:string;
+  activeId:string|null;
+  activeReference:string|null;
+  targetId:string;
+  hostname:string|null;
+  environment:'built'|'changed'|'same'|'current';
+}
 export interface Deployment {
+  progress?:DeploymentProgress;
+  rollbackReview?:RollbackReview|null;
   id: string;
   status: DeploymentStatus;
   projectId?: string;
@@ -407,6 +447,7 @@ export interface OverviewStats {
 }
 
 export interface Overview {
+  pinnedProjectIds?: string[];
   stats?: OverviewStats;
   projects?: Project[];
   recentDeployments?: Deployment[];
@@ -501,7 +542,27 @@ export interface ServerMetricsHistoryPoint {
   applicationNetworkTransmitBytesPerSecond: number;
 }
 
+export interface WorkerActivity {
+  connected:boolean;
+  working:number;
+  waiting:number;
+  oldestWaitMs:number;
+  maximumWaitMs:number;
+  failedChecks:number;
+  restarts:number;
+  diskPressure:number;
+  oldestBackup:string|null;
+  missingBackups:number;
+  operations: (Omit<DeploymentProgress, 'waitMs'> & {
+    id: string;
+    kind: string;
+    startedAt: string | null;
+    queuedAt: string;
+    resource?: { id: string; name: string };
+  })[];
+}
 export interface ServerMetricsResponse {
+  operations?:WorkerActivity;
   status: ServerMetricsStatus;
   sampledAt: string | null;
   intervalSeconds: number;
@@ -680,6 +741,7 @@ export interface GitProjectInput {
 }
 
 export interface UploadProjectInput extends Omit<GitProjectInput, 'repositoryUrl' | 'branch'> {
+  runtimeProfile?: "inference-cpu";
   sourceLabel?: string;
 }
 
@@ -751,4 +813,12 @@ export interface ControlPlaneUpdateState {
   releaseInstallation: boolean;
   workerOnline: boolean;
   job: { id: string; tag: string; fromVersion: string; phase: 'queued' | 'verifying' | 'installing' | 'succeeded' | 'failed'; updatedAt?: string } | null;
+}
+
+export interface ProjectResourceCapacity {
+  sampledAt: string | null;
+  capacity: {
+    memory: { totalBytes: number; availableBytes: number; otherProjectLimitsBytes: number; systemHeadroomBytes: number; maximumBytes: number };
+    cpu: { totalCores: number; usagePercent: number; otherProjectLimitsCores: number; maximumCores: number };
+  } | null;
 }

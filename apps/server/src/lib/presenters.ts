@@ -1,5 +1,6 @@
 import type { DeploymentRow, DomainRow, ProjectDeletionRow, ProjectRow, PublicDeployment, PublicProject } from "../types/models.js";
 import { parseStoredProjectAnalysis } from "../services/project-analysis.js";
+import { forwardingFields } from "../services/domain-forwarding.js";
 
 export function presentDeployment(row: DeploymentRow): PublicDeployment {
   const started = row.started_at ? new Date(row.started_at).getTime() : null;
@@ -86,6 +87,7 @@ export function presentProject(
 
   if (domains) {
     project.domains = domains.map((domain) => ({
+      ...forwardingFields(domain),
       id: domain.id,
       hostname: domain.hostname,
       connection: domain.connection ?? "cloudflare",

@@ -52,6 +52,16 @@ describe("repository identity and manifest analysis", () => {
     expect(await readdir(root)).toEqual([".git"]);
   });
 
+  it("does not claim a match when Git metadata was truncated", async () => {
+    execFileSync("git", ["init","--initial-branch=main"], { cwd: root, stdio: "ignore" });
+    execFileSync("git", ["remote","add","origin","https://example.org/org/" + "a".repeat(5200)], { cwd: root, stdio: "ignore" });
+    await saveLink(root, origin, project.id, directory);
+    await expect(matchProjects([project], origin, root, {}, directory)).rejects.toMatchObject({
+      code: "GIT_UNAVAILABLE",
+      message: expect.not.stringContaining("example.org")
+    });
+  });
+
   it("accepts a trusted local link to an uploaded source in a Git checkout without claiming to deploy its remote", async () => {
     const uploaded = { id: "prj_upload", sourceType: "upload", rootDirectory: "." };
     execFileSync("git", ["init","--initial-branch=main"], { cwd: root, stdio: "ignore" });

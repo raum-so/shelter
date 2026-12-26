@@ -20,6 +20,7 @@ import { Input } from './ui/input';
 import { NativeSelect, NativeSelectOption } from './ui/native-select';
 import { Skeleton } from './ui/skeleton';
 import { DomainAccessSettings } from './DomainAccessSettings';
+import { DomainForwardingSettings } from './DomainForwardingSettings';
 
 function Failure({ error, retry }: { error: unknown; retry?: () => void }) {
   const { t } = useI18n();
@@ -304,7 +305,8 @@ function ExternalDomainDetail({ projectId, domain, disabled }: { projectId: stri
       ? t('Add the additional TXT records shown below so Cloudflare can finish validation.', 'Ergänze die unten angezeigten TXT-Einträge, damit Cloudflare die Prüfung abschließen kann.')
       : t('Cloudflare is issuing the HTTPS certificate. Shelter checks automatically; no deployment is needed for this step.', 'Cloudflare stellt das HTTPS-Zertifikat aus. Shelter prüft automatisch; für diesen Schritt ist kein Deployment nötig.'),
     deployment: t('Domain and HTTPS are ready. Deploy the project to make the app available.', 'Domain und HTTPS sind bereit. Deploye das Projekt, damit die App erreichbar wird.'),
-    active: t('Visitors reach this project securely through the customer domain. Your app receives the original hostname.', 'Besucher erreichen dieses Projekt sicher über die Kundendomain. Deine App erhält den ursprünglichen Hostnamen.'),
+    active: domain.redirectToDomainId ? t('This address uses the project’s redirect settings.', 'Für diese Adresse gelten die Weiterleitungen des Projekts.')
+      : t('Visitors reach this project securely through the customer domain. Your app receives the original hostname.', 'Besucher erreichen dieses Projekt sicher über die Kundendomain. Deine App erhält den ursprünglichen Hostnamen.'),
     removing: t('The route is disabled. Shelter will retry the Cloudflare cleanup automatically.', 'Die Route ist deaktiviert. Shelter versucht die Cloudflare-Bereinigung automatisch erneut.'),
     error: t('The last check could not complete. Review the DNS records, then check again.', 'Die letzte Prüfung konnte nicht abgeschlossen werden. Prüfe die DNS-Einträge und starte die Prüfung erneut.'),
   };
@@ -358,6 +360,7 @@ export function ExternalCustomerDomains({ projectId, projectName, projectDomains
   const query = useQuery({ queryKey: ['project-domains', projectId], queryFn: () => api.projectDomains(projectId), refetchInterval: 10000 });
   const domains = (query.data ?? projectDomains).map(domain => ({ ...projectDomains.find(item => item.id === domain.id), ...domain }));
   const connected = domains.filter(domain => domain.status === 'active').length;
+  const primary = domains.find(domain => domain.isPrimary);
   const hostnameValid = hostname.trim().length <= 220 && /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i.test(hostname.trim());
   const add = useMutation({ mutationFn: () => api.addExternalDomain(projectId, hostname.trim().toLowerCase()), onSuccess: async domain => {
     await queryClient.invalidateQueries({ queryKey: ['project-domains', projectId] });
@@ -373,11 +376,17 @@ export function ExternalCustomerDomains({ projectId, projectName, projectDomains
       <DropdownMenuItem onSelect={openExternalForm}><Globe2 /><span>{t('External customer domain', 'Externe Kundendomain')}<small className="block text-muted-foreground">{t('Use a domain or subdomain', 'Hauptdomain oder Subdomain verbinden')}</small></span></DropdownMenuItem>
     </DropdownMenuGroup></DropdownMenuContent>
   </DropdownMenu>;
-  return <section className="flex flex-col gap-5" aria-label={t('Project domains', 'Projekt-Domains')}>
+  return <section className="flex min-w-0 flex-col gap-5" aria-label={t('Project domains', 'Projekt-Domains')}>
     <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-      <div><h2 className="text-xl font-semibold tracking-tight">{t('Domains', 'Domains')}</h2><p className="mt-1 max-w-2xl text-sm leading-relaxed text-muted-foreground">{t('These domains lead to “{project}”. Connect a Cloudflare domain or an external customer domain for this project.', 'Diese Domains führen zu „{project}“. Verbinde eine Cloudflare-Domain oder eine externe Kundendomain mit diesem Projekt.', { project: projectName })}</p></div>
+      <div className="min-w-0">
+        <h2 className="text-xl font-semibold tracking-tight">{t('Domains', 'Domains')}</h2>
+        <p className="mt-1 max-w-2xl text-sm leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
+          {t('Connect a Cloudflare or customer domain to “{project}”.', 'Verbinde eine Cloudflare- oder Kundendomain mit „{project}“.', { project: projectName })}
+        </p>
+      </div>
       <div className="shrink-0">{addMenu}</div>
     </div>
+    {query.isSuccess && <DomainForwardingSettings key={projectId} projectId={projectId} domains={domains} disabled={disabled} />}
     {query.isPending ? <Skeleton className="h-36" /> : query.isError ? <Failure error={query.error} retry={() => { void query.refetch(); }} /> : domains.length === 0 ?
       <Empty className="min-h-64 rounded-xl border bg-card"><EmptyHeader><EmptyMedia variant="icon"><Globe2 /></EmptyMedia><EmptyTitle>{t('Give this app an address', 'Gib dieser App eine Adresse')}</EmptyTitle><EmptyDescription>{t('Connect a Cloudflare domain or a customer domain. Shelter handles routing and HTTPS.', 'Verbinde eine Cloudflare-Domain oder eine Kundendomain. Shelter übernimmt Routing und HTTPS.')}</EmptyDescription></EmptyHeader></Empty> :
       <Card>
@@ -387,13 +396,32 @@ export function ExternalCustomerDomains({ projectId, projectName, projectDomains
             {domains.map(domain => <AccordionItem id={`domain-${domain.id}`} value={domain.id} key={domain.id}>
               <div className="flex items-center gap-2">
                 <div className="min-w-0 flex-1"><AccordionTrigger aria-label={t('Details for {hostname}', 'Details für {hostname}', { hostname: domain.hostname })}>
-                  <span className="flex min-w-0 items-start gap-3 pr-2"><Globe2 className="mt-1 size-4 shrink-0 text-muted-foreground" /><span className="min-w-0"><span className="block break-all font-medium">{domain.hostname}</span><span className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground"><span>{domain.connection === 'external' ? domain.external?.dnsMode === 'apex' ? t('Customer domain · ALIAS', 'Kundendomain · ALIAS') : t('Customer domain · CNAME', 'Kundendomain · CNAME') : t('Managed in Cloudflare', 'In Cloudflare verwaltet')}</span><span className="inline-flex items-center gap-1">{domain.status === 'active' ? <CheckCircle2 className="size-3 text-success" /> : <Clock3 className="size-3" />}{connectionLabel(domain, t)}</span></span></span></span>
+                  <span className="flex min-w-0 items-start gap-3 pr-2">
+                    <Globe2 className="mt-1 size-4 shrink-0 text-muted-foreground" />
+                    <span className="min-w-0">
+                      <span className="flex flex-wrap items-center gap-2 font-medium">
+                        <span className="break-all">{domain.hostname}</span>
+                        {domain.isPrimary && <Badge variant="secondary">{t('Primary', 'Hauptdomain')}</Badge>}
+                      </span>
+                      <span className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                        <span>{domain.connection === 'external' ? domain.external?.dnsMode === 'apex' ? t('Customer domain · ALIAS', 'Kundendomain · ALIAS') : t('Customer domain · CNAME', 'Kundendomain · CNAME') : t('Managed in Cloudflare', 'In Cloudflare verwaltet')}</span>
+                        <span className="inline-flex items-center gap-1">{domain.status === 'active' ? <CheckCircle2 className="size-3 text-success" /> : <Clock3 className="size-3" />}{connectionLabel(domain, t)}</span>
+                        {domain.redirectToDomainId && primary && <span className="inline-flex min-w-0 items-center gap-1 text-foreground">
+                          <ArrowRight className="size-3 shrink-0" />
+                          <span className="break-all">{primary.hostname}</span>
+                        </span>}
+                      </span>
+                    </span>
+                  </span>
                 </AccordionTrigger></div>
                 <DropdownMenu><DropdownMenuTrigger asChild><Button variant="ghost" size="icon" aria-label={t('Actions for {hostname}', 'Aktionen für {hostname}', { hostname: domain.hostname })} disabled={disabled}><MoreHorizontal /></Button></DropdownMenuTrigger><DropdownMenuContent align="end" className="min-w-44"><DropdownMenuGroup>
                   {domain.status === 'active' && <DropdownMenuItem asChild><a href={`https://${domain.hostname}`} target="_blank" rel="noreferrer"><ExternalLink />{t('Open website', 'Website öffnen')}</a></DropdownMenuItem>}
-                  {domain.connection !== 'external' && <DropdownMenuItem onSelect={() => onEditManaged(domain)}><Pencil />{t('Replace domain', 'Domain ersetzen')}</DropdownMenuItem>}
+                  {domain.connection !== 'external' && <DropdownMenuItem disabled={domain.isPrimary || Boolean(domain.redirectToDomainId)} onSelect={() => onEditManaged(domain)}><Pencil />{t('Replace domain', 'Domain ersetzen')}</DropdownMenuItem>}
                   <DropdownMenuSeparator />
-                  <DropdownMenuItem variant="destructive" onSelect={() => onRemove(domain)}><Trash2 />{t('Remove domain', 'Domain entfernen')}</DropdownMenuItem>
+                  <DropdownMenuItem disabled={domain.isPrimary} variant="destructive" onSelect={() => onRemove(domain)}><Trash2 />{t('Remove domain', 'Domain entfernen')}</DropdownMenuItem>
+                  {(domain.isPrimary || domain.redirectToDomainId) && <p className="max-w-56 px-2 py-1.5 text-xs text-muted-foreground">
+                    {t('Change the forwarding settings first to unlock all actions.', 'Passe zuerst die Weiterleitungen an, um alle Aktionen freizugeben.')}
+                  </p>}
                 </DropdownMenuGroup></DropdownMenuContent></DropdownMenu>
               </div>
               <AccordionContent className="h-auto"><div className="flex flex-col gap-5 border-t py-5">

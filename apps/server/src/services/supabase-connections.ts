@@ -9,6 +9,7 @@ import {
   newId,
   validEnvironmentKey,
 } from "../lib/security.js";
+import { appPublicKey, suggestAppKeys } from "./supabase-app-keys.js";
 import { parseStoredProjectAnalysis } from "./project-analysis.js";
 import { assertEnvironmentSize } from "../routes/projects.js";
 import {
@@ -17,6 +18,10 @@ import {
   type SupabaseSettings,
 } from "./supabase-store.js";
 import type { SupabaseSecrets } from "./supabase-template.js";
+import { delegateWorkerJob } from "./agent-worker.js";
+import { SupabaseWorkspace } from "./supabase-workspace.js";
+import { SupabaseDeliveries, appRevision, revisionOf } from "./supabase-delivery.js";
+import { assertActiveGrant, assertInstanceGrant, assertProjectGrant } from "./agent-access.js";
 import type { ProjectRow } from "../types/models.js";
 
 export const SupabaseSiteUrl = z
@@ -39,6 +44,8 @@ export const SupabaseConnectionInput = z
     urlVariable: z.string().min(1).max(100).optional(),
     keyVariable: z.string().min(1).max(100).optional(),
     replace: z.boolean().default(false),
+    publish: z.boolean().optional(),
+    revision: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   })
   .strict();
 interface ConnectionRow {
@@ -57,11 +64,13 @@ interface ConnectionRow {
 }
 export class SupabaseConnections {
   private readonly store: SupabaseStore;
+  readonly deliveries: SupabaseDeliveries;
   constructor(
     private readonly config: AppConfig,
     private readonly db: Database,
   ) {
     this.store = new SupabaseStore(db);
+    this.deliveries = new SupabaseDeliveries(db);
   }
   private rows() {
     return this.db.sqlite
@@ -85,11 +94,11 @@ export class SupabaseConnections {
         : null;
     });
   }
-  private desired(instance: SupabaseInstance) {
+  private desired(instance: SupabaseInstance, keyVariable: string) {
     const secrets = JSON.parse(
       decryptString(instance.encrypted_secrets, this.config.APP_SECRET),
     ) as SupabaseSecrets;
-    return [`https://${instance.api_hostname}`, secrets.anonKey];
+    return [`https://${instance.api_hostname}`, appPublicKey(secrets, keyVariable)];
   }
   private supportsConnection(project: ProjectRow) {
     const analysis = parseStoredProjectAnalysis(project.source_analysis_json);
@@ -104,6 +113,8 @@ export class SupabaseConnections {
     );
   }
   defaults(project: ProjectRow) {
+    const previous = this.row(project.id);
+    if (previous) return { urlVariable: previous.url_variable, keyVariable: previous.key_variable };
     const keys = this.db.listEnvironment(project.id).map((entry) => entry.key);
     const analysis = parseStoredProjectAnalysis(project.source_analysis_json);
     const application = analysis?.applications.find(
@@ -112,35 +123,12 @@ export class SupabaseConnections {
     const active = project.active_deployment_id
       ? this.db.getDeployment(project.active_deployment_id)
       : undefined;
-    const existingPrefix = [
-      "NEXT_PUBLIC_",
-      "VITE_",
-      "REACT_APP_",
-      "PUBLIC_",
-      "",
-    ].find(
-      (prefix) =>
-        keys.includes(`${prefix}SUPABASE_URL`) ||
-        keys.includes(`${prefix}SUPABASE_ANON_KEY`),
-    );
-    let prefix = existingPrefix ?? "";
-    if (existingPrefix === undefined) {
-      if (application?.framework === "next" || active?.runtime_kind === "next")
-        prefix = "NEXT_PUBLIC_";
-      else if (
-        application?.framework === "vite" ||
-        (application?.framework === "react" &&
-          Array.isArray(application.evidence) &&
-          application.evidence.some((value) => value.includes("Vite")))
-      )
-        prefix = "VITE_";
-      else if (application?.framework === "react") prefix = "REACT_APP_";
-      else if (application?.framework === "astro") prefix = "PUBLIC_";
-    }
-    return {
-      urlVariable: `${prefix}SUPABASE_URL`,
-      keyVariable: `${prefix}SUPABASE_ANON_KEY`,
-    };
+    return suggestAppKeys(application, active?.runtime_kind, keys);
+  }
+  website(project: ProjectRow) {
+    const domains = this.db.listDomains(project.id).filter(d => d.status === "active" && !d.redirect_to_domain_id);
+    const domain = domains.find(d => d.is_primary === 1) ?? domains[0];
+    return domain ? `https://${domain.hostname}${project.static_base_path ?? ""}` : null;
   }
   options() {
     return this.db
@@ -151,32 +139,76 @@ export class SupabaseConnections {
           this.supportsConnection(project),
       )
       .map((project) => {
-        const domain = this.db
-          .listDomains(project.id)
-          .find((entry) => entry.status === "active");
         return {
           id: project.id,
           busy: this.db.hasActiveProductionDeployment(project.id),
           name: project.name,
-          website: domain
-            ? `https://${domain.hostname}${project.static_base_path ?? ""}`
-            : null,
+          website: this.website(project),
           ...this.defaults(project),
         };
       });
   }
+  get(projectId: string) {
+    const row = this.row(projectId);
+    return row ? this.present(row) : null;
+  }
   list() {
     return this.rows().map((row) => this.present(row));
+  }
+  diagnostics(instanceId: string, allowed: ReadonlySet<string> | null) {
+    const rows = this.db.sqlite.prepare(
+      "SELECT * FROM supabase_connections WHERE instance_id=? ORDER BY created_at, project_id"
+    ).all(instanceId) as ConnectionRow[];
+    // Check both grants before inspecting any project's environment.
+    const visible = rows.filter(row => !allowed || allowed.has(row.project_id));
+    return {
+      connectionsTruncated: visible.length > 50,
+      connections: visible.slice(0, 50).map(row => {
+        const { projectId, projectName, status, verification, delivery, suggestedSiteUrl } = this.present(row);
+        const nextStep = status === "ready"
+          ? !verification ? "test" : verification.ok ? "verified" : "review_test"
+          : status === "redeploy_required" ? "redeploy"
+          : status === "pending" ? "wait"
+          : status === "unavailable" ? "review_service" : "repair";
+        return { projectId, projectName, status, nextStep, checkedAt: verification?.checkedAt ?? null,
+          ...(delivery ? {operationId:delivery.id,phase:delivery.phase,errorCode:delivery.errorCode}:{}),
+          ...(suggestedSiteUrl ? {suggestedSiteUrl}:{}),
+        };
+      })
+    };
   }
   private hasRedirect(instance: SupabaseInstance, siteUrl: string | null) {
     const settings = JSON.parse(instance.settings_json) as SupabaseSettings;
     return (
       !siteUrl ||
       settings.siteUrl === siteUrl ||
-      settings.redirectUrls.includes(siteUrl)
+      settings.redirectUrls?.includes(siteUrl) === true
     );
   }
-  recordCheck(projectId: string, deploymentId: string, ok: boolean) {
+  checkRevision(instanceId: string, projectId: string, tokenId?: string) {
+    if (tokenId) {
+      assertActiveGrant(this.db,tokenId,["agent:read","agent:supabase"]);
+      assertInstanceGrant(this.db,tokenId,instanceId);
+      assertProjectGrant(this.db,tokenId,projectId);
+    }
+    const link = this.get(projectId);
+    const project = this.db.getProject(projectId);
+    if (!link || link.instanceId !== instanceId || link.status !== "ready" || !project?.active_deployment_id)
+      throw conflict("Connection is not ready", "CONNECTION_NOT_READY");
+    const instance = this.store.get(instanceId);
+    return revisionOf([this.row(projectId),project.active_deployment_id,instance.generation,instance.encrypted_secrets,instance.settings_json]);
+  }
+  queueCheck(instanceId: string, projectId: string, tokenId?: string) {
+    return this.db.sqlite.transaction(() => new SupabaseWorkspace(this.config,this.db).enqueue(instanceId,"connection-check",{
+      projectId, tokenId, checkRevision:this.checkRevision(instanceId,projectId,tokenId),
+    })).immediate();
+  }
+  recordCheck(projectId: string, deploymentId: string, ok: boolean, expected?: string, tokenId?: string) {
+    return this.db.sqlite.transaction(() => {
+    const instanceId = this.row(projectId)?.instance_id;
+    if (!instanceId || this.db.getProject(projectId)?.active_deployment_id !== deploymentId ||
+      (expected && this.checkRevision(instanceId,projectId,tokenId) !== expected))
+      throw conflict("Connection has changed", "CONNECTION_CHANGED");
     const row = this.row(projectId);
     if (!row?.applied_hash)
       throw conflict("Connection is not ready", "CONNECTION_NOT_READY");
@@ -198,6 +230,7 @@ export class SupabaseConnections {
         new Date().toISOString(),
         ok ? 1 : 0,
       );
+    }).immediate();
   }
   private present(row: ConnectionRow) {
     const project = this.db.getProject(row.project_id);
@@ -218,7 +251,7 @@ export class SupabaseConnections {
       if (actualHash !== row.applied_hash) {
         status = "needs_update";
         errorCode = "ENV_CHANGED";
-      } else if (this.hash(this.desired(instance)) !== row.applied_hash) {
+      } else if (this.hash(this.desired(instance, row.key_variable)) !== row.applied_hash) {
         status = "needs_update";
         errorCode = "KEYS_CHANGED";
       } else if (!this.hasRedirect(instance, row.site_url)) {
@@ -253,6 +286,7 @@ export class SupabaseConnections {
     const validCheck =
       status === "ready" &&
       check?.instance_id === instance.id &&
+      Date.parse(check.checked_at) >= Date.parse(row.updated_at) &&
       check.deployment_id === project?.active_deployment_id &&
       check.fingerprint ===
         this.hash([
@@ -260,7 +294,10 @@ export class SupabaseConnections {
           instance.generation,
           instance.encrypted_secrets,
         ]);
+    const website = project ? this.website(project) : null;
     return {
+      delivery: this.deliveries.present(row.project_id,row.instance_id),
+      suggestedSiteUrl: website && !this.hasRedirect(instance,website) ? website : null,
       verification: validCheck
         ? { ok: check.ok === 1, checkedAt: check.checked_at }
         : null,
@@ -278,19 +315,90 @@ export class SupabaseConnections {
       updatedAt: row.updated_at,
     };
   }
-  reserve(instanceId: string, input: z.infer<typeof SupabaseConnectionInput>) {
+  preview(instanceId: string | null, input: z.infer<typeof SupabaseConnectionInput>) {
+    const project = this.db.getMutableProject(input.projectId);
+    if (!project || !this.supportsConnection(project))
+      throw conflict("Project is unavailable", "PROJECT_UNAVAILABLE");
+    const instance = instanceId ? this.store.get(instanceId) : null;
+    const previous = this.row(project.id);
+    const defaults = this.defaults(project);
+    const keys = [input.urlVariable ?? previous?.url_variable ?? defaults.urlVariable,
+      input.keyVariable ?? previous?.key_variable ?? defaults.keyVariable];
+    if (keys[0] === keys[1] || keys.some(k => !validEnvironmentKey(k) || ["PORT","HOSTNAME","NODE_ENV"].includes(k)))
+      throw badRequest("Invalid variable names", "INVALID_ENV_KEY");
+    const siteUrl = input.siteUrl ?? this.website(project);
+    const actual = this.environment(project.id,keys);
+    const desired = instance ? this.desired(instance, keys[1]!) : [];
+    const owned = previous?.instance_id === instanceId && previous.applied_hash === this.hash(actual);
+    const conflicts = keys.filter((_,i) => !owned && actual[i] !== null && actual[i] !== desired[i]);
+    const changes = keys.filter((_,i) => actual[i] !== desired[i]);
+    const app = parseStoredProjectAnalysis(project.source_analysis_json)?.applications
+      .find(a => a.rootDirectory === project.root_directory);
+    return {
+      projectId: project.id, projectName: project.name, siteUrl, instanceId,
+      urlVariable: keys[0]!, keyVariable: keys[1]!, conflicts, changes,
+      replacement: !!(conflicts.length || (previous && previous.instance_id !== instanceId)),
+      unconfirmedVariables: keys.filter(k => !app?.environmentKeys?.includes(k)),
+      addRedirect: instance && !this.hasRedirect(instance,siteUrl) ? siteUrl : null,
+      source: project.source_type, branch: project.repository_branch,
+      liveDeploymentId: project.active_deployment_id,
+      busy: this.db.hasActiveProductionDeployment(project.id),
+      revision: revisionOf([appRevision(this.db,project.id), project.active_deployment_id, previous,
+        instanceId, instance?.generation, instance?.encrypted_secrets, instance?.settings_json, keys,siteUrl,
+        this.deliveries.present(project.id,instanceId ?? "")?.id]),
+    };
+  }
+  addPrimaryRedirect(instanceId:string,projectId:string,siteUrl:string,queued?:import("./supabase-store.js").SupabaseJob) {
+    return this.db.sqlite.transaction(()=>{
+      const preparing=queued && this.db.sqlite.prepare(
+        "SELECT id FROM supabase_deliveries WHERE project_id=? AND instance_id=? AND job_id=?"
+      ).pluck().get(projectId,instanceId,queued.id);
+      if (preparing) {
+        const receipt=this.deliveries.beforeApply(projectId);
+        const row=this.row(projectId);
+        if (!row || row.status!=="pending" || row.site_url!==siteUrl || receipt?.id!==preparing ||
+            this.hash(this.environment(projectId,[row.url_variable,row.key_variable]))!==row.expected_hash)
+          throw conflict("Connection changed before sign-in update.","CONNECTION_CHANGED");
+      } else this.deliveries.assertIdle(projectId);
+      const link=this.get(projectId);
+      if (!link || link.instanceId!==instanceId || link.suggestedSiteUrl!==siteUrl ||
+          (!preparing && !["ready","redeploy_required"].includes(link.status)))
+        throw conflict("Review the current app address","CONNECTION_CHANGED");
+      const instance=this.store.get(instanceId);
+      const settings=JSON.parse(instance.settings_json) as SupabaseSettings;
+      if (settings.redirectUrls.length>=20) throw conflict("Review sign-in destinations","REDIRECT_LIMIT");
+      const job=queued??this.store.enqueue(instanceId,"start");
+      settings.redirectUrls.push(SupabaseSiteUrl.parse(siteUrl));
+      settings.authSettingsPending=true;
+      settings.authSettingsJobId=job.id;
+      settings.authSettingsResumeRunning=true;
+      this.store.update(instanceId,{settings_json:JSON.stringify(settings)});
+      this.db.sqlite.prepare("UPDATE supabase_connections SET site_url=?,updated_at=? WHERE project_id=?")
+        .run(siteUrl,new Date().toISOString(),projectId);
+      this.db.sqlite.prepare("DELETE FROM supabase_connection_checks WHERE project_id=?").run(projectId);
+      return job;
+    }).immediate();
+  }
+  assertPreview(instanceId: string | null, input: z.infer<typeof SupabaseConnectionInput>) {
+    if ((input.publish || input.revision) && this.preview(instanceId,input).revision !== input.revision)
+      throw conflict("Review the current connection before publishing", "CONNECTION_CHANGED");
+  }
+  reserve(instanceId: string, input: z.infer<typeof SupabaseConnectionInput>, tokenId: string | null = null, creating = false) {
     return this.db.sqlite
       .transaction(() => {
+        this.deliveries.assertIdle(input.projectId);
+        this.assertPreview(creating ? null : instanceId, input);
         const project = this.db.getMutableProject(input.projectId);
         if (!project || !this.supportsConnection(project))
           throw conflict("Project is unavailable", "PROJECT_UNAVAILABLE");
         const instance = this.store.get(instanceId);
         if (instance.status === "archived")
           throw conflict("Reactivate the instance first", "INSTANCE_ARCHIVED");
+        const previous = this.row(project.id);
         const defaults = this.defaults(project);
         const keys = [
-          input.urlVariable ?? defaults.urlVariable,
-          input.keyVariable ?? defaults.keyVariable,
+          input.urlVariable ?? previous?.url_variable ?? defaults.urlVariable,
+          input.keyVariable ?? previous?.key_variable ?? defaults.keyVariable,
         ];
         if (
           keys[0] === keys[1] ||
@@ -301,7 +409,6 @@ export class SupabaseConnections {
           )
         )
           throw badRequest("Invalid variable names");
-        const previous = this.row(project.id);
         if (
           previous &&
           (previous.url_variable !== keys[0] ||
@@ -317,7 +424,7 @@ export class SupabaseConnections {
             "CONNECTION_EXISTS",
           );
         const actual = this.environment(project.id, keys);
-        const desired = this.desired(instance);
+        const desired = this.desired(instance, keys[1]!);
         const actualHash = this.hash(actual);
         const owned =
           previous?.instance_id === instanceId &&
@@ -347,8 +454,11 @@ export class SupabaseConnections {
         ]);
         const siteUrl =
           input.siteUrl ??
-          this.options().find((option) => option.id === project.id)?.website ??
-          null;
+          this.website(project);
+        const start = () => {
+          if (input.publish || input.revision || tokenId)
+            this.deliveries.begin(project.id, instanceId,tokenId,!!input.publish);
+        };
         if (
           previous?.instance_id === instanceId &&
           previous.site_url === siteUrl &&
@@ -356,8 +466,10 @@ export class SupabaseConnections {
           previous.applied_hash === actualHash &&
           this.hasRedirect(instance, siteUrl) &&
           actualHash === this.hash(desired)
-        )
+        ) {
+          start();
           return this.present(previous);
+        }
         const now = new Date().toISOString();
         this.db.sqlite
           .prepare(
@@ -374,6 +486,7 @@ export class SupabaseConnections {
             now,
             siteUrl,
           );
+        start();
         return this.present(this.row(project.id)!);
       })
       .immediate();
@@ -384,6 +497,7 @@ export class SupabaseConnections {
         const row = this.row(projectId);
         if (!row) throw notFound("Connection not found");
         if (row.status !== "pending") return this.present(row);
+        const agent=this.deliveries.beforeApply(projectId);
         const instance = this.store.get(row.instance_id);
         if (
           instance.status !== "running" ||
@@ -413,6 +527,20 @@ export class SupabaseConnections {
               "Review sign-in destinations before linking another app",
               "REDIRECT_LIMIT",
             );
+          if(agent){
+            const project=this.db.getMutableProject(projectId);
+            if(!project || this.website(project)!==row.site_url || agent.jobId)
+              throw conflict("Review the current app address","CONNECTION_CHANGED");
+            // Do not write Auth settings until the worker has rechecked both
+            // the delegated domain permission and this exact pending delivery.
+            const job=this.store.enqueue(instance.id,"start");
+            delegateWorkerJob(this.db,job.id,agent.tokenId,
+              ["agent:supabase","agent:environment","agent:domains"],
+              {projectId,instanceId:instance.id,redirect:row.site_url});
+            this.db.sqlite.prepare("UPDATE supabase_deliveries SET job_id=?,updated_at=? WHERE id=?")
+              .run(job.id,new Date().toISOString(),agent.id);
+            return this.present(row);
+          }
           settings.redirectUrls.push(row.site_url);
           settings.authSettingsPending = true;
           settings.authSettingsResumeRunning = true;
@@ -423,7 +551,7 @@ export class SupabaseConnections {
           });
           return this.present(row);
         }
-        const desired = this.desired(instance);
+        const desired = this.desired(instance, keys[1]!);
         const now = new Date().toISOString();
         const entries = this.db
           .listEnvironment(projectId)
@@ -460,11 +588,13 @@ export class SupabaseConnections {
       })
       .immediate();
   }
-  connect(instanceId: string, input: z.infer<typeof SupabaseConnectionInput>) {
+  connect(instanceId: string, input: z.infer<typeof SupabaseConnectionInput>, tokenId: string | null = null) {
     return this.db.sqlite
       .transaction(() => {
-        this.reserve(instanceId, input);
-        return this.apply(input.projectId);
+        this.reserve(instanceId, input, tokenId);
+        this.apply(input.projectId);
+        this.deliveries.reconcile(this, input.projectId);
+        return this.get(input.projectId)!;
       })
       .immediate();
   }
@@ -484,6 +614,7 @@ export class SupabaseConnections {
           .run(code, new Date().toISOString(), row.project_id);
       }
     }
+    this.deliveries.reconcile(this);
   }
   disconnect(instanceId: string, projectId: string) {
     return this.db.sqlite
@@ -491,6 +622,7 @@ export class SupabaseConnections {
         const row = this.row(projectId);
         if (!row || row.instance_id !== instanceId)
           throw notFound("Connection not found");
+        this.deliveries.assertIdle(projectId);
         const keys = [row.url_variable, row.key_variable];
         const owned =
           row.applied_hash !== null &&

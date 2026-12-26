@@ -1,20 +1,36 @@
-# Workspace interface
+# Workspace design
 
-Shelter uses a neutral interface with locally served Geist and Geist Mono, quiet surfaces, thin borders, and color reserved for meaningful status. Light and dark modes share the same layout and semantic tokens in `apps/web/src/styles.css`.
+Home should answer three questions at a glance. Which sites are live? Which project needs help? What can I do next?
 
-## Shared components
+[Light home](images/workspace-light.png) · [Dark home](images/workspace-dark.png) · [Mobile home](images/workspace-mobile.png) · [First setup](images/setup-guide-light.png) · [Supabase setup](images/database-setup.png)
 
-- Use `PageIntro` for a page title, a short description, and its main action. Detail pages put a return link in the eyebrow and status beside the actions.
-- Use the shared line tabs for sections within a page. Settings navigation follows the same treatment and keeps the active section visible on small screens.
-- Compose panels with `CardHeader`, `CardTitle`, `CardDescription`, `CardContent`, and optional `CardFooter`. Standard padding is 16 px on small screens and 24 px on larger screens. Use the compact card variant for dense summaries.
-- Use `FieldGroup` and `Field` for forms. The compatibility `Field` and `SelectField` exports from `components/ui.tsx` use the same field primitives. Labels, hints, validation, and disabled states must remain consistent.
-- Use `Dialog` for forms and `AlertDialog` for confirmations. Both have a shared title, spacing, footer, and bounded scroll area. Long forms must remain usable on short mobile viewports.
-- Use the shared status badge, alert, and empty-state components instead of creating a separate visual treatment for each feature. Status must include text, not color alone.
+The screenshots use fictional projects and local fixtures. Never capture private project previews, server names, credentials or account details for public documentation.
 
-## Page composition
+## Visual language
 
-Keep the main task prominent. Secondary instructions and summaries can sit in a narrower side column on desktop and stack on mobile. Avoid stretching short forms across the entire workspace. Keep destructive actions distinct, explain their effect next to the action, and retain the existing confirmation requirements.
+- Use the Shelter symbol from [shelter.host](https://shelter.host). The panel, installation icons and plugin artwork share the files in `apps/web/public/brand` and `plugins/shelter/assets`. Use `Brand` for the configurable wordmark and `ShelterIcon` for a standalone symbol. Keep custom logos and palettes intact.
+- DM Sans carries controls, labels and body text. Newsreader gives a page its headline. Geist Mono is reserved for code, commands and identifiers. The panel serves all three locally. The MCP cards embed the display and body fonts and the symbol. Public password pages use a fixed list of same-origin assets.
+- The default light palette uses warm paper, white cards and a pine accent. Dark mode uses deep green surfaces with a light mint accent. Use semantic tokens in `apps/web/src/styles.css` for both. The light, dark and system preferences share layout and interaction rules.
+- A soft raised edge identifies the primary action. Separate rows with thin dividers. Reserve larger panels for groups that belong together, such as a form and its summary. Avoid putting a separate box around every value.
+- Use `WorkspaceIcon` for a destination and simple line icons for actions. The landscape belongs to the home, sign-in, missing page and default site access views. Let the selected theme choose the illustration. Keep it decorative, away from text, and outside the focus order.
+- Use `ProjectMark` and `ProjectFolder` to carry the same color and symbol through home, search, project lists and detail pages. Identity comes from a stable project ID. The name, address and written status remain visible without an image. Colors alone never indicate health.
 
-Supabase and settings are part of the same workspace. They use the same navigation, controls, forms, and dialogs as projects. Studio remains the full Supabase administration interface; Shelter handles installation, app connections, functions, recovery, and access.
+## Navigation and content
 
-Before changing shared components, review projects, settings, Supabase, and at least one form and confirmation dialog in both themes. Check 390 px mobile layouts and short viewports for clipping, keyboard focus, and reachable actions. Use synthetic data for screenshots and retain behavioral tests for navigation and safety boundaries; do not add tests that only assert CSS class names.
+Group daily work above administration in the sidebar. On small screens the bottom bar keeps home, projects, creation, services and server one tap away. The menu exposes settings and pinned projects. When a form owns a bottom action bar, give it the space normally used by navigation. On low landscape screens, let the form action scroll with its content.
+
+Use the visible home counts to open the corresponding project filters. A failed candidate can appear under **Needs attention** while an older version remains live. Explain both outcomes. Show the top three pinned projects first. With no pins, use the most recently changed projects. The account menu controls an optional personal name. Never infer it from an email address.
+
+Quick search works against the local project list and translated destinations. Queries stay in memory. Selecting a result uses normal in-app navigation, including unsaved-change checks. Searching for Codex or MCP can open the plugin instructions directly. Only an explicit user action can start a connection.
+
+For beginners, lead with the task and one next action. Explain the effect on the live site before publishing or changing a connection. Hide implementation details under named disclosures. Keep warnings, permissions, downtime, known limitations and recovery actions visible. The server page can show detailed measurements. Supabase Studio remains the full database administration surface.
+
+## Shared controls
+
+- Start a page with `PageIntro`, an optional mark, a short description and its main action. Detail pages provide a return link. Use `SectionTabs` within projects and services. Keep the current tab in view and offer an alternate menu when the strip overflows.
+- Use the shared card header, title, description, content and optional footer. Default content padding grows from 16 px on small screens to 24 px on wider screens. Put a short summary beside the main form when space permits.
+- Compose forms with `FieldGroup` and `Field`. The convenience wrappers in `components/ui.tsx` use the same primitives. Associate labels, hints and validation errors with the actual control. Preserve the user's input when a request fails.
+- Use `Dialog` for forms and `AlertDialog` for confirmations. Keep focus inside modal dialogs, restore focus on close and keep long forms scrollable. Give touch menus larger targets. Respect reduced motion.
+- Use shared status badges, alerts and empty states. Account for loading, stale data and unavailable services. Prefer a brief explanation and a recovery action. Keep protected previews behind the authenticated endpoint for the exact active version.
+
+Before changing shared controls, follow the [UI checks](UI-TESTS.md) in both languages and themes.

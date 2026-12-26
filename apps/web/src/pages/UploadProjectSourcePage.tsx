@@ -1,3 +1,4 @@
+import { WorkspaceIcon } from '@/components/WorkspaceIcon';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, UploadCloud } from 'lucide-react';
 import { useEffect, useState } from 'react';
@@ -46,12 +47,16 @@ export function UploadProjectSourcePage() {
     );
   }
 
-  if (projectQuery.isError || !project) {
+  if (!project) {
     return (
       <div className="grid gap-6">
-        <Button asChild variant="ghost" className="w-fit"><Link to="/projects"><ArrowLeft /> {t('All projects', 'Alle Projekte')}</Link></Button>
+        <PageIntro
+        mark={<WorkspaceIcon name="files" className="size-11 sm:size-13" />}
+          eyebrow={<Link className="inline-flex items-center gap-1.5" to="/projects"><ArrowLeft className="size-3.5" />{t('All projects', 'Alle Projekte')}</Link>}
+          title={t('New version', 'Neue Version')}
+        />
         <ErrorState
-          title={t('Project not found', 'Projekt nicht gefunden')}
+          title={t('Could not load project', 'Projekt konnte nicht geladen werden')}
           message={projectQuery.error instanceof Error ? projectQuery.error.message : t('This project is unavailable.', 'Dieses Projekt ist nicht verfügbar.')}
           action={<Button onClick={() => projectQuery.refetch()}>{t('Try again', 'Erneut versuchen')}</Button>}
         />
@@ -62,13 +67,13 @@ export function UploadProjectSourcePage() {
   if (project.sourceType !== 'upload') {
     return (
       <div className="grid gap-6">
-        <Button asChild variant="ghost" className="-ml-2 w-fit min-w-0 max-w-[calc(100%+0.5rem)] text-muted-foreground">
-          <Link to={`/projects/${project.id}?tab=deployments`}>
-            <ArrowLeft />
-            <span className="min-w-0 truncate">{project.name}</span>
-            <span className="shrink-0">· {t('Deployments', 'Deployments')}</span>
-          </Link>
-        </Button>
+        <PageIntro
+        mark={<WorkspaceIcon name="files" className="size-11 sm:size-13" />}
+          eyebrow={<Link className="inline-flex items-center gap-1.5" to={`/projects/${project.id}?tab=deployments`}>
+            <ArrowLeft className="size-3.5" />{t('Back to deployments', 'Zurück zu Deployments')}
+          </Link>}
+          title={project.name}
+        />
         <ErrorState
           title={t('Upload unavailable for this project', 'Upload für dieses Projekt nicht verfügbar')}
           message={t('This project is built from a Git repository. Start a new deployment from the current branch instead.', 'Dieses Projekt wird aus einem Git-Repository gebaut. Starte dort ein neues Deployment aus der aktuellen Branch.')}
@@ -92,24 +97,25 @@ export function UploadProjectSourcePage() {
           : t('Leaving discards your file selection and unsaved hosting-path choice.', 'Beim Verlassen gehen deine Dateiauswahl und die noch nicht übernommene Hosting-Pfadwahl verloren.')}
       />
 
-      <Button asChild variant="ghost" className="-ml-2 w-fit min-w-0 max-w-[calc(100%+0.5rem)] text-muted-foreground">
-        <Link to={`/projects/${project.id}?tab=deployments`}>
-          <ArrowLeft />
-          <span className="min-w-0 truncate">{project.name}</span>
-          <span className="shrink-0">· {t('Deployments', 'Deployments')}</span>
-        </Link>
-      </Button>
-
       <PageIntro
-        eyebrow={<><StatusBadge status={project.status} /><span>{t('New version', 'Neue Version')}</span></>}
+        mark={<WorkspaceIcon name="files" className="size-11 sm:size-13" />}
+        eyebrow={<Link className="inline-flex items-center gap-1.5 hover:text-foreground" to={`/projects/${project.id}?tab=deployments`}>
+          <ArrowLeft className="size-3.5" aria-hidden="true" />{t('Back to deployments', 'Zurück zu Deployments')}
+        </Link>}
         title={project.name}
-        description={t('Replace the saved upload source. The current production version stays online until the new health check passes.', 'Ersetze die gespeicherte Upload-Quelle. Die aktuelle Produktionsversion bleibt bis zum erfolgreichen Healthcheck online.')}
+        actions={<StatusBadge status={project.status} />}
       />
 
+      {projectQuery.isError && <ErrorState
+        title={t('Check the project before uploading', 'Projekt vor dem Upload prüfen')}
+        message={t('The latest project settings could not be loaded. Your selection is still here.', 'Die aktuellen Projekteinstellungen konnten nicht geladen werden. Deine Auswahl bleibt erhalten.')}
+        action={<Button variant="outline" loading={projectQuery.isFetching} onClick={() => void projectQuery.refetch()}>{t('Retry', 'Erneut versuchen')}</Button>}
+      />}
       <ProjectSourceUpload
+        key={project.id}
         projectId={project.id}
         projectName={project.name}
-        disabled={project.status === 'deploying' || deletionFailed}
+        disabled={projectQuery.isError || project.status === 'deploying' || deletionFailed}
         onClose={() => navigate(`/projects/${project.id}?tab=deployments`)}
         onPendingChange={setUploadPending}
         onDirtyChange={setUploadDirty}

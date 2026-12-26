@@ -114,7 +114,7 @@ describe("project analysis API", () => {
     const { app, auth } = await context();
     const archive = Buffer.from(zipSync({
       "selected-folder/package.json": strToU8(JSON.stringify({
-        name: "frog-site",
+        name: "meadow-site",
         scripts: { build: "vite build" },
         dependencies: { react: "19.1.0" },
         devDependencies: { vite: "7.0.0" }
@@ -127,7 +127,7 @@ describe("project analysis API", () => {
       method: "POST",
       url: "/api/projects/upload",
       headers: auth,
-      payload: { name: "Frog Site", uploadId }
+      payload: { name: "Meadow Site", uploadId }
     });
     expect(created.statusCode).toBe(201);
     expect(created.json().project.sourceAnalysis.applications[0]).toMatchObject({

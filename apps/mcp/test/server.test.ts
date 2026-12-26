@@ -28,7 +28,7 @@ afterEach(async () => {
 async function session(initial: string[], options: { noForm?: boolean; readOnly?: boolean; remote?: boolean } = {}) {
   const credential = randomBytes(32).toString("base64url");
   const plan: { action?: object; target: Record<string, string>; change?: object } = { target: { project: "Site" } };
-  const state = { scopes: initial, answer: approve, fail: false, outcomeId: id };
+  const state = { scopes: initial, features:undefined as string[]|undefined, answer: approve, fail: false, outcomeId: id };
   const prompts: string[] = [];
   const decisions: Array<{ approved: boolean; confirmation?: string; value?: string }> = [];
   const paths: string[] = [];
@@ -39,7 +39,7 @@ async function session(initial: string[], options: { noForm?: boolean; readOnly?
     paths.push(path + url.search);
     const body = JSON.parse(String(init.body ?? "{}"));
     if (path === "/api/api-tokens/current") {
-      return Response.json({ authentication: { type: "api_token", token: { scopes: state.scopes, projectIds: [projectId] } },
+      return Response.json({ authentication: { type: "api_token", token: { scopes: state.scopes, features:state.features,projectIds: [projectId] } },
         user: { private: credential } });
     }
     if (path === "/api/agents/plans") {
@@ -56,7 +56,9 @@ async function session(initial: string[], options: { noForm?: boolean; readOnly?
       return Response.json({ id, state: "accepted", result: { deploymentId, status: "ready", other: "hidden" } });
     }
     const deployment = { id: deploymentId, projectId, status: "failed", failureKind: "build", private: "hidden" };
-    const project = { id: projectId, name: "Site", status: "ready", currentDeployment: deployment,
+    const older = { ...deployment, id: "dep_old", status: "ready", failureKind: null, commitSha: "1".repeat(40) };
+    const project = { domains: [{ id: "domain-1", hostname: "app.example.org", status: "active" }],
+      deployments: [deployment, older], id: projectId, name: "Site", status: "ready", currentDeployment: deployment,
       activeDeploymentId: "dep_old", environmentKeys: ["UPSTREAM"], requiredEnvironmentKeys: ["SERVICE"], secretExtras: "hidden" };
     if (path === "/api/projects") return Response.json({ projects: [project] });
     if (path === "/api/projects/" + projectId) return Response.json({ project });
@@ -105,6 +107,19 @@ describe("Shelter MCP protocol", () => {
     expect(paths.at(-1)).toMatch(/logs\?after=4$/);
     expect(await call("check_environment", { projectId, keys: ["UPSTREAM","API"] })).toMatchObject({ missing: ["SERVICE","API"] });
     expect(JSON.stringify(await call("get_project", { projectId }))).not.toContain("hidden");
+  });
+
+  it("resolves an exact hostname and keeps an older active release outside the history limit", async () => {
+    const { call, paths } = await session(["agent:read"]);
+    const output = await call("project_card", { target: "APP.example.org", limit: 1 });
+    expect(output).toMatchObject({ projectCard: {
+      hostname: "app.example.org", active: { id: "dep_old", status: "ready" },
+      latest: { id: deploymentId, failureKind: "build" }, deployments: [{ id: deploymentId }]
+    } });
+    expect(JSON.stringify(output)).not.toContain("hidden");
+    expect(await call("project_card", { target: "https://app.example.org" })).toMatchObject({ code: "INVALID_DATA" });
+    expect(await call("project_card", { target: "other.example.org" })).toMatchObject({ code: "PROJECT_NOT_FOUND" });
+    expect(paths.at(-1)).toBe("/api/projects");
   });
 
   it("rejects broad and mixed tokens, filters capabilities and checks again after discovery", async () => {
@@ -166,7 +181,9 @@ describe("Shelter MCP protocol", () => {
     expect(await call("deploy", { projectId })).toMatchObject({ code: "NOT_CONFIRMED" });
     expect(prompts[0]).toContain(origin);
     expect(prompts[0]).toContain(projectId);
-    expect(prompts[0]).toContain("Site");
+    expect(prompts[0]).toContain("Project · Site");
+    expect(prompts[0]).toContain("Project ID · "+projectId);
+    expect(prompts[0]!.indexOf("Project · Site")).toBeLessThan(prompts[0]!.indexOf(projectId));
     plan.target.typeToConfirm = "Site";
     state.answer = { action: "accept", content: { target: "Site2" } };
     expect(await call("delete_project", { projectId })).toMatchObject({ code: "NOT_CONFIRMED" });
@@ -247,4 +264,43 @@ describe("Shelter MCP protocol", () => {
     expect(exchanges).toBe(1);
     await expect(pairDevice("https://x.example.org/api", async () => true, post)).rejects.toThrow("path");
   });
+});
+
+it("requires a reviewed storage target and a separate external backup copy permission", async () => {
+  const { call, list, state, plan, prompts, decisions } = await session(["agent:read","agent:supabase","agent:restore"]);
+  const tool="copy_supabase_backup";
+  const args={instanceId:"sb_"+"1".repeat(32),backupId:"sbb_"+"2".repeat(32)};
+  state.features=["supabase-workflows","supabase-copy"];
+  expect(await list()).not.toContain(tool);
+  state.features=["supabase-workflows"];
+  state.scopes.push("agent:backup-copy");
+  expect(await list()).not.toContain(tool);
+  state.features.push("supabase-copy");
+  expect(await list()).toContain(tool);
+  expect(await call(tool,args)).toMatchObject({code:"PLAN_MISMATCH"});
+  expect(prompts).toEqual([]);
+  plan.target={ instance:"Example DB",storageTarget:"storage.example.invalid/archive",backupCreatedAt:"2026-01-03T15:00:00Z",storageRevision:"1".repeat(64) };
+  // Long opaque values still trip the client's secret filter. Reviewed
+  // state uses the same bounded revision representation as app changes.
+  expect(await call(tool,args)).toMatchObject({code:"PLAN_MISMATCH"});
+  expect(prompts).toEqual([]);
+  plan.target.storageRevision=Buffer.from("1".repeat(64),"hex").toString("base64url");
+  expect(await call(tool,args)).toMatchObject({state:"accepted"});
+  expect(prompts[0]).toContain("storage.example.invalid/archive");
+  expect(prompts[0]).toContain("2026-01-03");
+  expect(prompts[0]).not.toContain(plan.target.storageRevision);
+  expect(decisions).toEqual([{approved:true}]);
+});
+
+it("only exposes new operations with both server capabilities and matching grants",async()=>{
+  const {call,list,state,decisions} = await session(["agent:read","agent:supabase","agent:deploy","agent:environment","agent:domains","agent:analytics"]);
+  expect(await list()).not.toContain("publish_with_supabase");
+  state.features=["diagnostics","supabase-workflows","primary-domain","analytics"];
+  expect(await list()).toEqual(expect.arrayContaining(["publish_with_supabase","test_supabase_connection","verify_supabase_backup","diagnose_project","set_primary_domain","get_traffic"]));
+  const args={projectId,instanceId:"sb_"+"a".repeat(32),siteUrl:"https://site.example.org"};
+  expect(await call("publish_with_supabase",args)).toMatchObject({state:"accepted"});
+  state.scopes=["agent:read","agent:supabase"];
+  expect(await call("publish_with_supabase",args)).toMatchObject({code:"INSUFFICIENT_SCOPE"});
+  expect(await list()).not.toContain("get_traffic");
+  expect(decisions).toHaveLength(1);
 });

@@ -860,9 +860,9 @@ function detectPackageApplication(
 }
 
 export function isPublishableFileCollection(filePaths: readonly string[]): boolean {
-  const publicFiles = filePaths.filter((filePath) => (
-    !isIgnoredAnalysisPath(filePath) && !filePath.split("/").some((segment) => segment.startsWith("."))
-  ));
+  // Advisory analysis filters generated trees before calling this function.
+  // The worker must check those trees too when they are part of the public copy.
+  const publicFiles = filePaths.filter((filePath) => !filePath.split("/").some((segment) => segment.startsWith(".")));
   return publicFiles.length > 0 && publicFiles.every((filePath) => {
     const name = basename(filePath);
     if (FILE_STORAGE_BLOCKED_PROJECT_FILES.has(name)) return false;

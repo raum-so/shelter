@@ -7,6 +7,12 @@ import {
 } from "node:crypto";
 import { pipeline } from "node:stream/promises";
 
+// Bind approvals to the encrypted destination, including credential rotation,
+// without placing the destination or credentials in job progress.
+export function backupStorageRevision(encrypted: string) {
+  return createHash("sha256").update(encrypted).digest("hex");
+}
+
 const MAGIC = Buffer.from("SHSBK001");
 function key(secret: string) {
   return createHash("sha256")

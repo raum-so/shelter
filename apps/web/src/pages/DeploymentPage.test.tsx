@@ -102,7 +102,7 @@ describe('DeploymentPage cancellation safety', () => {
     expect(requestedButton).toContain('disabled=""');
     expect(requestedButton).toContain('Der Abbruch wurde bereits angefordert.');
     expect(html).toContain('Abbruch angefordert');
-    expect(html).toContain('Der Worker stoppt am nächsten sicheren Kontrollpunkt.');
+    expect(html).toContain('Shelter stoppt diese Veröffentlichung, sobald das sicher möglich ist.');
     expect(html).toContain(expected);
   });
 
@@ -131,6 +131,35 @@ describe('DeploymentPage cancellation safety', () => {
     expect(html).toContain('Deployment timed out');
     expect(html).toContain('No version was activated, so this project still has no production deployment.');
     expect(html).not.toContain('Zeitlimit für Deployment überschritten.');
+  });
+
+  it.each([
+    ['MEMORY', 'Arbeitsspeicher'],
+    ['DISK', 'Speicherplatz'],
+    ['DOCKER', 'Serverdaten'],
+    ['MEASUREMENTS', 'Serverdaten'],
+  ])('links failed %s checks to the server and shows the active release', (code, message) => {
+    const failed: Deployment = {
+      id: 'failed', projectId: 'site', status: 'failed', failureKind: 'capacity', error: 'DEPLOYMENT_CAPACITY_' + code,
+    };
+    const project: Project = { id: 'site', name: 'Site', status: 'live', activeDeploymentId: 'dep_live' };
+    const html = renderDeploymentPage(project, failed, 'de');
+    expect(html).toContain(message);
+    expect(html).toContain('href="/server"');
+    expect(html).toContain('href="/projects/site/deployments/dep_live"');
+    expect(html).not.toContain('DEPLOYMENT_CAPACITY');
+  });
+
+  it('links preview builds back to their pull request and never offers a production rollback', () => {
+    const preview: Deployment = {
+      id: 'preview', projectId: 'site', status: 'ready', scope: 'preview', pullRequestPreviewId: 'prv_123',
+    };
+    const project: Project = { id: 'site', name: 'Site', status: 'live', activeDeploymentId: 'dep_live' };
+    const html = renderDeploymentPage(project, preview, 'en');
+    expect(html).toContain('href="/projects/site?tab=previews&amp;preview=prv_123"');
+    expect(html).toContain('Pull request');
+    expect(html).not.toContain('Roll back to this version');
+    expect(rollbackDialogBlock(preview, project, false, false)).toBe('target-unavailable');
   });
 
   it.each(['running', 'failed'] as const)('does not present rollback while project deletion is %s', (deletionStatus) => {

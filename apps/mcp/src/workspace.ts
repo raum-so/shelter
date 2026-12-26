@@ -1,3 +1,4 @@
+import { envKey, projectId } from "../../server/src/lib/agent-outcome.js";
 import { execFile } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { constants } from "node:fs";
@@ -8,8 +9,7 @@ import { configPaths } from "@shelter/client/config";
 import { z } from "zod";
 import { ToolError } from "./security.js";
 
-export const projectId = z.string().regex(/^prj_[A-Za-z0-9_-]{1,100}$/);
-export const envKey = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,99}$/);
+export { envKey, projectId };
 export const rootPath = z.string().max(240).regex(/^(?:\.|[\w@.-]+(?:\/[\w@.-]+)*)$/)
   .refine(path => path === "." || !path.split("/").some(part => part === ".." || part === "."));
 const mapping = z.strictObject({ version: z.literal(1), projectId, rootDirectory: rootPath.optional() });
@@ -18,11 +18,17 @@ const gitExec = promisify(execFile);
 async function git(cwd: string, ...args: string[]) {
   try {
     const { stdout } = await gitExec("git", ["--no-optional-locks", "-c", "core.fsmonitor=false", ...args], {
-      cwd, timeout: 3000, maxBuffer: 4096, windowsHide: true
+      cwd, timeout: 10_000, maxBuffer: 4096, windowsHide: true
     });
     return stdout.trim();
-  } catch {
-    return undefined;
+  } catch (error) {
+    // An unborn HEAD or a missing origin is expected. A timeout, a killed
+    // process or truncated metadata must never turn a conflicting link into
+    // a match. Keep stderr and the local URL out of the tool response.
+    const failure = error as { code?: string | number; signal?: string; killed?: boolean };
+    if (!failure.signal && !failure.killed &&
+        (failure.code === 1 || failure.code === 128 || failure.code === "ENOENT")) return undefined;
+    throw new ToolError("GIT_UNAVAILABLE", "Could not read local Git information. Retry before choosing a project.");
   }
 }
 
@@ -94,9 +100,11 @@ export async function matchProjects<T extends Candidate>(
   const cwd = workspace && await realpath(workspace);
   const local = cwd ? await readLink(join(directory, "links"), linkPath(cwd, serverUrl)) : undefined;
   const link = local ?? (cwd ? await readLink(cwd, ".shelter/project.json") : undefined);
-  const origin = input.repository ?? (cwd ? await git(cwd, "config", "--local", "--no-includes", "--get", "remote.origin.url") : undefined);
-  const branch = input.branch ?? (cwd ? await git(cwd, "branch", "--show-current") : undefined);
-  const sha = cwd ? await git(cwd, "rev-parse", "--verify", "HEAD") : undefined;
+  const [origin, branch, sha] = await Promise.all([
+    input.repository ?? (cwd ? git(cwd, "config", "--local", "--no-includes", "--get", "remote.origin.url") : undefined),
+    input.branch ?? (cwd ? git(cwd, "branch", "--show-current") : undefined),
+    cwd ? git(cwd, "rev-parse", "--verify", "HEAD") : undefined
+  ]);
   const key = repositoryKey(origin);
   const matches = (entry: Candidate) => Boolean(key && (repositoryKey(entry.repositoryUrl) === key ||
     (entry.githubRepositoryFullName && repositoryKey("https://github.com/" + entry.githubRepositoryFullName) === key)));

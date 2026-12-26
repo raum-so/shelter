@@ -1,194 +1,123 @@
-import { useMemo } from 'react';
+import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import {
-  Activity,
-  ArrowRight,
-  ArrowUpRight,
-  Cloud,
-  FolderKanban,
-  GitBranch,
-  Globe2,
-  Plus,
-  RefreshCw,
-  Rocket,
-  Server,
-  ShieldCheck,
-  TriangleAlert,
-  Upload,
-} from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { ArrowRight, ArrowUpRight, ChevronDown, Cloud, Globe2, Plus, RefreshCw, Server, ShieldCheck, TriangleAlert } from 'lucide-react';
+import { Link, useOutletContext } from 'react-router-dom';
 import { api } from '../api/client';
 import { Button, ErrorState, PageIntro, Skeleton, StatusBadge } from '../components/ui';
 import { Alert, AlertDescription, AlertTitle } from '../components/ui/alert';
-import { Badge } from '../components/ui/badge';
-import {
-  Card,
-  CardAction,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '../components/ui/card';
-import {
-  Empty,
-  EmptyContent,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from '../components/ui/empty';
-import type { Deployment, Project } from '../types';
-import { formatDuration, formatRelative } from '../utils/format';
+import { ServerSnapshot } from '../components/ServerSnapshot';
+import { ProjectMark } from '../components/ProjectMark';
+import { ProjectFolder } from '../components/ProjectFolder';
+import { pinnedProjects } from '../components/ProjectPin';
+import { WorkspaceIcon } from '../components/WorkspaceIcon';
+import { matchesProjectFilter } from '../utils/project-list';
+import { Card, CardAction, CardContent, CardHeader, CardTitle } from '../components/ui/card';
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from '../components/ui/empty';
+import type { Deployment, Project, Session } from '../types';
+import { formatRelative } from '../utils/format';
 import { deploymentSourceLabel } from '../utils/deployment';
-import { isFileStorageProject } from '../utils/project-runtime';
 import { cn } from '@/lib/utils';
 import { useI18n } from '@/i18n';
 import { ProductionSafetyAlert } from '../components/ProductionSafetyAlert';
 
-function MetricCard({
-  icon: Icon,
-  label,
-  value,
-  detail,
-  to,
-  alert = false,
-  tone = 'primary',
-}: {
-  icon: typeof FolderKanban;
-  label: string;
-  value: number;
-  detail: string;
-  to: string;
-  alert?: boolean;
-  tone?: 'primary' | 'success' | 'info' | 'warning';
-}) {
-  return (
-    <Link
-      to={to}
-      className="group rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-      aria-label={`${label}: ${value}. ${detail}`}
-    >
-      <Card data-tone={alert ? 'destructive' : tone} className="metric-card h-full gap-3 py-4 transition-colors group-hover:border-ring/50 sm:py-5">
-        <CardHeader className="grid grid-cols-[1fr_auto] items-start gap-3">
-          <div>
-            <CardDescription>{label}</CardDescription>
-            <CardTitle variant="metric" data-alert={alert}>{value}</CardTitle>
-          </div>
-          <span className="metric-icon">
-            <Icon className="size-4" aria-hidden="true" />
-          </span>
-        </CardHeader>
-        <CardContent className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-          <span>{detail}</span>
-          <ArrowRight className="size-3.5 shrink-0 transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
-        </CardContent>
-      </Card>
-    </Link>
-  );
-}
-
-function ProjectActivityRow({ project }: { project: Project }) {
+function Welcome({ firstVisit }: { firstVisit: boolean }) {
   const { t, locale } = useI18n();
-  const domain = project.domains?.[0];
-  const deployment = project.currentDeployment ?? project.deployments?.[0];
-  const sourceLabel = project.repositoryUrl
-    ? project.repositoryUrl.replace(/^https?:\/\//, '')
-    : project.sourceType === 'upload'
-      ? isFileStorageProject(project) ? t('File storage', 'Dateiablage') : t('Direct upload', 'Direkt-Upload')
-      : t('Project source', 'Projektquelle');
-
+  const session = useOutletContext<Session | undefined>();
+  const firstName = session?.user?.name?.trim().split(/\s+/)[0];
+  const now = new Date();
+  const hour = now.getHours();
+  const greeting = hour < 5 || hour >= 18 ? t('Good evening', 'Guten Abend')
+    : hour < 12 ? t('Good morning', 'Guten Morgen') : t('Good afternoon', 'Guten Tag');
+  const date = new Intl.DateTimeFormat(locale === 'de' ? 'de-DE' : 'en-US', {
+    weekday: 'long', month: 'long', day: 'numeric',
+  }).format(now);
   return (
-    <li>
-      <Link
-        to={`/projects/${project.id}`}
-        className="group grid gap-3 px-4 py-4 outline-none transition-colors hover:bg-muted/35 focus-visible:bg-muted/35 sm:grid-cols-[minmax(0,1.4fr)_minmax(0,0.85fr)_auto] sm:items-center sm:px-6"
-      >
-        <div className="flex min-w-0 items-center gap-3">
-          <span className="grid size-9 shrink-0 place-items-center rounded-lg border bg-muted/30 text-muted-foreground">
-            {project.sourceType === 'git'
-              ? <GitBranch className="size-4" aria-hidden="true" />
-              : <Upload className="size-4" aria-hidden="true" />}
-          </span>
-          <div className="min-w-0">
-            <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <strong className="truncate text-sm font-medium group-hover:underline group-hover:underline-offset-4">{project.name}</strong>
-              <StatusBadge status={project.status} />
-            </div>
-            <span className="mt-1 block truncate text-xs text-muted-foreground" title={sourceLabel}>{sourceLabel}</span>
-          </div>
-        </div>
-
-        <div className="min-w-0 text-xs">
-          <span className="block text-muted-foreground">{domain ? t('Primary domain', 'Primäre Domain') : 'Routing'}</span>
-          <span className="mt-1 block truncate font-medium text-foreground">
-            {domain?.hostname ?? t('No domain yet', 'Noch keine Domain')}
-          </span>
-        </div>
-
-        <div className="flex items-center justify-between gap-3 sm:justify-end">
-          <span className="text-xs text-muted-foreground">
-            {formatRelative(deployment?.finishedAt ?? deployment?.createdAt ?? project.updatedAt, locale)}
-          </span>
-          <ArrowRight className="size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
-        </div>
-      </Link>
-    </li>
-  );
-}
-
-function DeploymentRow({ deployment, projects }: { deployment: Deployment; projects: Project[] }) {
-  const { t, locale } = useI18n();
-  const project = projects.find((candidate) => candidate.id === deployment.projectId);
-  const projectName = deployment.projectName ?? project?.name ?? t('Unknown project', 'Unbekanntes Projekt');
-  const row = (
-    <>
-      <div className="min-w-0">
-        <strong className="block truncate text-sm font-medium">{projectName}</strong>
-        <span className="mt-1 block truncate text-xs text-muted-foreground">
-          {deployment.commitMessage ?? (project ? deploymentSourceLabel(deployment, project) : deployment.sourceRef ?? 'Deployment')}
-        </span>
-        <span className="mt-0.5 block truncate font-mono text-[0.65rem] text-muted-foreground">
-          {deployment.commitSha?.slice(0, 10) ?? deployment.sourceRef ?? deployment.id.slice(0, 10)}{deployment.commitAuthor ? ` · ${deployment.commitAuthor}` : ''}
-        </span>
+    <header className="welcome">
+      <span className="woodland" aria-hidden="true" />
+      <p className="flex items-center gap-2 text-[13px] font-medium text-muted-foreground sm:text-sm">
+        <span className="welcome-light" aria-hidden="true" />{date}
+      </p>
+      <h1 className="page-title">
+        {firstVisit ? t('Welcome to Shelter.', 'Willkommen bei Shelter.') :
+          firstName && firstName.length <= 24 && !firstName.includes('@') ? `${greeting}, ${firstName}.` : `${greeting}.`}
+      </h1>
+      <div className="welcome-actions">
+        <Button size="lg" asChild><Link to="/projects/new">
+          <Plus data-icon="inline-start" />{t('New project', 'Neues Projekt')}
+        </Link></Button>
+        <Button size="lg" asChild variant="outline"><Link to={firstVisit ? '/setup' : '/projects/new?source=upload'}>
+          <WorkspaceIcon name={firstVisit ? 'setup' : 'files'} className="size-5" />
+          {firstVisit ? t('Setup guide', 'Einrichtung') : <><span className="sm:hidden">{t('Upload', 'Hochladen')}</span><span className="hidden sm:inline">{t('Upload files', 'Dateien hochladen')}</span></>}
+        </Link></Button>
       </div>
+    </header>
+  );
+}
+
+function DeploymentRow({ deployment, project }: { deployment: Deployment; project?: Project }) {
+  const { t, locale } = useI18n();
+  const name = deployment.projectName ?? project?.name ?? t('Unknown project', 'Unbekanntes Projekt');
+  const time = deployment.finishedAt ?? deployment.startedAt ?? deployment.createdAt;
+  const source = deployment.commitMessage || (project ? deploymentSourceLabel(deployment, project) : deployment.sourceRef);
+  const productionIntact = deployment.status === 'failed' && project && matchesProjectFilter(project, 'live')
+    && project.activeDeploymentId !== deployment.id;
+  const row = <>
+    <ProjectMark id={deployment.projectId ?? name} className="size-8 rounded-[.6rem] sm:size-9" />
+    <div className="grid min-w-0 flex-1 items-center gap-0.5 sm:grid-cols-[minmax(0,0.8fr)_minmax(0,1.3fr)] sm:gap-4">
+      <strong className="truncate text-sm font-semibold sm:text-[15px]" title={name}>{name}</strong>
+      <span className="truncate text-xs text-muted-foreground sm:text-sm" title={source}>{source}</span>
+      {productionIntact && <span className="col-span-full text-xs text-success">
+        {t('Previous version still live', 'Vorige Version ist weiter live')}
+      </span>}
+    </div>
+    <div className="grid max-w-[42%] justify-items-end gap-1 sm:flex sm:items-center sm:gap-5">
       <StatusBadge status={deployment.status} />
-      <div className="flex items-center gap-3 sm:justify-end">
-        <span className="text-right text-xs text-muted-foreground">
-          <span className="block">{formatRelative(deployment.finishedAt ?? deployment.startedAt ?? deployment.createdAt, locale)}</span>
-          <span className="mt-1 block font-mono">{formatDuration(deployment.durationSeconds)}</span>
-        </span>
-        {deployment.projectId && <ArrowUpRight className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />}
-      </div>
-    </>
-  );
-
+      <time dateTime={time} className="text-right text-xs text-muted-foreground sm:min-w-28 sm:text-[13px]">
+        {formatRelative(time, locale)}
+      </time>
+    </div>
+    {deployment.projectId && <ArrowUpRight className="hidden size-4 shrink-0 text-muted-foreground sm:block" aria-hidden="true" />}
+  </>;
+  const style = 'flex min-h-[3.875rem] min-w-0 items-center gap-2.5 py-3 sm:gap-4';
   return (
     <li>
       {deployment.projectId ? (
-        <Link
-          to={`/projects/${deployment.projectId}/deployments/${deployment.id}`}
-          className="grid gap-3 px-4 py-4 outline-none transition-colors hover:bg-muted/35 focus-visible:bg-muted/35 sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:items-center sm:px-6"
-        >
+        <Link to={`/projects/${encodeURIComponent(deployment.projectId)}/deployments/${encodeURIComponent(deployment.id)}`}
+          className={cn(style, 'rounded-lg outline-none transition-colors hover:bg-muted/70 focus-visible:ring-2 focus-visible:ring-ring')}>
           {row}
         </Link>
-      ) : (
-        <div className="grid gap-3 px-4 py-4 sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:items-center sm:px-6">{row}</div>
-      )}
+      ) : <div className={style}>{row}</div>}
     </li>
+  );
+}
+
+function SystemRow({ icon: Icon, label, value, tone, to }: {
+  icon: typeof Cloud;
+  label: string;
+  value: string;
+  tone: 'success' | 'destructive' | 'warning' | 'neutral';
+  to: string;
+}) {
+  const tones = { success: 'bg-success', destructive: 'bg-destructive', warning: 'bg-warning', neutral: 'bg-muted-foreground' };
+  return (
+    <Link to={to} className="flex items-center justify-between gap-2 px-4 py-4 text-[13px] outline-none transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset sm:px-5">
+      <span className="flex min-w-0 items-center gap-2 font-medium [overflow-wrap:anywhere]"><Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />{label}</span>
+      <span className="flex max-w-[48%] items-center gap-1.5 text-right text-xs text-muted-foreground"><span className={cn('size-1.5 shrink-0 rounded-full', tones[tone])} aria-hidden="true" />{value}</span>
+    </Link>
   );
 }
 
 function DashboardSkeleton() {
   const { t } = useI18n();
   return (
-    <div className="grid gap-8" role="status" aria-label={t('Loading dashboard', 'Dashboard wird geladen')}>
-      <div className="flex flex-col gap-3 border-b pb-6"><Skeleton className="h-10 w-64" /><Skeleton className="h-5 w-full max-w-xl" /></div>
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        {[0, 1, 2, 3].map((item) => <Skeleton className="h-36" key={item} />)}
+    <div className="grid gap-8" role="status" aria-label={t('Loading home', 'Startseite wird geladen')}>
+      <div className="flex flex-col gap-3 border-b pb-6"><Skeleton className="h-10 w-full max-w-64" /><Skeleton className="h-5 w-full max-w-xl" /></div>
+      <div className="grid grid-cols-2 gap-4 md:grid-cols-3">
+        {[0, 1, 2].map((item) => <Skeleton className="h-36" key={item} />)}
       </div>
-      <div className="grid gap-6 xl:grid-cols-[minmax(0,1.6fr)_minmax(19rem,0.75fr)]">
-        <Skeleton className="h-[27rem]" />
-        <Skeleton className="h-[27rem]" />
+      <div className="grid gap-4">
+        <Skeleton className="h-24" />
+        <Skeleton className="h-24" />
       </div>
       <Skeleton className="h-72" />
     </div>
@@ -196,7 +125,7 @@ function DashboardSkeleton() {
 }
 
 export function OverviewPage() {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const overview = useQuery({
     queryKey: ['overview'],
     queryFn: api.overview,
@@ -206,31 +135,33 @@ export function OverviewPage() {
 
   const data = overview.data;
   const projects = data?.projects ?? [];
-  const recentProjects = useMemo(() => [...projects]
-    .sort((left, right) => new Date(right.updatedAt ?? right.createdAt ?? 0).getTime()
-      - new Date(left.updatedAt ?? left.createdAt ?? 0).getTime())
-    .slice(0, 5), [projects]);
+  const [expanded, setExpanded] = useState(false);
+  const [showMetrics, setShowMetrics] = useState(false);
+  const pinned = pinnedProjects(data);
+  const featured = (pinned.length ? pinned : [...projects].sort((a, b) =>
+    new Date(b.updatedAt ?? b.createdAt ?? 0).getTime() - new Date(a.updatedAt ?? a.createdAt ?? 0).getTime()
+  )).slice(0, 3);
   const deployments = data?.recentDeployments ?? [];
   const stats = data?.stats;
   const projectCount = stats?.projects ?? projects.length;
-  const liveCount = stats?.running ?? projects.filter((project) => Boolean(project.activeDeploymentId)).length;
+  const liveCount = stats?.running ?? projects.filter(project => matchesProjectFilter(project, 'live')).length;
   const domainCount = stats?.domains ?? projects.reduce((sum, project) => sum + (project.domains?.length ?? 0), 0);
-  const deployingCount = stats?.deploying ?? projects.filter((project) => project.status === 'deploying').length;
+  const deployingCount = stats?.deploying ?? projects.filter(project => matchesProjectFilter(project, 'deploying')).length;
   const failedCount = stats?.failed ?? stats?.failedDeployments
-    ?? projects.filter((project) => project.status === 'failed' || project.status === 'deletion_failed').length;
+    ?? projects.filter(project => matchesProjectFilter(project, 'attention')).length;
   const workerOnline = data?.system?.workerOnline;
   const tunnelConfigured = Boolean(data?.system?.tunnelConfigured || data?.cloudflare?.configured || data?.cloudflare?.connected);
   const accessProtection = data?.system?.accessProtection;
-  const systemReady = workerOnline !== false && tunnelConfigured;
+  const lastUpdate = new Date(overview.dataUpdatedAt).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' });
 
   if (overview.isLoading && !data) return <DashboardSkeleton />;
 
   if (overview.isError && !data) {
     return (
       <div className="grid gap-8">
-        <PageIntro title="Dashboard" description={t('The current state of your projects, deployments, and infrastructure.', 'Der aktuelle Zustand deiner Projekte, Deployments und Infrastruktur.')} />
+        <PageIntro mark={<WorkspaceIcon name="home" className="size-11 sm:size-13" />} title={t('Home', 'Startseite')} />
         <ErrorState
-          title={t('Dashboard unavailable', 'Dashboard nicht erreichbar')}
+          title={t('Home unavailable', 'Startseite nicht erreichbar')}
           message={overview.error instanceof Error ? overview.error.message : t('The overview could not be loaded.', 'Die Übersicht konnte nicht geladen werden.')}
           action={<Button onClick={() => void overview.refetch()}><RefreshCw aria-hidden="true" /> {t('Try again', 'Erneut versuchen')}</Button>}
         />
@@ -240,9 +171,9 @@ export function OverviewPage() {
 
   const attention = workerOnline === false
     ? {
-        title: t('Deployment worker offline', 'Deployment-Worker offline'),
-        description: t('New builds are not being processed. Published projects remain available.', 'Neue Builds werden momentan nicht verarbeitet. Bereits veröffentlichte Projekte bleiben erreichbar.'),
-        to: '/settings/cloudflare',
+        title: t('Build service offline', 'Build-Dienst offline'),
+        description: t('New versions have to wait. Sites that are already live keep running.', 'Neue Versionen müssen warten. Bereits veröffentlichte Websites laufen weiter.'),
+        to: '/server',
         action: t('Check system', 'System prüfen'),
         destructive: true,
       }
@@ -251,15 +182,15 @@ export function OverviewPage() {
           title: failedCount === 1
             ? t('1 project needs attention', '1 Projekt braucht Aufmerksamkeit')
             : t('{count} projects need attention', '{count} Projekte brauchen Aufmerksamkeit', { count: failedCount }),
-          description: t('At least one recent build or deletion failed.', 'Mindestens ein letzter Build oder Löschvorgang ist fehlgeschlagen.'),
-          to: '/projects',
+          description: t('A build or deletion failed. Open the project to see what happened.', 'Ein Build oder Löschvorgang ist fehlgeschlagen. Öffne das Projekt, um die Ursache zu sehen.'),
+          to: '/projects?filter=attention',
           action: t('Check projects', 'Projekte prüfen'),
           destructive: true,
         }
       : !tunnelConfigured
         ? {
             title: t('Set up Cloudflare routing', 'Cloudflare Routing einrichten'),
-            description: t('Connect a Zero Trust tunnel so projects can be reached on their own domains.', 'Verbinde einen Zero-Trust-Tunnel, damit Projekte über eigene Domains erreichbar werden.'),
+            description: t('Connect Cloudflare so your sites can use their own domains.', 'Verbinde Cloudflare, damit deine Websites eigene Domains nutzen können.'),
             to: '/settings/cloudflare',
             action: t('Open Cloudflare', 'Cloudflare öffnen'),
             destructive: false,
@@ -267,14 +198,26 @@ export function OverviewPage() {
         : null;
 
   return (
-    <div className="flex w-full flex-col gap-5">
-      <PageIntro
-        eyebrow={<><Activity className="size-4" aria-hidden="true" /> {t('Overview', 'Übersicht')}</>}
-        title="Dashboard"
-        description={t('What is running, what happened recently, and where action is needed.', 'Was gerade läuft, was zuletzt passiert ist und wo du handeln solltest.')}
-        actions={<Button asChild size="lg"><Link to="/projects/new"><Plus aria-hidden="true" /> {t('New project', 'Neues Projekt')}</Link></Button>}
-      />
-
+    <div className="home-content flex min-w-0 w-full flex-col gap-7 sm:gap-10">
+      <div>
+        <Welcome firstVisit={!projectCount} />
+        {projectCount > 0 && (
+          <nav aria-label={t('Project status', 'Projektstatus')} className="welcome-status">
+            <Link to="/projects?filter=live">
+              <span className="bg-success" aria-hidden="true" />
+              {liveCount === 1 ? t('1 project live', '1 Projekt live') : t('{count} projects live', '{count} Projekte live', { count: liveCount })}
+            </Link>
+            {deployingCount > 0 && <Link to="/projects?filter=deploying">
+              <span className="status-pulse bg-info" aria-hidden="true" />
+              {deployingCount === 1 ? t('1 active build', '1 Build läuft') : t('{count} active builds', '{count} Builds laufen', { count: deployingCount })}
+            </Link>}
+            {failedCount > 0 && <Link to="/projects?filter=attention" className="text-destructive">
+              <TriangleAlert className="size-3.5" aria-hidden="true" />
+              {t('Needs attention', 'Handlungsbedarf')} ({failedCount})
+            </Link>}
+          </nav>
+        )}
+      </div>
       {overview.isError && data && (
         <Alert className="border-warning/40 bg-warning/10 text-warning">
           <TriangleAlert aria-hidden="true" />
@@ -286,161 +229,115 @@ export function OverviewPage() {
         </Alert>
       )}
 
-      {projectCount === 0 && <Card><CardHeader><CardTitle>{t('Welcome to Shelter', 'Willkommen bei Shelter')}</CardTitle><CardDescription>{t('Connect your domain and deploy your first project with the setup guide.', 'Verbinde deine Domain und deploye dein erstes Projekt mit dem Einrichtungsassistenten.')}</CardDescription></CardHeader><CardContent><Button asChild><Link to="/setup">{t('Start setup', 'Einrichtung starten')}<ArrowRight aria-hidden="true" /></Link></Button></CardContent></Card>}
       <ProductionSafetyAlert accessProtection={accessProtection} />
 
-      {attention && (
-        <Alert variant={attention.destructive ? 'destructive' : 'default'} className="items-start p-4">
-          <TriangleAlert aria-hidden="true" />
+      {attention && (projectCount > 0 || attention.destructive) && (
+        <Alert variant={attention.destructive ? 'destructive' : 'default'} className="items-center p-4 sm:has-[>svg]:grid-cols-[auto_minmax(0,1fr)_auto]">
+          {attention.destructive ? <TriangleAlert aria-hidden="true" /> : <Cloud aria-hidden="true" />}
           <AlertTitle>{attention.title}</AlertTitle>
-          <AlertDescription>{attention.description}</AlertDescription>
-          <div className="col-span-full mt-2 sm:col-start-2">
+          <AlertDescription className="sm:col-start-2">{attention.description}</AlertDescription>
+          <div className="col-span-full mt-2 sm:col-span-1 sm:col-start-3 sm:row-span-2 sm:row-start-1 sm:mt-0">
             <Button variant="outline" size="sm" asChild>
-              <Link to={attention.to}>{attention.action} <ArrowRight aria-hidden="true" /></Link>
+              <Link to={attention.to}>{attention.action} <ArrowRight data-icon="inline-end" /></Link>
             </Button>
           </div>
         </Alert>
       )}
 
-      <section aria-label={t('Metrics', 'Kennzahlen')} className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <MetricCard icon={FolderKanban} label={t('Projects', 'Projekte')} value={projectCount} detail={t('Open all projects', 'Alle Projekte öffnen')} to="/projects" />
-        <MetricCard icon={Rocket} tone="success" label={t('In production', 'In Produktion')} value={liveCount} detail={t('{count} not live', '{count} nicht live', { count: Math.max(0, projectCount - liveCount) })} to="/projects" />
-        <MetricCard icon={Globe2} tone="info" label="Domains" value={domainCount} detail="Cloudflare routing" to="/settings/cloudflare" />
-        <MetricCard
-          icon={Activity}
-          tone="warning"
-          label={t('Needs attention', 'Handlungsbedarf')}
-          value={failedCount}
-          detail={deployingCount === 1 ? t('1 active build', '1 Build aktiv') : t('{count} active builds', '{count} Builds aktiv', { count: deployingCount })}
-          to="/projects"
-          alert={failedCount > 0}
-        />
-      </section>
-
-      <div className="grid min-w-0 items-start gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(21rem,0.48fr)]">
-        <div className="grid min-w-0 gap-5">
-          <section className="min-w-0" aria-labelledby="dashboard-projects-title">
-            <Card className="h-full gap-0 py-0">
-              <CardHeader className="border-b py-5 sm:px-6">
-                <CardTitle><h2 id="dashboard-projects-title">{t('Recent projects', 'Aktuelle Projekte')}</h2></CardTitle>
-                <CardDescription>{t('Recently changed projects with production status and routing.', 'Zuletzt geänderte Projekte mit Produktionsstatus und Routing.')}</CardDescription>
-                <CardAction><Button asChild variant="ghost" size="sm"><Link to="/projects">{t('View all', 'Alle anzeigen')} <ArrowRight aria-hidden="true" /></Link></Button></CardAction>
-              </CardHeader>
-              <CardContent className="p-0">
-                {recentProjects.length > 0 ? (
-                  <ul className="divide-y">{recentProjects.map((project) => <ProjectActivityRow project={project} key={project.id} />)}</ul>
-                ) : (
-                  <Empty className="min-h-72 rounded-none p-6">
-                    <EmptyHeader>
-                      <EmptyMedia variant="icon"><FolderKanban aria-hidden="true" /></EmptyMedia>
-                      <EmptyTitle>{t('No projects yet', 'Noch keine Projekte')}</EmptyTitle>
-                      <EmptyDescription>{t('Create your first project from Git, a ZIP archive, or a folder.', 'Dein erstes Projekt kann aus Git oder einem ZIP beziehungsweise Ordner entstehen.')}</EmptyDescription>
-                    </EmptyHeader>
-                    <EmptyContent><Button asChild><Link to="/projects/new">{t('Create project', 'Projekt anlegen')} <ArrowRight aria-hidden="true" /></Link></Button></EmptyContent>
-                  </Empty>
-                )}
-              </CardContent>
-            </Card>
+      {projectCount > 0 ? (
+        <>
+          <section aria-labelledby="dashboard-projects-title" className="min-w-0">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="section-name" id="dashboard-projects-title">
+                {pinned.length ? t('Pinned', 'Angeheftet') : t('My projects', 'Meine Projekte')}
+              </h2>
+              <Button asChild size="sm" variant="ghost" className="text-muted-foreground">
+                <Link to="/projects">
+                  {t('All projects', 'Alle Projekte')} <ArrowRight data-icon="inline-end" />
+                </Link>
+              </Button>
+            </div>
+            <ul className="home-shelf">
+              {featured.map(project => <li key={project.id} className="min-w-0">
+                <ProjectFolder project={project} />
+              </li>)}
+            </ul>
+            {pinned.length > 3 && <Button asChild size="sm" variant="ghost">
+              <Link to="/projects?filter=pinned">{t('All {count} pinned projects', 'Alle {count} angehefteten Projekte', { count: pinned.length })}<ArrowRight data-icon="inline-end" /></Link>
+            </Button>}
           </section>
 
-          <section aria-labelledby="deployment-activity-title">
-            <Card className="gap-0 py-0">
-              <CardHeader className="border-b py-5 sm:px-6">
-                <CardTitle><h2 id="deployment-activity-title">{t('Recent deployments', 'Letzte Deployments')}</h2></CardTitle>
-                <CardDescription>{t('The latest builds across all projects.', 'Die neuesten Builds über alle Projekte hinweg.')}</CardDescription>
-              </CardHeader>
-              <CardContent className="p-0">
-                {deployments.length > 0 ? (
-                  <ul className="divide-y">{deployments.slice(0, 6).map((deployment) => <DeploymentRow deployment={deployment} projects={projects} key={deployment.id} />)}</ul>
-                ) : (
-                  <Empty className="min-h-44 rounded-none p-6">
-                    <EmptyHeader>
-                      <EmptyMedia variant="icon"><Activity aria-hidden="true" /></EmptyMedia>
-                      <EmptyTitle>{t('No deployment activity yet', 'Noch keine Deployment-Aktivität')}</EmptyTitle>
-                      <EmptyDescription>{t('A project’s build history appears here after you create it.', 'Sobald du ein Projekt anlegst, erscheint sein Build-Verlauf hier.')}</EmptyDescription>
-                    </EmptyHeader>
-                  </Empty>
-                )}
-              </CardContent>
-            </Card>
+          <section className="min-w-0" aria-labelledby="deployment-activity-title">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-1">
+              <h2 id="deployment-activity-title" className="section-name">{t('Recent deployments', 'Letzte Deployments')}</h2>
+              {deployments.length > 4 && <Button variant="ghost" size="sm" aria-expanded={expanded} aria-controls="recent-deployments"
+                onClick={() => setExpanded(current => !current)} className="text-muted-foreground">
+                {expanded ? t('Show fewer', 'Weniger') : t('View all', 'Alle anzeigen')}
+                <ChevronDown data-icon="inline-end" className={cn(expanded && 'rotate-180')} />
+              </Button>}
+            </div>
+            {deployments.length ? (
+              <ul id="recent-deployments" className="divide-y">
+                {deployments.slice(0, expanded ? deployments.length : 4).map(deployment =>
+                  <DeploymentRow key={deployment.id} deployment={deployment} project={projects.find(p => p.id === deployment.projectId)} />)}
+              </ul>
+            ) : (
+              <p className="py-4 text-sm text-muted-foreground">
+                {t('When you publish a version, you’ll see its progress here.', 'Sobald du eine Version veröffentlichst, siehst du hier den Fortschritt.')}
+              </p>
+            )}
           </section>
-        </div>
+        </>
+      ) : (
+        <Empty className="min-h-64 rounded-2xl border border-dashed bg-card/60 p-6">
+          <EmptyHeader>
+            <WorkspaceIcon name="projects" className="size-14" />
+            <EmptyTitle>{t('Your first website', 'Deine erste Website')}</EmptyTitle>
+            <EmptyDescription>{t('Connect GitHub or upload a folder or ZIP file. Shelter will suggest the settings for your project.', 'Verbinde GitHub oder lade einen Ordner oder eine ZIP-Datei hoch. Shelter schlägt dir passende Einstellungen vor.')}</EmptyDescription>
+          </EmptyHeader>
+          <EmptyContent>
+            <Button asChild variant="outline"><Link to="/projects/new?source=upload">
+              {t('Upload files', 'Dateien hochladen')} <ArrowRight data-icon="inline-end" />
+            </Link></Button>
+          </EmptyContent>
+        </Empty>
+      )}
 
-        <section aria-labelledby="system-status-title">
-          <Card className="h-full gap-0 py-0">
-            <CardHeader className="border-b py-5">
-              <CardTitle><h2 id="system-status-title">{t('System status', 'Systemstatus')}</h2></CardTitle>
-              <CardDescription>{t('Deployment node and public tunnel.', 'Deployment-Node und öffentlicher Tunnel.')}</CardDescription>
-              <CardAction>
-                <Badge variant={workerOnline === false ? 'destructive' : 'outline'}>
-                  {workerOnline === false ? t('Action required', 'Handlung nötig') : systemReady ? t('Operational', 'Betriebsbereit') : t('Setup required', 'Einrichtung offen')}
-                </Badge>
-              </CardAction>
-            </CardHeader>
-            <CardContent className="grid gap-0 px-0">
-              <div className="flex items-center gap-3 border-b px-4 py-5">
-                <span className="grid size-9 shrink-0 place-items-center rounded-lg border bg-muted/30 text-muted-foreground"><Server className="size-4" aria-hidden="true" /></span>
-                <div className="min-w-0 flex-1">
-                  <strong className="block text-sm font-medium">{t('Deployment worker', 'Deployment-Worker')}</strong>
-                  <span className="block text-xs text-muted-foreground">{t('Builds and health checks', 'Builds und Healthchecks')}</span>
-                </div>
-                <span className="flex shrink-0 items-center gap-2 text-xs font-medium">
-                  <span className={cn('size-1.5 rounded-full', workerOnline === false ? 'bg-destructive' : 'bg-success')} aria-hidden="true" />
-                  {workerOnline === false ? 'Offline' : 'Online'}
-                </span>
-              </div>
-
-              <div className="flex items-center gap-3 border-b px-4 py-5">
-                <span className="grid size-9 shrink-0 place-items-center rounded-lg border bg-muted/30 text-muted-foreground"><Cloud className="size-4" aria-hidden="true" /></span>
-                <div className="min-w-0 flex-1">
-                  <strong className="block text-sm font-medium">Cloudflare Tunnel</strong>
-                  <span className="block text-xs text-muted-foreground">{t('Zero Trust routing', 'Zero-Trust-Routing')}</span>
-                </div>
-                <span className="flex shrink-0 items-center gap-2 text-xs font-medium">
-                  <span className={cn('size-1.5 rounded-full', tunnelConfigured ? 'bg-success' : 'bg-warning')} aria-hidden="true" />
-                  {tunnelConfigured ? t('Configured', 'Eingerichtet') : t('Pending', 'Offen')}
-                </span>
-              </div>
-
-              <div className="flex items-center gap-3 border-b px-4 py-5">
-                <span className="grid size-9 shrink-0 place-items-center rounded-lg border bg-muted/30 text-muted-foreground"><ShieldCheck className="size-4" aria-hidden="true" /></span>
-                <div className="min-w-0 flex-1">
-                  <strong className="block text-sm font-medium">Cloudflare Access</strong>
-                  <span className="block text-xs text-muted-foreground">{t('Manual security posture for the panel', 'Manueller Sicherheitsstatus des Panels')}</span>
-                </div>
-                <span className="flex shrink-0 items-center gap-2 text-xs font-medium">
-                  <span className={cn(
-                    'size-1.5 rounded-full',
-                    accessProtection?.status === 'confirmed_by_admin'
-                      ? 'bg-success'
-                      : accessProtection?.status === 'action_required'
-                        ? 'bg-destructive'
-                        : 'bg-muted-foreground/50',
-                  )} aria-hidden="true" />
-                  {accessProtection?.status === 'confirmed_by_admin'
-                    ? t('Confirmed', 'Bestätigt')
+      <details className="workspace-health group border-t" onToggle={event => setShowMetrics(event.currentTarget.open)}>
+        <summary className="flex min-h-14 cursor-pointer list-none flex-wrap items-center gap-2 rounded-lg py-3 text-sm font-medium text-muted-foreground outline-offset-2 hover:text-foreground [&::-webkit-details-marker]:hidden">
+          <WorkspaceIcon name="server" />{t('Server & connections', 'Server & Verbindungen')}
+          <span className="ml-auto hidden text-xs font-normal sm:inline">
+            {t('Updated at {time}', 'Aktualisiert um {time}', { time: lastUpdate })}
+          </span>
+          <ChevronDown className="ml-auto size-4 group-open:rotate-180 sm:ml-0" aria-hidden="true" />
+        </summary>
+        <div className="grid min-w-0 grid-cols-1 items-start gap-5 md:grid-cols-2">
+          <section aria-labelledby="system-status-title">
+            <Card className="gap-0 overflow-hidden py-0">
+              <CardHeader className="flex items-center justify-between gap-2 border-b py-4 sm:px-5">
+                <CardTitle><h2 id="system-status-title">{t('System status', 'Systemstatus')}</h2></CardTitle>
+                <CardAction><Button variant="ghost" size="icon-sm" loading={overview.isFetching} aria-label={t('Refresh status', 'Status aktualisieren')} onClick={() => void overview.refetch()}>{!overview.isFetching && <RefreshCw />}</Button></CardAction>
+              </CardHeader>
+              <CardContent className="grid divide-y px-0">
+                <SystemRow icon={Globe2} label={t('Project domains', 'Projekt-Domains')} to="/projects?filter=domains" tone="neutral" value={String(domainCount)} />
+                <SystemRow icon={Server} to="/server" label={t('Build service', 'Build-Dienst')}
+                  tone={workerOnline == null ? 'neutral' : workerOnline ? 'success' : 'destructive'}
+                  value={workerOnline == null ? t('Unknown', 'Unbekannt') : workerOnline ? 'Online' : 'Offline'} />
+                <SystemRow icon={Cloud} label="Cloudflare Tunnel" to="/settings/cloudflare"
+                  tone={tunnelConfigured ? 'success' : 'warning'} value={tunnelConfigured ? t('Configured', 'Eingerichtet') : t('Pending', 'Offen')} />
+                <SystemRow icon={ShieldCheck} label="Cloudflare Access" to="/settings/cloudflare"
+                  tone={accessProtection?.status === 'confirmed_by_admin' ? 'success' : accessProtection?.status === 'action_required' ? 'destructive' : 'neutral'}
+                  value={accessProtection?.status === 'confirmed_by_admin'
+                    ? t('Admin confirmed', 'Manuell bestätigt')
                     : accessProtection?.status === 'action_required'
                       ? t('Action required', 'Handlung nötig')
-                      : t('Not applicable', 'Nicht anwendbar')}
-                </span>
-              </div>
-
-              <div className="flex items-center gap-3 px-4 py-5">
-                <span className="grid size-9 shrink-0 place-items-center rounded-lg border bg-muted/30 text-muted-foreground"><Globe2 className="size-4" aria-hidden="true" /></span>
-                <div className="min-w-0 flex-1">
-                  <strong className="block text-sm font-medium">{t('Public domains', 'Öffentliche Domains')}</strong>
-                  <span className="block text-xs text-muted-foreground">{t('Published through Traefik', 'Über Traefik veröffentlicht')}</span>
-                </div>
-                <span className="text-sm font-semibold tabular-nums">{domainCount}</span>
-              </div>
-            </CardContent>
-            <div className="mt-auto grid gap-2 border-t p-4">
-              <Button asChild variant="outline" className="w-full"><Link to="/server">{t('View server metrics', 'Servermetriken öffnen')} <ArrowRight aria-hidden="true" /></Link></Button>
-              <Button asChild variant="ghost" className="w-full"><Link to="/settings/cloudflare">{t('Manage routing', 'Routing verwalten')} <ArrowRight aria-hidden="true" /></Link></Button>
-            </div>
-          </Card>
-        </section>
-      </div>
+                      : t('Not applicable', 'Nicht anwendbar')} />
+              </CardContent>
+            </Card>
+          </section>
+          {showMetrics && <ServerSnapshot />}
+        </div>
+      </details>
     </div>
   );
 }

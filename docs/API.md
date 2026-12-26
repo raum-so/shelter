@@ -4,6 +4,16 @@ Shelter exposes the same project and deployment capabilities used by its web pan
 
 ## Discover the API
 
+Build resources are also browser-session-only: `GET /api/settings/builds`
+returns the selected, effective, and worker-applied memory limits, available
+choices, operator ceiling, pending status, and worker/deployment state.
+`PUT /api/settings/builds` accepts `{memoryLimit, currentPassword}` with CSRF;
+`memoryLimit` is `null` (server default) or `1g` through `6g`, bounded by
+`BUILD_MEMORY`. The worker must be online and deployments and project deletions
+must be idle. An accepted change is persisted before the worker applies it;
+poll GET until `pending` is false and `workerOnline` is true. API tokens cannot
+access these routes. This setting does not change application-container limits.
+
 Control-plane updates are browser-session-only endpoints, excluded from the
 personal-access-token contract: `GET /api/settings/updates` reads cached release
 and host status, `POST /api/settings/updates/check` refreshes verified stable
@@ -54,16 +64,16 @@ curl --fail-with-body \
 
 Use HTTPS for every remote Shelter installation. Never put a token in a URL, command argument, repository, image, build log, or issue. Store CI tokens in the CI provider's encrypted secret store and prefer one token per automation.
 
-API-token requests do not use the browser's CSRF header. Browser sessions still require CSRF protection for mutations. Cloudflare and GitHub connection setup, access-token management, password changes, sign-out and the full observability endpoints require a browser session. Agents have separate reduced diagnostics with explicit grants.
+API-token requests do not use the browser's CSRF header. Browser sessions still require CSRF protection for mutations. Cloudflare and GitHub connection setup, access-token management, password changes, sign-out, web analytics settings, the private model playground and the full observability endpoints require a browser session. Agents have separate reduced diagnostics with explicit grants.
 
 ## Agent access
 
-See [Shelter for Codex](CODEX.md) for the permission matrix and operator instructions. A token with `agent:read` has access to a filtered catalog, project details, deployment metadata and logs, PR preview metadata and project analysis. It cannot combine `agent:*` permissions with personal access scopes. The existing `GET /api/api-tokens/current` response includes `projectIds` and `instanceIds` for agents. Access requires a resource binding or an explicit grant covering all resources of that type.
+See [Shelter for Codex](CODEX.md) for the permission matrix and operator instructions. A token with `agent:read` has access to a filtered catalog, project details, deployment metadata and logs, PR preview metadata and project analysis. It cannot combine `agent:*` permissions with personal access scopes. The existing `GET /api/api-tokens/current` response includes `projectIds`, `instanceIds`, optional `modelIds` and a `features` list for agents. Projects and instances require a resource binding or an explicit all-resources grant. Models always require a binding. Tools that depend on a feature should be hidden if the feature is missing.
 
 ### Pair a client
 
 1. Send `POST /api/agents/devices` with an empty JSON object. The client keeps `device` private and displays `code` to the operator. Both expire after ten minutes. Do not put either in a URL.
-2. The operator opens `/settings/api?agent=pair`. The panel submits `POST /api/settings/api-tokens` with the authenticated session, CSRF header, password confirmation, `access: "agent"`, device name, expiry, chosen `projectIds`, `instanceIds`, `permissions` and `deviceCode`. This response has metadata only. A manual grant returns its secret once.
+2. The operator opens `/settings/api?agent=pair`. The panel submits `POST /api/settings/api-tokens` with the authenticated session, CSRF header, password confirmation, `access: "agent"`, device name, expiry, chosen `projectIds`, `instanceIds`, `modelIds`, `permissions` and `deviceCode`. This response has metadata only. A manual grant returns its secret once.
 3. Poll `POST /api/agents/devices/exchange` with the private `device` in a JSON body at the advertised interval. A pending response contains `pending: true`. Approval returns `pending: false` and the bearer once. A revoked or expired request cannot be exchanged.
 
 The device endpoints are unauthenticated and rate-limited. They never authorize a grant themselves. The panel download at `GET /api/settings/agents/plugin` and grant management require an administrator session.
@@ -81,15 +91,23 @@ Set `allProjects` and `allInstances` independently on an agent grant to include 
 | `GET /api/deployments/{id}/logs` | Agent tail of 40 lines by default. Use `limit` from 1 to 100 and `after` to follow the cursor. Legacy cursors retain their original semantics. |
 | `GET /api/agents/projects/{id}/domains` | Project bindings, ownership and TLS state, public DNS instructions |
 | `GET /api/agents/projects/{id}/runtime` | Current active deployment, latest matching sample and bounded log tail with `agent:runtime` |
+| `GET /api/agents/projects/{id}/diagnosis` | Active version, latest attempt, route, worker, issues and suggested next step. Current runtime data requires `agent:runtime`. |
+| `GET /api/agents/projects/{id}/traffic?domainId=…` | Opted-in aggregate totals and coverage with `agent:analytics`. No paths, referrers or visitor identifiers. |
+| `GET /api/agents/models` | Granted models and visible app bindings with `agent:model-read`. |
+| `POST /api/agents/models/inspect` | Inspect an eligible Hugging Face repository with model read and provision rights. Same input as the administrator inspection endpoint. |
 | `GET /api/agents/host` | Reduced capacity sample with `agent:host` |
 | `GET /api/agents/supabase` and `GET /api/agents/supabase/{id}` | Selected instances, jobs and backups without credentials |
 | `POST /api/agents/plans` | Validate a typed action and return `id`, `action`, `target` and `expiresAt` |
-| `POST /api/agents/plans/{id}/execute` | Consume the plan once. Send `approved`, the exact `confirmation` when required and `value` only for an approved environment write. |
+| `POST /api/agents/plans/{id}/execute` | Consume the plan once. Send `approved`, the exact `confirmation` when required and `value` only for an approved environment write. Only approved local upload plans may send `files` matching the manifest. |
 | `GET /api/agents/plans/{id}` | Recover the state and a reduced result using the issuing token |
 
 The OpenAPI document contains all action variants in `AgentAction` and the decision in `AgentDecision`. A deployment request has `kind` set to `deploy` and a `projectId`. A cancellation or rollback also requires a `deploymentId`. The server verifies scope, resource ownership, expiration and the reviewed target before claiming a plan. The client is responsible for collecting a real human decision. An agent token itself conveys the listed permissions.
 
-A plan can be `pending`, `expired`, `executing`, `accepted`, `rejected` or `failed`. An accepted deployment or database job can still fail later. Use the returned identifier to monitor it. Never repeat an uncertain execute request. `PLAN_CHANGED` requires a new review. `PLAN_UNAVAILABLE` means the plan expired or was consumed. Each token may hold ten unexpired pending plans. Plan preparation and execution are each rate-limited to 15 requests per minute.
+A plan can be `pending`, `expired`, `executing`, `accepted`, `rejected` or `failed`. An accepted deployment, database job or model operation can still fail later. Read the returned `statusPath` and check `progress` for the execution phase and any reported error. A rejected request creates no new work. Never repeat an uncertain execute request. `PLAN_CHANGED` requires a new review. `PLAN_UNAVAILABLE` means the plan expired or was consumed. Each token may hold ten unexpired pending plans. Plan preparation and execution are each rate-limited to 15 requests per minute.
+
+For asynchronous changes, `progress.phase` follows the approved action. During a database or model rollout, `progress.step` can show the current worker step or the phase of a nested app deployment. When present, `state` distinguishes waiting, unavailable worker, insufficient capacity, stalled, working and finished. `lastProgressAt`, `attempt`, `waitMs` and an optional `reason` describe the current job. Model downloads also report `downloadedBytes`. A `cancelling` flag confirms a request to stop, with the final outcome available on the same receipt. Treat these fields as optional on older installations. A stopped worker or stalled operation requires investigation before retrying.
+
+The [Codex guide](CODEX.md) describes the individual action permissions, destructive confirmations and workspace upload limits. The features `diagnostics`, `analytics`, `primary-domain`, `supabase-workflows`, `supabase-copy`, `local-publish` and `models` describe server capabilities. The grant's scopes still apply. The authenticated plan preview describes the impact on the exact resource. Never infer approval from plan creation.
 
 ## Core workflows
 
@@ -198,7 +216,7 @@ The current production container stays online while the selected image is starte
 
 ### Replace uploaded source
 
-Upload-based projects use a resumable ZIP workflow:
+For individual files and folders, the panel builds a ZIP locally. The API accepts the same chunked archive format for all three choices.
 
 1. `POST /api/uploads` with the filename and exact byte size.
 2. Split the file according to the returned `chunkSize`.
@@ -233,6 +251,52 @@ Content-Type: application/json
 `password` is required when protection is enabled for the first time and otherwise optional; omitting it preserves the current password. It must contain 8–256 characters. Session duration is 1–720 hours. Enabling protection always forces effective search indexing off. The response exposes only `passwordConfigured`, never the password hash.
 
 `POST /api/projects/{projectId}/domains/{domainId}/access/revoke` invalidates every visitor cookie for that domain without changing the password. Both endpoints require `domains:write`.
+
+### Primary domain and forwarding
+
+Project and domain responses expose `isPrimary` and `redirectToDomainId`. The latter is null on addresses serving the application directly. Only the administrator panel session can write `PUT /api/projects/{projectId}/domain-forwarding`. Include the CSRF header and pass both the saved selection and its replacement.
+
+```json
+{
+  "expected": { "primaryDomainId": null, "redirectDomainIds": [] },
+  "next": { "primaryDomainId": "dom_main", "redirectDomainIds": ["dom_www"] }
+}
+```
+
+Only active addresses belonging to this project are eligible. The destination cannot appear in the source list. Use a null destination and an empty list to clear the setting. Stale selections or unavailable addresses return HTTP 409. Removing a designated primary returns `PRIMARY_DOMAIN_IN_USE` until the setting changes. Forwarding pauses collection on source domains and does not change DNS. See [domain routing](../README.md#domains).
+
+### Web analytics in the administrator panel
+
+These endpoints require an administrator browser session, including for domain-scoped operations. Writes require CSRF protection. No visitor-facing event endpoint exists.
+
+- `GET /api/projects/{projectId}/analytics?domainId={domainId}&range=7d` returns `config`, `generation`, `now` and `report`. The default range is `7d`. Other options are `24h` and `30d`. Before setup, `generation` is an empty string and `report` is null.
+- `PUT /api/projects/{projectId}/domains/{domainId}/analytics` replaces the configuration. Send the current generation, including the empty string on first use. To pause, send the same rules with `enabled` set to false.
+- `DELETE /api/projects/{projectId}/domains/{domainId}/analytics/data` takes a JSON body containing the current `generation`. It clears stored counts while preserving rules and activation state.
+
+Example first configuration
+
+```json
+{
+  "generation": "",
+  "config": {
+    "enabled": true,
+    "discovery": true,
+    "pages": ["/"],
+    "goals": [
+      { "name": "Checkout", "method": "GET", "path": "/success", "status": 200 },
+      { "name": "Signup", "method": "POST", "path": "/api/signup", "status": 201 }
+    ]
+  }
+}
+```
+
+Set `discovery: true` to collect page, referrer and campaign rankings without configuring individual paths. Omitting it leaves discovery off. The legacy `pages` array may be empty. It controls separate chart counters. Existing clients can continue to use it.
+
+`report.traffic` contains an hourly window start in milliseconds and `rows` with `dimension`, `value` and `total`. Dimensions are independent and include `page`, `referrer`, `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content`, `utm_id`, `utm_source_platform`, `utm_creative_format` and `utm_marketing_tactic`. Special values are `:direct` (missing referrer), `:internal`, `:hidden` and `:other`. Do not add these rows to the separate chart totals.
+
+Use up to 12 unique page paths and 12 goals with unique names and method/path pairs. Names are limited to 60 characters. Paths are limited to 120 characters and use slash-separated ASCII letters, digits, underscores and hyphens. A trailing slash is optional. Paths under `/_shelter`, `/_next`, `/health`, `/healthz`, `/ready`, `/readyz` and `/metrics` are reserved. Only POST goals can target `/api` paths. GET requires status 200. POST supports 200, 201, 202 or 204. Invalid input returns HTTP 400. A changed generation or an ineligible activation returns HTTP 409. Reload before editing again.
+
+Report timestamps use Unix milliseconds. Each `series` entry contains a total, a five-minute count when fresh, and values aligned to `buckets`. Null denotes a missing interval. Sum only entries with `goal: null` for document totals. A null path represents other pages. `coverage` is the observed fraction of the interval. When `comparisonAvailable` is true, `comparableValues` and `previousValues` cover matching complete windows, starting at `comparisonStart` and one period earlier. See [measurement rules and limitations](../README.md#web-analytics).
 
 ### Inspect project observability in the administrator panel
 
@@ -291,10 +355,30 @@ domains and domain access, previews, and API discovery. `shelter api METHOD
 for a dedicated command. Use `--input -` for sensitive JSON over stdin.
 
 All requests retain the API's token scopes and session-only restrictions.
-Provider setup, API-token management, passwords and full observability still
+Provider setup, API-token management, passwords, web analytics and full observability still
 require the administrator panel. Agent grants use separate diagnostic routes. See the
 [CLI guide](../apps/cli/README.md) for commands, exit behavior and agent examples.
 
+
+## Personal workspace preferences
+
+The signed-in panel user can pin projects and choose an optional display name.
+These preferences live in the existing SQLite settings store, scoped to the user.
+Both writes require a browser session and CSRF protection. Personal access
+tokens and agent grants cannot make these changes.
+
+- `PUT /api/auth/display-name` accepts `{ "name": "Alex" }` and returns the
+  trimmed name. Up to 48 characters are accepted. Email addresses, control
+  characters and bidirectional formatting controls are rejected. Send an empty
+  string to clear the preference. The browser's login and session responses
+  include `user.name` when set. The login address stays the same.
+- `PUT /api/projects/:id/pin` accepts `{ "pinned": true }` or
+  `{ "pinned": false }`. The response contains `pinnedProjectIds`, with the most
+  recent pin first. Repeating the same request preserves the order.
+  `GET /api/overview` includes the ordered IDs for browser sessions and omits
+  them for token access. Deleted projects disappear from the list.
+
+These preferences stay separate from the public branding profile.
 
 ## Platform branding
 
@@ -329,17 +413,33 @@ password only; `rotate-keys` invalidates API keys and user sessions. Busy instan
 
 `POST /api/supabase/:id/credentials` requires an administrator browser session,
 CSRF, and `currentPassword`. It rejects personal API tokens and returns a
-non-cacheable sensitive response. `POST /api/supabase/:id/connections` requires
+non-cacheable sensitive response. New instances include `publishableKey` in
+addition to the original `anonKey`. Both are public client keys. The extra
+gateway secret is never returned. `POST /api/supabase/:id/connections` requires
 `environment:write`, `projects:write`, and `deployments:write`. It takes `projectId`,
-optional `urlVariable`, `keyVariable`, `siteUrl`, and `replace`. Variable names default
-to the app's detected framework. It persists a managed connection and prepares only
-the public API URL and anon key; deployments are explicit. Exact app sign-in
+optional `urlVariable`, `keyVariable`, `siteUrl`, `replace`, `revision` and `publish`. Defaults come from the selected app's known Supabase variable pairs
+and framework. The connection prepares only the public URL and matching public
+key. A publishable key variable falls back to the public anon JWT on older
+installations. Exact app sign-in
 redirects may require a queued Auth restart. `GET /api/supabase/connections` requires
 `projects:read` and returns redacted connection status plus eligible app options.
 `DELETE /api/supabase/:id/connections/:projectId` requires `environment:write` and
 `projects:write`; it removes unchanged managed variables and preserves edited values.
 
-Creation also accepts `connection: { projectId, urlVariable?, keyVariable?, replace? }`.
+Review with `POST /api/supabase/connection-preview` using `environment:write` and
+`projects:write`. Supply the intended connection fields and `instanceId` for an
+existing instance. Omit `instanceId` to preview a new instance. Review changed
+names, conflicts, unconfirmed variable references, redirect and app target.
+Remove `instanceId` from the connection body when submitting. To explicitly
+authorize the production update and its subsequent probe, send `publish: true`
+and the exact returned `revision`. An outdated review returns `CONNECTION_CHANGED`.
+For a prepare-only workflow, omit `publish` or send `false`. Setting `replace`
+requires an explicit decision about conflicting names.
+Read the connection's delivery status to distinguish preparation, publication
+and testing. An accepted operation does not guarantee completion.
+
+Creation also accepts `connection: { projectId, urlVariable?, keyVariable?, replace?, revision?, publish? }`.
+Publishing with creation additionally requires `deployments:write`.
 This requires `environment:write` in addition to the creation scopes. The app's active
 website supplies `siteUrl` if omitted. The connection is reserved atomically with
 the new instance and applied only after provisioning; conflicts reject the request.
@@ -387,9 +487,14 @@ function; updates require the hash returned with the current source.
 
 `POST /connections/:projectId/check` tests from the app's owned network namespace.
 `GET/PUT /backup-policy` manage `enabled`, `hourUtc`, `verifyWeekly`, `destination`
-and optional S3 settings. `POST /backup-policy/check` checks the saved destination.
-`POST /backups/:backupId/verify` runs an isolated restore test;
-`POST /backups/:backupId/upload` retries an external copy.
+and optional S3 settings. With S3 configured the response includes `storageTarget`
+(host and bucket) and `storageRevision`. Both are read-only. Send the reviewed
+`storageRevision` in the JSON body of `POST /backup-policy/check` to test that
+destination or `POST /backups/:backupId/upload` to copy a ready archive.
+Older clients may send an empty body to snapshot the current destination at
+submission. A different destination at execution fails with
+`BACKUP_DESTINATION_CHANGED`. Review again before retrying.
+`POST /backups/:backupId/verify` runs an isolated restore test.
 
 All POST/PUT/DELETE operations require CSRF and return a queued `jobId` (policy
 PUT returns the saved redacted policy). Read a test's bounded, private result
@@ -408,3 +513,74 @@ code to `POST /api/auth/mfa/challenge` using that cookie to obtain the usual
 session and CSRF token. Personal API tokens keep their existing scope model;
 MFA enrollment and removal require an authenticated browser session and CSRF
 protection. Enabling or disabling MFA revokes other sessions and personal tokens.
+### Project resource capacity
+
+`GET /api/projects/:id/resources` requires a browser session and returns the latest
+fresh host measurements plus a planning budget for the project. The memory budget
+accounts for other configured project limits, current available memory (including
+this project's measured usage), and at least 1 GiB of system headroom. CPU budget
+is the host's logical cores minus other configured project CPU limits. Limits are
+ceilings, not reserved resources; instantaneous CPU utilization is shown separately.
+Missing or stale measurements return `capacity: null`.
+
+Project settings use these budgets for RAM and CPU sliders while retaining exact
+inputs. `PATCH /api/projects/:id` permits limits above the former 64 GiB/64 vCPU
+bounds when fresh host measurements justify them. Increases cannot exceed host
+capacity; existing limits may be retained or reduced after downsizing. Without fresh
+measurements, increases remain bounded by the previous 64 GiB/64 vCPU limits.
+Build memory remains independent in Settings → Builds.
+
+### Agent database diagnostics
+
+`GET /api/agents/supabase/{id}` includes up to 50 granted app connections in
+creation order. The server checks the instance grant and filters by project
+grant before evaluating connection settings. `connectionsTruncated` indicates
+more visible rows. Each row contains `projectId`, `projectName`, `status`,
+`checkedAt` (nullable) and `nextStep` (`wait`, `review_service`, `repair`,
+`redeploy`, `test`, `review_test` or `verified`). No checks or deployments are
+triggered by this request. Missing rows do not imply absence of other consumers.
+
+The response lists the most recent 50 backups with a `compatible` flag. This flag covers readiness and template version. Check `verification.coverage` for evidence tied to the archive. Restore and external upload errors are separate. Use `verification.offsiteAt` with `currentDestination === true` and no `uploadError` to identify a copy verified against the current archive and saved target. Historical times can refer to an older target. A capacity refusal leaves earlier test evidence in place. Check the latest job before reporting the result of a new test. A missing or unverified data volume can leave a running service online while a backup fails. In this case `storage` includes the `issue` (`missing` or `unverified`), `compatibleBackups` count and `nextStep` (`check_storage` or `review_backups`). A null or absent field does not prove that the volumes are available.
+
+When the server advertises `supabase-copy`, agents can request a plan with
+`kind: "supabase-copy"`, `instanceId` and `backupId`. A copy needs both
+`agent:supabase` and `agent:backup-copy`. The latter is also required for
+`supabase-backup` when the saved policy sends copies off the server. Review
+the destination and, for an existing archive, its creation time. The plan
+binds the archive and destination without returning access credentials.
+A new user decision is required after changes. Follow the receipt to completion.
+
+### Additional administrator operations
+
+The following operations require a browser session and CSRF on changes. Use the installed OpenAPI document for the JSON schemas.
+
+| Endpoint | Purpose |
+| --- | --- |
+| `POST /api/supabase/{id}/connections/{projectId}/check` | Check the current deployment and record a configuration-bound result. |
+| `POST /api/supabase/{id}/connections/{projectId}/cancel` | Cancel a still-pending delivery using its `operationId`. |
+| `POST /api/supabase/{id}/connections/{projectId}/redirect` | Allow the current primary URL using the exact reviewed `siteUrl`. |
+| `POST /api/supabase/{id}/smtp/test-email` | Test the proposed sender with the signed-in administrator's own email address. |
+| `GET /api/supabase/import-inventory` | Get a fixed read-only inventory query for the source. |
+| `POST /api/supabase/{id}/import-review` | Compare an inventory against the destination. No data transfer. |
+| `POST /api/supabase/{id}/backup-policy/check` | Test the reviewed storage with a temporary object. |
+| `POST /api/supabase/{id}/backups/{backupId}/upload` | Copy the encrypted backup to the reviewed destination. |
+| `POST /api/supabase/{id}/backups/{backupId}/verify` | Queue an isolated recovery test without switching the live database. |
+
+### Managed models (administrator session)
+
+1. `GET /api/models` lists states, serving and requested revisions, test timestamps, measurements, app connections and the latest operation.
+2. `POST /api/models/inspect` accepts `repository`, optional `task` (`classify` or `generate`) and optional `file`. Review the returned model and capacity. `suggestedForCapacity` marks a smaller GGUF suggested on an automatic check. Set `file` to keep a particular variant. `capacity.serverBusy` is a scheduling hint. A passing estimate issues a one-use, 15-minute `reviewId`. No download starts yet.
+3. `POST /api/models/actions` with `{"action":{"kind":"model-create","reviewId":"…"}}` queues installation. Expect 202 and a job. Subsequent actions use the current numeric `revision` at the top level and `modelId` inside `action`. An update also requires a fresh review. Follow the returned job to a terminal phase.
+4. `POST /api/models/predict` accepts a ready `modelId`, its `revision` and `input` with `text` and either `labels` or optional `maxTokens`. See [model limits](MODELS.md).
+5. Before `model-bind` or `model-unbind`, use `POST /api/models/connection-preview` with `modelId`, `projectId` and `remove`. Review the target, then submit the model action with both IDs inside `action`, the current model `revision`, plus `appRevision` and `deploymentId` from the preview's `revision` and `activeDeploymentId`.
+6. Use `POST /api/models/cancel` with `modelId` and `jobId` while the operation is cancellable. `model-delete` requires the full repository name in `confirmation` and no app bindings.
+
+### CPU inference upload profile
+
+The panel may send `runtimeProfile: "inference-cpu"` with a Dockerfile project
+to `POST /api/projects/upload`. This requires an administrator session and CSRF.
+The profile sets a 4 GiB memory and two CPU limit on the new project.
+Stale measurements and insufficient capacity return 409 with
+`INFERENCE_METRICS_UNAVAILABLE` and `INFERENCE_CAPACITY_LOW` respectively.
+Omitting the profile keeps the installation defaults. This field selects
+resource limits only. All upload and build validation remains in effect.

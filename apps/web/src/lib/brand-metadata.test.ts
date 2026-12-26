@@ -32,13 +32,13 @@ describe('Shelter browser metadata', () => {
     expect(indexHtml).toContain('<link rel="apple-touch-icon" href="/apple-touch-icon.png" sizes="180x180"');
   });
 
-  it('ships rounded photographic frog icons at browser and install sizes', () => {
+  it('ships matching portal icons for the panel and Codex at browser and install sizes', () => {
     expect(manifest).toMatchObject({
       name: BRAND_NAME,
       short_name: BRAND_NAME,
       description: BRAND_CLAIM,
-      background_color: '#ffffff',
-      theme_color: '#202020',
+      background_color: '#fcfbf8',
+      theme_color: '#20563f',
       icons: [
         {
           src: '/brand/shelter-icon-192.png',
@@ -58,6 +58,7 @@ describe('Shelter browser metadata', () => {
     expect(pngDimensions(favicon32)).toEqual({ width: 32, height: 32 });
     expect(pngDimensions(appleTouchIcon)).toEqual({ width: 180, height: 180 });
     expect(pngDimensions(brandIcon64)).toEqual({ width: 64, height: 64 });
+    expect(fs.readFileSync(new URL("../../../../plugins/shelter/assets/icon.png", import.meta.url))).toEqual(installIcon192);
     expect(pngDimensions(installIcon192)).toEqual({ width: 192, height: 192 });
     expect(pngDimensions(installIcon)).toEqual({ width: 512, height: 512 });
   });

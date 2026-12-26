@@ -74,12 +74,12 @@ describe('applyResolvedTheme', () => {
     expect([...classes]).toEqual(['app-root', 'dark']);
     expect(root.style.colorScheme).toBe('dark');
     expect(root.dataset.resolvedTheme).toBe('dark');
-    expect(attributes.content).toBe('#111111');
+    expect(attributes.content).toBe('#172120');
 
     applyResolvedTheme('light', targetDocument);
     expect([...classes]).toEqual(['app-root', 'light']);
     expect(root.style.colorScheme).toBe('light');
-    expect(attributes.content).toBe('#ffffff');
+    expect(attributes.content).toBe('#fcfbf8');
   });
 
   it('is a safe no-op when no document exists', () => {

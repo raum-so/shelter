@@ -28,12 +28,13 @@ describe("agent commands", () => {
   it.each(Object.entries(agentCommands))("routes %s with positional IDs and JSON bodies", async (name, command) => {
     const { api, fetcher } = client();
     const ids = command.path.match(/\{\w+\}/g)?.map(() => "resource_123") ?? [];
-    const args = [...ids, ...(command.body ? ["--input", await input('{"variables":[]}')] : [])];
+    const body = name==="agent-execute" ? {approved:false} : {variables:[]};
+    const args = [...ids, ...(command.body ? ["--input",await input(JSON.stringify(body))] : [])];
     await runAgentCommand(name, args, api);
     const [url, init] = fetcher.mock.calls[0]!;
     expect(String(url)).toBe(`https://example.test${command.path.replace(/\{\w+\}/g, "resource_123")}`);
     expect(init?.method).toBe(command.method);
-    if (command.body) expect(JSON.parse(init?.body as string)).toEqual({ variables: [] });
+    if (command.body) expect(JSON.parse(init?.body as string)).toEqual(body);
   });
 
   it("rejects missing bodies, bad IDs, unknown flags, and extra arguments before any request", async () => {
@@ -44,6 +45,19 @@ describe("agent commands", () => {
       ["api", ["GET", "/api/projects", "--input", "-"]]
     ] as const) await expect(runAgentCommand(name, [...args], api)).rejects.toThrow();
     expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("requires a real decision and never issues a second execute request",async()=>{
+    const {api,fetcher}=client();
+    for(const text of ['{}','{"approved":"yes"}','{"approved":1}']) {
+      const file=await input(text);
+      await expect(runAgentCommand("agent-execute",["plan_pending","--input",file],api)).rejects.toThrow("explicit");
+    }
+    expect(fetcher).not.toHaveBeenCalled();
+    const file=await input('{"approved":true,"confirmation":"Test app"}');
+    fetcher.mockRejectedValueOnce(new Error("network unavailable"));
+    await expect(runAgentCommand("agent-execute",["plan_pending","--input",file],api)).rejects.toThrow();
+    expect(fetcher).toHaveBeenCalledOnce();
   });
 
   it("preserves query parameters on generic API requests", async () => {

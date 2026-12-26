@@ -1,11 +1,12 @@
 import type { SupabaseReadiness, SupabaseFunctionCatalog, SupabaseFunctionDetail, SupabaseBackupPolicy } from "./supabase-types";
-import type { SupabaseConnectionInput, SupabaseConnectionCatalog, SupabaseConnection } from "./supabase-types";
+import type { SupabaseConnectionPreview, SupabaseConnectionInput, SupabaseConnectionCatalog, SupabaseConnection } from "./supabase-types";
 import type { SmtpState, SmtpInput, SupabaseSmtpInput } from "./smtp-types";
 import type { SupabaseInstance, SupabaseCreateInput, SupabaseCredentials } from './supabase-types';
 import { brandCopy, type Branding, type BrandingState } from '../lib/brand';
 import type {
   ControlPlaneUpdateState,
   AgentGrantInput,
+  BuildResourceState,
   ApiTokenSummary,
   CloudflareInput,
   CloudflareAccessProtection,
@@ -18,6 +19,7 @@ import type {
   DeleteProjectResult,
   Deployment,
   Domain,
+  DomainForwarding,
   DomainAccessInput,
   ExternalDomainSettings,
   AcmeRedirectPlan,
@@ -32,6 +34,7 @@ import type {
   HostnameAvailability,
   Overview,
   Project,
+  ProjectResourceCapacity,
   PullRequestPreviewsResponse,
   ProjectObservabilityRange,
   ProjectObservabilityResponse,
@@ -49,6 +52,7 @@ import type {
 import { gitHubRepositoryUrlFromFullName, trustedGitHubRepositoryUrl } from '../utils/github';
 import { SESSION_EXPIRED_EVENT } from '../lib/brand';
 import { localize } from '../i18n';
+import type { AnalyticsConfig, AnalyticsRange, DomainAnalytics } from './analytics';
 
 export class ApiError extends Error {
   status: number;
@@ -258,13 +262,28 @@ export const api = {
   verifySmtp: (revision:string) => request<SmtpState>('/api/settings/smtp/verify',{method:'POST',body:JSON.stringify({revision})}),
   sendSmtpTest: (revision:string) => request<{accepted:boolean}>('/api/settings/smtp/test-email',{method:'POST',body:JSON.stringify({revision})}),
   applySmtp: (revision:string|null) => request<{queued:string[]}>('/api/settings/smtp/apply',{method:'POST',body:JSON.stringify({revision})}),
+  testSupabaseSender: (id:string,input:SupabaseSmtpInput) => request<{accepted:true}>(`/api/supabase/${encodeURIComponent(id)}/smtp/test-email`,{method:'POST',body:JSON.stringify(input)}),
   selectSupabaseSmtp: (id:string,input:SupabaseSmtpInput) => request<{jobId:string}>(`/api/supabase/${encodeURIComponent(id)}/smtp`,{method:'PUT',body:JSON.stringify(input)}),
+  models: () => request<{models:import('./model-types').ManagedModel[];playgroundAvailable?:boolean}>('/api/models'),
+  inspectModel: (input:{repository:string;task:import('./model-types').ModelTask;file?:string}) =>
+    request<import('./model-types').ModelReview>('/api/models/inspect',{method:'POST',body:JSON.stringify(input)}),
+  modelAction: (input:import('./model-types').ModelDecision) =>
+    request<{job:import('./model-types').ModelJob}>('/api/models/actions',{method:'POST',body:JSON.stringify(input)}),
+  previewModelConnection: (input:{projectId:string;modelId:string;remove:boolean}) =>
+    request<import('./model-types').ModelConnection>('/api/models/connection-preview',{method:'POST',body:JSON.stringify(input)}),
+  predictModel: (input:{modelId:string;revision:number;input:{text:string;labels:string[]}|{text:string;maxTokens:number}},signal:AbortSignal)=>
+    request<{latency:number;output:{text:string}|{label:string}}>('/api/models/predict',{method:'POST',body:JSON.stringify(input),signal}),
+  cancelModelAction: (input:{jobId:string;modelId:string}) =>
+    request<{job:import('./model-types').ModelJob}>('/api/models/cancel',{method:'POST',body:JSON.stringify(input)}),
   supabaseReadiness: () => request<SupabaseReadiness>('/api/supabase/readiness'),
   supabaseInstances: () => request<{instances:SupabaseInstance[]}>('/api/supabase'),
   createSupabase: (input:SupabaseCreateInput) => request<{instance:SupabaseInstance}>('/api/supabase', {method:'POST',body:JSON.stringify(input)}),
   supabaseAction: (id:string,input:{action:string;backupId?:string;confirmation?:string}) => request<{jobId:string}>(`/api/supabase/${encodeURIComponent(id)}/actions`,{method:'POST',body:JSON.stringify(input)}),
   supabaseCredentials: (id:string,currentPassword:string) => request<SupabaseCredentials>(`/api/supabase/${encodeURIComponent(id)}/credentials`,{method:'POST',body:JSON.stringify({currentPassword})}),
   supabaseStudio: (id: string, state?: string) => request<{url: string}>(`/api/supabase/${encodeURIComponent(id)}/studio-session`, {method: 'POST', body: JSON.stringify({state})}),
+  supabaseInventorySql: () => request<{sql:string}>('/api/supabase/import-inventory'),
+  reviewSupabaseImport: (id:string, input: {inventory:object; functions:number; redirects:string[]; stage:"before"|"after"}) =>
+    request<{jobId:string}>(`/api/supabase/${encodeURIComponent(id)}/import-review`,{method:"POST",body:JSON.stringify(input)}),
   supabaseFunctions: (id: string, input: {name?: string; source?: string; expectedHash?:string|null} = {}) => request<{jobId:string}>(`/api/supabase/${encodeURIComponent(id)}/functions`, {method:'POST', body:JSON.stringify(input)}),
   supabaseInstance: (id:string) => request<{instance:SupabaseInstance}>(`/api/supabase/${encodeURIComponent(id)}`),
   supabaseFunctionCatalog: (id:string) => request<SupabaseFunctionCatalog>(`/api/supabase/${encodeURIComponent(id)}/functions`),
@@ -275,13 +294,20 @@ export const api = {
   supabaseOperationResult: <T>(id:string,jobId:string) => request<{result:T|null}>(`/api/supabase/${encodeURIComponent(id)}/operations/${encodeURIComponent(jobId)}/result`),
   supabaseCheckConnection: (id:string,projectId:string) => request<{jobId:string}>(`/api/supabase/${encodeURIComponent(id)}/connections/${encodeURIComponent(projectId)}/check`,{method:'POST',body:'{}'}),
   supabaseBackupPolicy: (id:string) => request<SupabaseBackupPolicy>(`/api/supabase/${encodeURIComponent(id)}/backup-policy`),
-  supabaseSaveBackupPolicy: (id:string,input:Omit<SupabaseBackupPolicy,'nextAt'>) => request<SupabaseBackupPolicy>(`/api/supabase/${encodeURIComponent(id)}/backup-policy`,{method:'PUT',body:JSON.stringify({enabled:input.enabled,verifyWeekly:input.verifyWeekly,hourUtc:input.hourUtc,destination:input.destination,s3:input.s3 ? {endpoint:input.s3.endpoint,region:input.s3.region,bucket:input.s3.bucket,accessKeyId:input.s3.accessKeyId,...(input.s3.secretAccessKey ? {secretAccessKey:input.s3.secretAccessKey}:{})}:undefined})}),
-  supabaseCheckBackupDestination: (id:string) => request<{jobId:string}>(`/api/supabase/${encodeURIComponent(id)}/backup-policy/check`,{method:'POST',body:'{}'}),
-  supabaseUploadBackup: (id:string,backupId:string) => request<{jobId:string}>(`/api/supabase/${encodeURIComponent(id)}/backups/${encodeURIComponent(backupId)}/upload`,{method:"POST",body:"{}"}),
+  supabaseSaveBackupPolicy: (id:string,input:Omit<SupabaseBackupPolicy,'nextAt'>) => request<SupabaseBackupPolicy>(`/api/supabase/${encodeURIComponent(id)}/backup-policy`,{method:'PUT',body:JSON.stringify({policyRevision:input.policyRevision,enabled:input.enabled,verifyWeekly:input.verifyWeekly,hourUtc:input.hourUtc,destination:input.destination,s3:input.destination==='s3' && input.s3 ? {endpoint:input.s3.endpoint,region:input.s3.region,bucket:input.s3.bucket,accessKeyId:input.s3.accessKeyId,...(input.s3.secretAccessKey ? {secretAccessKey:input.s3.secretAccessKey}:{})}:undefined})}),
+  supabaseCheckBackupDestination: (id:string,storageRevision?:string) => request<{jobId:string}>(`/api/supabase/${encodeURIComponent(id)}/backup-policy/check`,{method:'POST',body:JSON.stringify({storageRevision})}),
+  supabaseUploadBackup: (id:string,backupId:string,storageRevision:string) => request<{jobId:string}>(`/api/supabase/${encodeURIComponent(id)}/backups/${encodeURIComponent(backupId)}/upload`,{method:"POST",body:JSON.stringify({storageRevision})}),
   supabaseVerifyBackup: (id:string,backupId:string) => request<{jobId:string}>(`/api/supabase/${encodeURIComponent(id)}/backups/${encodeURIComponent(backupId)}/verify`,{method:'POST',body:'{}'}),
+  previewSupabaseConnection: (input: SupabaseConnectionInput & {instanceId?:string},signal?: AbortSignal) =>
+    request<SupabaseConnectionPreview>('/api/supabase/connection-preview',{method:'POST',body:JSON.stringify(input),signal}),
   supabaseConnections: () => request<SupabaseConnectionCatalog>('/api/supabase/connections'),
   connectSupabase: (id:string,input:SupabaseConnectionInput) => request<{connection:SupabaseConnection;redeployRequired:boolean}>(`/api/supabase/${encodeURIComponent(id)}/connections`,{method:'POST',body:JSON.stringify(input)}),
+  cancelSupabaseConnection: (id:string,projectId:string,operationId:string) => request<{cancelled:boolean}>(`/api/supabase/${encodeURIComponent(id)}/connections/${encodeURIComponent(projectId)}/cancel`,{method:'POST',body:JSON.stringify({operationId})}),
+  addSupabaseRedirect: (id:string,projectId:string,siteUrl:string) => request<{jobId:string}>(`/api/supabase/${encodeURIComponent(id)}/connections/${encodeURIComponent(projectId)}/redirect`,{method:'POST',body:JSON.stringify({siteUrl})}),
   disconnectSupabase: (id:string,projectId:string) => request<{environmentRetained:boolean;redeployRequired:boolean}>(`/api/supabase/${encodeURIComponent(id)}/connections/${encodeURIComponent(projectId)}`,{method:'DELETE'}),
+  buildResources: () => request<BuildResourceState>('/api/settings/builds'),
+  saveBuildResources: (input: { memoryLimit: string | null; currentPassword: string }) =>
+    request<BuildResourceState>('/api/settings/builds', { method: 'PUT', body: JSON.stringify(input) }),
   controlPlaneUpdates: () => request<ControlPlaneUpdateState>('/api/settings/updates'),
   checkControlPlaneUpdates: () => request<ControlPlaneUpdateState>('/api/settings/updates/check', { method: 'POST' }),
   startControlPlaneUpdate: (input: { tag: string; fromVersion: string; currentPassword: string; backupConfirmed: true }) =>
@@ -309,6 +335,13 @@ export const api = {
   disableMfa: (currentPassword: string, code: string) => request<{ ok: true }>('/api/auth/mfa/disable', { method: 'POST', body: JSON.stringify({ currentPassword, code }) }),
   securityEvents: () => request<{ events: { event: string; resourceId: string | null; createdAt: string; status: number }[] }>('/api/auth/security-events'),
 
+  setDisplayName(name: string) {
+    return request<{ name: string }>('/api/auth/display-name', {
+      method: 'PUT',
+      body: JSON.stringify({ name }),
+    });
+  },
+
   logout() {
     return request<void>('/api/auth/logout', { method: 'POST' });
   },
@@ -335,6 +368,24 @@ export const api = {
     ));
   },
 
+  projectAnalytics(id: string, domainId: string, range: AnalyticsRange, signal?: AbortSignal) {
+    const query = new URLSearchParams({ domainId, range });
+    return request<DomainAnalytics>(`/api/projects/${encodeURIComponent(id)}/analytics?${query}`, { signal });
+  },
+
+  saveAnalytics(id: string, domainId: string, generation: string, config: AnalyticsConfig) {
+    return request<{ ok: true }>(`/api/projects/${encodeURIComponent(id)}/domains/${encodeURIComponent(domainId)}/analytics`, {
+      method: 'PUT', body: JSON.stringify({ generation, config }),
+    });
+  },
+
+  clearAnalytics(id: string, domainId: string, generation: string) {
+    return request<{ ok: true }>(`/api/projects/${encodeURIComponent(id)}/domains/${encodeURIComponent(domainId)}/analytics/data`, {
+      method: 'DELETE', body: JSON.stringify({ generation }),
+    });
+  },
+  projectResources: (id: string) => request<ProjectResourceCapacity>(`/api/projects/${encodeURIComponent(id)}/resources`),
+
   async projectObservability(id: string, range: ProjectObservabilityRange) {
     return unwrap(await request<ProjectObservabilityResponse | { data: ProjectObservabilityResponse }>(
       `/api/projects/${encodeURIComponent(id)}/observability?range=${encodeURIComponent(range)}`,
@@ -345,6 +396,13 @@ export const api = {
     return unwrap(await request<RuntimeLogsResponse | { data: RuntimeLogsResponse }>(
       `/api/projects/${encodeURIComponent(id)}/runtime-logs?after=${Math.max(0, Math.trunc(after))}&limit=${Math.max(1, Math.min(500, Math.trunc(limit)))}`,
     ));
+  },
+
+  async setProjectPin(id: string, pinned: boolean) {
+    return request<{ pinnedProjectIds: string[] }>(`/api/projects/${encodeURIComponent(id)}/pin`, {
+      method: 'PUT',
+      body: JSON.stringify({ pinned }),
+    });
   },
 
   async projects() {
@@ -494,12 +552,12 @@ export const api = {
     )));
   },
 
-  async rollbackProject(id: string, deploymentId: string) {
+  async rollbackProject(id: string, deploymentId: string,revision?:string) {
     return normalizeDeployment(unwrapDeployment(await request<
       Deployment | { data: Deployment } | { deployment: Deployment }
     >(`/api/projects/${encodeURIComponent(id)}/rollback`, {
       method: 'POST',
-      body: JSON.stringify({ deploymentId }),
+      body: JSON.stringify({ deploymentId,...(revision?{revision}:{}) }),
     })));
   },
 
@@ -521,6 +579,13 @@ export const api = {
 
   async projectDomains(id: string) {
     return (await request<{ domains: Domain[] }>(`/api/projects/${encodeURIComponent(id)}/domains`)).domains;
+  },
+
+  saveDomainForwarding(id: string, expected: DomainForwarding, next: DomainForwarding) {
+    return request<{ ok: true }>(`/api/projects/${encodeURIComponent(id)}/domain-forwarding`, {
+      method: 'PUT',
+      body: JSON.stringify({ expected, next }),
+    });
   },
 
   async addExternalDomain(id: string, hostname: string) {
@@ -575,24 +640,27 @@ export const api = {
     });
   },
 
-  async deploymentLogs(id: string) {
+  async deploymentLogs(id: string, after = 0) {
     const payload = await request<
       string
       | string[]
       | { logs?: string | string[] | Array<{ id?: number; message?: string; stream?: string; createdAt?: string }>; content?: string; status?: string }
     >(
-      `/api/deployments/${encodeURIComponent(id)}/logs`,
+      `/api/deployments/${encodeURIComponent(id)}/logs${after > 0 ? '?after=' + Math.trunc(after) : ''}`,
     );
     if (typeof payload === 'string') return { content: payload, lastId: 0 };
     if (Array.isArray(payload)) return { content: payload.join('\n'), lastId: 0 };
     if (Array.isArray(payload.logs)) {
       const structured = payload.logs.filter((line) => typeof line !== 'string');
+      const lastId = structured.reduce((maximum, line) => Math.max(maximum, line.id ?? 0), 0);
       return {
         content: payload.logs
         .map((line) => typeof line === 'string' ? line : line.message ?? '')
         .filter(Boolean)
         .join('\n'),
-        lastId: structured.reduce((maximum, line) => Math.max(maximum, line.id ?? 0), 0),
+        lastId,
+        // The logs endpoint returns up to 1,000 entries ordered by ID.
+        hasMore: payload.logs.length === 1_000 && lastId > after,
         status: payload.status,
       };
     }

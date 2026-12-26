@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import Editor, {
   DiffEditor as MonacoDiffEditor,
   loader,
@@ -9,6 +9,7 @@ import EditorWorker from "monaco-editor/editor/editor.worker?worker";
 import TypeScriptWorker from "monaco-editor/language/typescript/ts.worker?worker";
 import { Spinner } from "@/components/ui/spinner";
 import { useI18n } from "@/i18n";
+import { editorColor, labelKeyboardWidget, releaseDiffModels } from "@/utils/function-editor";
 
 self.MonacoEnvironment = {
   getWorker: (_id, label) =>
@@ -46,6 +47,74 @@ declare namespace Deno {
   "file:///shelter-deno.d.ts",
 );
 
+function followTheme(instance: monaco.editor.IEditor) {
+  const theme = () => {
+    const dark = document.documentElement.classList.contains("dark");
+    const style = getComputedStyle(document.documentElement);
+    const token = (name: string, fallback: string) =>
+      editorColor(style.getPropertyValue(name), fallback);
+    monaco.editor.defineTheme("shelter-function", {
+      base: dark ? "vs-dark" : "vs",
+      inherit: true,
+      rules: [
+        { token: "comment", foreground: dark ? "AECAB8" : "425E50" },
+        { token: "keyword", foreground: dark ? "A5D1FF" : "225680" },
+        { token: "string", foreground: dark ? "F9C697" : "8C401D" },
+        { token: "type.identifier", foreground: dark ? "8DE2CB" : "1C5C56" },
+        { token: "number", foreground: dark ? "D2C2FF" : "643598" },
+      ],
+      colors: {
+        "diffEditor.insertedLineBackground": dark ? "#58B68819" : "#37865611",
+        "diffEditor.insertedTextBackground": dark ? "#58B6882A" : "#37865620",
+        "diffEditor.removedLineBackground": dark ? "#FF8D9717" : "#CF374111",
+        "diffEditor.removedTextBackground": dark ? "#FF8D9726" : "#CF37411E",
+        "editor.background": token("--card", dark ? "#151515" : "#ffffff"),
+        "editor.foreground": token(
+          "--foreground",
+          dark ? "#ededed" : "#202020",
+        ),
+        "editorLineNumber.foreground": token("--muted-foreground", dark ? "#adb3bd" : "#606975"),
+        "editorLineNumber.activeForeground": token("--foreground", "#202020"),
+        "editorCursor.foreground": token("--primary", "#202020"),
+        "editor.selectionBackground": token("--accent", dark ? "#303236" : "#eceff2"),
+        "editorWidget.background": token("--card", "#ffffff"),
+        "editorWidget.border": token("--border", dark ? "#303236" : "#dfe3e8"),
+      },
+    });
+    monaco.editor.setTheme("shelter-function");
+  };
+  theme();
+  const observer = new MutationObserver(theme);
+  observer.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ["class", "data-resolved-theme"],
+  });
+  instance.onDidDispose(() => observer.disconnect());
+}
+
+const editorAppearance = {
+  automaticLayout: true,
+  fontFamily: '"Geist Mono Variable", monospace',
+  fontSize: 13,
+  lineHeight: 22,
+  minimap: { enabled: false },
+  padding: { top: 18, bottom: 18 },
+  scrollBeyondLastLine: false,
+};
+
+function EditorLoading() {
+  const { t } = useI18n();
+  return (
+    <div
+      role="status"
+      className="flex items-center gap-2 text-sm text-muted-foreground"
+    >
+      <Spinner />
+      {t("Loading editor…", "Editor wird geladen…")}
+    </div>
+  );
+}
+
 export interface CodeEditorHandle {
   format(): Promise<void>;
   validateSyntax(): Promise<number>;
@@ -65,51 +134,20 @@ export default function FunctionCodeEditor(props: FunctionCodeEditorProps) {
   const { t } = useI18n();
   const callbacks = useRef(props);
   callbacks.current = props;
-  const editor = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
+  const [node, setNode] = useState<HTMLElement | null>(null);
+  const keyboard = t("Show keyboard", "Tastatur einblenden");
+  useEffect(() => labelKeyboardWidget(node, keyboard), [node, keyboard]);
   useEffect(() => () => callbacks.current.onReady(null), []);
   const mount: OnMount = (instance) => {
-    editor.current = instance;
-    const theme = () => {
-      const dark = document.documentElement.classList.contains("dark");
-      const style = getComputedStyle(document.documentElement);
-      const token = (name: string, fallback: string) =>
-        style.getPropertyValue(name).trim() || fallback;
-      monaco.editor.defineTheme("shelter-function", {
-        base: dark ? "vs-dark" : "vs",
-        inherit: true,
-        rules: [],
-        colors: {
-          "editor.background": token("--card", dark ? "#151515" : "#ffffff"),
-          "editor.foreground": token(
-            "--foreground",
-            dark ? "#ededed" : "#202020",
-          ),
-          "editorLineNumber.foreground": token("--muted-foreground", "#737373"),
-          "editorLineNumber.activeForeground": token("--foreground", "#202020"),
-          "editorCursor.foreground": token("--primary", "#202020"),
-          "editor.selectionBackground": token("--accent", "#ededed"),
-          "editorWidget.background": token("--card", "#ffffff"),
-          "editorWidget.border": token("--border", "#e7e7e7"),
-        },
-      });
-      monaco.editor.setTheme("shelter-function");
-    };
-    theme();
-    const observer = new MutationObserver(theme);
-    observer.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ["class", "data-resolved-theme"],
-    });
+    setNode(instance.getDomNode());
+    followTheme(instance);
     const cursor = instance.onDidChangeCursorPosition((event) =>
       callbacks.current.onCursor(
         event.position.lineNumber,
         event.position.column,
       ),
     );
-    instance.onDidDispose(() => {
-      observer.disconnect();
-      cursor.dispose();
-    });
+    instance.onDidDispose(() => cursor.dispose());
     instance.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () =>
       callbacks.current.onDeploy(),
     );
@@ -138,15 +176,7 @@ export default function FunctionCodeEditor(props: FunctionCodeEditorProps) {
       language="typescript"
       value={props.value}
       onMount={mount}
-      loading={
-        <div
-          role="status"
-          className="flex items-center gap-2 text-sm text-muted-foreground"
-        >
-          <Spinner />
-          {t("Loading editor…", "Editor wird geladen…")}
-        </div>
-      }
+      loading={<EditorLoading />}
       onChange={(value) => callbacks.current.onChange(value ?? "")}
       onValidate={(markers) =>
         callbacks.current.onProblems(
@@ -159,13 +189,7 @@ export default function FunctionCodeEditor(props: FunctionCodeEditorProps) {
       options={{
         ariaLabel: props.label,
         readOnly: props.readOnly,
-        automaticLayout: true,
-        fontFamily: '"Geist Mono Variable", monospace',
-        fontSize: 13,
-        lineHeight: 22,
-        minimap: { enabled: false },
-        padding: { top: 18, bottom: 18 },
-        scrollBeyondLastLine: false,
+        ...editorAppearance,
         tabSize: 2,
         insertSpaces: true,
         formatOnPaste: true,
@@ -189,21 +213,39 @@ export function FunctionDiff({
   original: string;
   modified: string;
 }) {
+  const { t } = useI18n();
+  const diff = useRef<monaco.editor.IStandaloneDiffEditor | null>(null);
+  // Detach before the React wrapper disposes its models in a passive effect.
+  useLayoutEffect(() => () => {
+    releaseDiffModels(diff.current);
+    diff.current = null;
+  }, []);
+  const published = t("Published source", "Veröffentlichter Quellcode");
+  const draft = t("Draft source", "Quellcode im Entwurf");
   return (
     <MonacoDiffEditor
       height="100%"
+      onMount={(instance) => {
+        diff.current = instance;
+        followTheme(instance);
+        // Inline mode can reset the child labels during initial layout.
+        instance.getOriginalEditor().updateOptions({ ariaLabel: published });
+        instance.getModifiedEditor().updateOptions({ ariaLabel: draft });
+      }}
+      loading={<EditorLoading />}
       language="typescript"
       original={original}
       modified={modified}
       theme="shelter-function"
       options={{
+        originalAriaLabel: published,
+        modifiedAriaLabel: draft,
+        diffWordWrap: "on",
+        renderOverviewRuler: false,
+        lineNumbersMinChars: 2,
         readOnly: true,
-        automaticLayout: true,
+        ...editorAppearance,
         renderSideBySide: false,
-        minimap: { enabled: false },
-        fontFamily: '"Geist Mono Variable", monospace',
-        fontSize: 13,
-        scrollBeyondLastLine: false,
       }}
     />
   );

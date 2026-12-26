@@ -1,0 +1,5 @@
+torch==2.13.0
+transformers==5.27.1
+laya==0.3.11
+fastapi==0.128.0
+uvicorn==0.40.0

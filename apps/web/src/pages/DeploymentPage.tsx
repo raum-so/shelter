@@ -1,15 +1,12 @@
+import { ProjectMark } from '@/components/ProjectMark';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
   ArrowLeft,
   CircleStop,
-  Clock3,
-  GitBranch,
   GitCommitHorizontal,
-  Hash,
   LoaderCircle,
   RotateCcw,
-  Server,
   ShieldCheck,
   TimerOff,
 } from 'lucide-react';
@@ -17,6 +14,8 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import { ApiError, api } from '../api/client';
+import {QueueNotice} from '@/components/WorkerActivity';
+import type {RollbackReview} from '@/types';
 import { DeploymentLogsPanel } from '../components/DeploymentLogsPanel';
 import { Button, ErrorState, PageIntro, Skeleton, StatusBadge } from '../components/ui';
 import { Alert, AlertDescription, AlertTitle } from '../components/ui/alert';
@@ -31,7 +30,7 @@ import {
   AlertDialogTitle,
 } from '../components/ui/alert-dialog';
 import { Badge } from '../components/ui/badge';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../components/ui/card';
+import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card';
 import {
   activeDeploymentStates,
   canRequestDeploymentCancellation,
@@ -47,15 +46,29 @@ import { BRAND_NAME } from '../lib/brand';
 import { useI18n, type Translate } from '@/i18n';
 
 function failureTitle(kind: string | null, t: Translate): string {
+  if (kind === 'capacity') return t('Server capacity unavailable', 'Serverkapazität nicht verfügbar');
   if (kind === 'network') return t('No network capacity available', 'Kein freier Netzwerkbereich');
   if (kind === 'timeout') return t('Deployment timed out', 'Zeitlimit des Deployments überschritten');
   if (kind === 'healthcheck') return t('Health check failed', 'Healthcheck fehlgeschlagen');
   if (kind === 'activation') return t('Activation failed', 'Aktivierung fehlgeschlagen');
-  if (kind === 'worker') return t('Deployment worker stopped', 'Deployment-Worker wurde gestoppt');
+  if (kind === 'worker') return t('Build service stopped', 'Build-Dienst wurde gestoppt');
   return t('Deployment failed', 'Deployment fehlgeschlagen');
 }
 
-function failureDescription(kind: string | null, hasActiveProduction: boolean, t: Translate): string {
+function failureDescription(kind: string | null, hasActiveProduction: boolean, t: Translate, code?: string | null): string {
+  if (kind === 'capacity') {
+    if (code === 'DEPLOYMENT_CAPACITY_MEMORY') return t(
+      'There was too little free memory to start this version. Check memory use before retrying.',
+      'Für den Start war zu wenig Arbeitsspeicher frei. Prüfe die Auslastung vor dem nächsten Versuch.',
+    );
+    if (code === 'DEPLOYMENT_CAPACITY_DISK') return t(
+      'Free up storage before trying again.', 'Gib vor dem nächsten Versuch Speicherplatz frei.',
+    );
+    return t(
+      'Shelter could not confirm enough free capacity to start this version. Check the latest server measurements and try again.',
+      'Shelter konnte die freie Kapazität für den Start nicht bestätigen. Prüfe die aktuellen Serverdaten und versuche es erneut.',
+    );
+  }
   if (kind === 'network') return t('The server needs a free network range for this app. Ask the administrator to configure or expand the project network pool. Existing apps remain online.', 'Der Server benötigt einen freien Netzwerkbereich für diese App. Der Administrator muss den Netzwerkpool für Projekte einrichten oder erweitern. Bestehende Apps bleiben online.');
   if (kind === 'timeout') {
     return hasActiveProduction
@@ -87,8 +100,8 @@ function failureDescription(kind: string | null, hasActiveProduction: boolean, t
   }
   if (kind === 'worker') {
     return t(
-      'The deployment worker could not finish this operation. Review the output before trying again.',
-      'Der Deployment-Worker konnte diesen Vorgang nicht abschließen. Prüfe vor einem neuen Versuch die Ausgabe.',
+      'The build service could not finish this operation. Review the output before trying again.',
+      'Der Build-Dienst konnte diesen Vorgang nicht abschließen. Prüfe vor einem neuen Versuch die Ausgabe.',
     );
   }
   return hasActiveProduction
@@ -119,6 +132,8 @@ function apiErrorCode(error: unknown): string | null {
 
 export function localizedPageError(error: unknown, context: PageErrorContext, t: Translate): string {
   const code = apiErrorCode(error);
+  if (code==='ROLLBACK_CHANGED')return t('Production changed. Close this dialog and refresh before starting another rollback.',
+    'Die Produktion hat sich geändert. Schließe den Dialog und aktualisiere die Ansicht vor dem Rollback.');
   if (code === 'DEPLOYMENT_ACTIVATING') {
     return t('Final activation has already started, so cancellation is no longer safe.', 'Die finale Aktivierung hat bereits begonnen; ein Abbruch ist nicht mehr sicher.');
   }
@@ -154,12 +169,12 @@ export function cancelDialogBlock(deployment?: { id: string; status: string; can
 }
 
 export function rollbackDialogBlock(
-  deployment: { id: string; status: string } | undefined,
+  deployment: { id: string; status: string; scope?: 'production' | 'preview' } | undefined,
   project: { status: string; activeDeploymentId?: string | null; deletionStatus?: string | null } | undefined,
   projectDeploymentActive: boolean,
   cancellationPending: boolean,
 ): RollbackDialogBlock | null {
-  if (!deployment || !project) return 'target-unavailable';
+  if (!deployment || !project || deployment.scope === 'preview') return 'target-unavailable';
   if (project.deletionStatus || project.status === 'deletion_failed') return 'deletion';
   if (projectDeploymentActive) return 'deployment-active';
   if (cancellationPending) return 'cancellation';
@@ -175,6 +190,7 @@ export function DeploymentPage() {
   const queryClient = useQueryClient();
   const [cancelOpen, setCancelOpen] = useState(false);
   const [rollbackOpen, setRollbackOpen] = useState(false);
+  const [review,setReview]=useState<RollbackReview|null>(null);
   const cancelCloseRef = useRef<HTMLButtonElement>(null);
   const rollbackCloseRef = useRef<HTMLButtonElement>(null);
   const deploymentQuery = useQuery({
@@ -192,7 +208,8 @@ export function DeploymentPage() {
   const project = projectQuery.data;
   const deployment = deploymentQuery.data;
   const deploymentBelongsToProject = Boolean(project && deployment?.projectId === project.id);
-  const production = Boolean(deployment && project?.activeDeploymentId === deployment.id);
+  const preview = deployment?.scope === 'preview';
+  const production = Boolean(!preview && deployment && project?.activeDeploymentId === deployment.id);
   const hasActiveProduction = Boolean(project?.activeDeploymentId);
   const cancelDeployment = useMutation({
     mutationFn: () => api.cancelDeployment(deploymentId),
@@ -219,7 +236,7 @@ export function DeploymentPage() {
     },
   });
   const rollback = useMutation({
-    mutationFn: () => api.rollbackProject(id, deploymentId),
+    mutationFn: () => api.rollbackProject(id, deploymentId,review?.revision),
     onSuccess: (queued) => {
       setRollbackOpen(false);
       void queryClient.invalidateQueries({ queryKey: ['project', id] });
@@ -237,7 +254,7 @@ export function DeploymentPage() {
   const cancellationStateVisible = Boolean(deployment && cancellableDeploymentStates.has(deployment.status));
   const cancellationRequested = Boolean(deployment?.cancelRequestedAt);
   const cancellationAvailable = canRequestDeploymentCancellation(deployment);
-  const rollbackAvailable = Boolean(deployment && project && canRollbackToDeployment(deployment, project));
+  const rollbackAvailable = Boolean(!preview && deployment && project && canRollbackToDeployment(deployment, project));
   const projectDeploymentActive = Boolean(
     project && (
       project.status === 'deploying'
@@ -316,15 +333,33 @@ export function DeploymentPage() {
 
   const failureKind = deployment.error === 'PROJECT_NETWORK_CAPACITY' ? 'network' : deploymentFailureKind(deployment);
   const automaticRecovery = deploymentAutomaticRecovery(deployment);
+  const historyUrl = preview
+    ? `/projects/${project.id}?tab=previews${deployment.pullRequestPreviewId ? '&preview=' + encodeURIComponent(deployment.pullRequestPreviewId) : ''}`
+    : `/projects/${project.id}?tab=deployments`;
+  const trigger = preview ? t('Pull request', 'Pull Request') : deployment.trigger === 'github_push'
+    ? 'GitHub Push' : deployment.trigger === 'rollback' ? 'Rollback' : t('Manual', 'Manuell');
+  const details = [
+    { label: t('Source', 'Quelle'), value: deploymentSourceLabel(deployment, project) },
+    { label: t('Reference', 'Referenz'), value: <code>{(deployment.commitSha || deployment.id).slice(0, 12)}</code> },
+    { label: t('Trigger', 'Auslöser'), value: trigger },
+    { label: deployment.startedAt ? t('Started', 'Gestartet') : t('Created', 'Erstellt'), value: formatDate(deployment.startedAt ?? deployment.createdAt, locale) },
+    { label: t('Duration', 'Dauer'), value: formatDuration(deployment.durationSeconds) },
+    { label: t('Runtime', 'Laufzeit'), value: deployment.runtimeDescription || deployment.runtimeKind },
+    { label: t('Internal port', 'Interner Port'), value: deployment.internalPort },
+  ];
 
   return (
     <div className="grid min-w-0 gap-6">
       <PageIntro
-        eyebrow={<Link to={`/projects/${project.id}?tab=deployments`} className="inline-flex min-w-0 items-center gap-1.5 hover:text-foreground"><ArrowLeft className="size-3.5 shrink-0" aria-hidden="true" /><span className="truncate">{project.name}</span><span>· {t('Deployments', 'Deployments')}</span></Link>}
-        title={`Deployment ${deployment.id.slice(0, 8)}`}
+        mark={<ProjectMark id={project.id} className="size-11 rounded-2xl sm:size-13" />}
+        eyebrow={<Link to={historyUrl} className="inline-flex min-w-0 items-center gap-1.5 hover:text-foreground"><ArrowLeft className="size-3.5 shrink-0" aria-hidden="true" /><span className="truncate">{project.name}</span><span className="shrink-0">· {preview ? t('Previews', 'Previews') : 'Deployments'}</span></Link>}
+        title={deployment.commitMessage?.split('\n')[0]?.trim().slice(0, 70) || t('Deployment', 'Veröffentlichung')}
         description={`${deploymentSourceLabel(deployment, project)} · ${formatRelative(deployment.createdAt ?? deployment.startedAt, locale)}`}
-        actions={cancellationStateVisible || rollbackAvailable ? (
-          <div className="flex flex-wrap justify-end gap-2">
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <StatusBadge status={deployment.status} />
+            {production && <Badge variant="secondary">{t('Production', 'Produktion')}</Badge>}
+            {preview && <Badge variant="secondary">{t('Preview', 'Vorschau')}</Badge>}
             {cancellationStateVisible && (
               <Button
                 variant="danger"
@@ -350,6 +385,7 @@ export function DeploymentPage() {
                   variant="outline"
                   onClick={() => {
                     rollback.reset();
+                    setReview(deployment.rollbackReview??null);
                     setRollbackOpen(true);
                   }}
                   disabled={rollbackDisabled}
@@ -365,23 +401,23 @@ export function DeploymentPage() {
               </div>
             )}
           </div>
-        ) : undefined}
+        }
       />
 
-      <div className="flex flex-wrap items-center gap-2"><StatusBadge status={deployment.status} />{production && <Badge variant="secondary">{t('Production', 'Produktion')}</Badge>}</div>
-
+      {deployment.progress && !cancellationRequested && <QueueNotice progress={deployment.progress} refresh={()=>void deploymentQuery.refetch()}/>}
       {cancellationRequested && activeDeploymentStates.has(deployment.status) && (
         <Alert role="status">
           <LoaderCircle className="animate-spin" />
           <AlertTitle>{t('Cancellation requested', 'Abbruch angefordert')}</AlertTitle>
-          <AlertDescription>{hasActiveProduction
-            ? t(
-                'The worker will stop at the next safe checkpoint. The active production version remains online.',
-                'Der Worker stoppt am nächsten sicheren Kontrollpunkt. Die aktive Produktionsversion bleibt online.',
+          <AlertDescription>{preview
+            ? t('Shelter will stop this preview as soon as it is safe to do so.', 'Shelter stoppt diese Vorschau, sobald das sicher möglich ist.')
+            : hasActiveProduction ? t(
+                'Shelter will stop this deployment as soon as it is safe to do so. The active production version remains online.',
+                'Shelter stoppt diese Veröffentlichung, sobald das sicher möglich ist. Die aktive Produktionsversion bleibt online.',
               )
             : t(
-                'The worker will stop at the next safe checkpoint. No version is live yet, and this deployment will not be activated.',
-                'Der Worker stoppt am nächsten sicheren Kontrollpunkt. Es ist noch keine Version live und dieses Deployment wird nicht aktiviert.',
+                'Shelter will stop this deployment as soon as it is safe to do so. No version is live yet, and this deployment will not be activated.',
+                'Shelter stoppt diese Veröffentlichung, sobald das sicher möglich ist. Es ist noch keine Version live und dieses Deployment wird nicht aktiviert.',
               )}</AlertDescription>
         </Alert>
       )}
@@ -390,7 +426,9 @@ export function DeploymentPage() {
         <Alert role="status">
           <ShieldCheck />
           <AlertTitle>{t('Final activation in progress', 'Finale Aktivierung läuft')}</AlertTitle>
-          <AlertDescription>{hasActiveProduction
+          <AlertDescription>{preview
+            ? t('The preview is being activated. Cancellation is disabled during this step.', 'Die Vorschau wird aktiviert. In diesem Schritt ist kein Abbruch möglich.')
+            : hasActiveProduction
             ? t(
                 'Shelter is switching traffic atomically from the active version. Cancellation is disabled during this final safety step.',
                 'Shelter schaltet den Traffic atomar von der aktiven Version um. Während dieses letzten Sicherheitsschritts ist ein Abbruch deaktiviert.',
@@ -409,7 +447,9 @@ export function DeploymentPage() {
             ? t('Superseded by a newer deployment', 'Durch ein neueres Deployment ersetzt')
             : t('Deployment cancelled', 'Deployment abgebrochen')}</AlertTitle>
           <AlertDescription>
-            <span className="block">{failureKind === 'superseded'
+            <span className="block">{preview
+              ? t('The preview stopped before activation. Production was unchanged.', 'Die Vorschau wurde vor der Aktivierung gestoppt. Die Produktion blieb unverändert.')
+              : failureKind === 'superseded'
               ? hasActiveProduction
                 ? t('Shelter stopped this outdated deployment before it could replace the active production version.', 'Shelter hat dieses veraltete Deployment gestoppt, bevor es die aktive Produktionsversion ersetzen konnte.')
                 : t('Shelter stopped this outdated deployment before it could become the first production version.', 'Shelter hat dieses veraltete Deployment gestoppt, bevor es zur ersten Produktionsversion werden konnte.')
@@ -425,11 +465,18 @@ export function DeploymentPage() {
           {failureKind === 'timeout' ? <TimerOff /> : <AlertTriangle />}
           <AlertTitle>{failureTitle(failureKind, t)}</AlertTitle>
           <AlertDescription>
-            <span className="block">{failureDescription(failureKind, hasActiveProduction, t)}</span>
+            <span className="block">{preview && failureKind !== 'capacity' ? t('Review the build output to find out why this preview failed.', 'Prüfe in der Build-Ausgabe, warum diese Vorschau fehlgeschlagen ist.') : failureDescription(failureKind, hasActiveProduction, t, deployment.error)}</span>
+            {failureKind === 'capacity' && <Link className="font-medium underline underline-offset-4" to="/server">{t('Check server', 'Server prüfen')}</Link>}
           </AlertDescription>
         </Alert>
       )}
 
+      {deployment.status==='failed' && !preview && project.activeDeploymentId && project.activeDeploymentId!==deployment.id &&
+        automaticRecovery.status!=='succeeded' && automaticRecovery.status!=='failed' && <Alert>
+          <ShieldCheck/><AlertTitle>{t('Your previous version remains active','Deine vorige Version ist weiter aktiv')}</AlertTitle>
+          <AlertDescription><Link className="font-medium underline underline-offset-4" to={'/projects/'+project.id+'/deployments/'+project.activeDeploymentId}>
+            {t('Open active version','Aktive Version öffnen')} · {project.activeDeploymentId.slice(-8)}</Link></AlertDescription>
+        </Alert>}
       {automaticRecovery.status === 'succeeded' && (
         <Alert className="border-success/30 bg-success/5">
           <ShieldCheck className="text-success" />
@@ -460,74 +507,33 @@ export function DeploymentPage() {
         </Alert>
       )}
 
-      <Card>
-        <CardHeader className="border-b">
-          <CardTitle>{t('Deployment details', 'Deployment-Details')}</CardTitle>
-          <CardDescription>{production ? t('This version currently serves production traffic.', 'Diese Version beantwortet aktuell den Produktions-Traffic.') : t('Immutable information about this build.', 'Unveränderliche Informationen zu diesem Build.')}</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <dl className="grid gap-x-8 gap-y-5 sm:grid-cols-2 xl:grid-cols-4">
-            <div className="min-w-0">
-              <dt className="flex items-center gap-2 text-xs text-muted-foreground"><GitBranch className="size-3.5" /> {t('Source', 'Quelle')}</dt>
-              <dd className="mt-1.5 truncate text-sm font-medium">{deploymentSourceLabel(deployment, project)}</dd>
-            </div>
-            <div className="min-w-0">
-              <dt className="flex items-center gap-2 text-xs text-muted-foreground"><Hash className="size-3.5" /> {t('Reference', 'Referenz')}</dt>
-              <dd className="mt-1.5 truncate font-mono text-sm font-medium">{deployment.commitSha?.slice(0, 12) ?? deployment.id.slice(0, 12)}</dd>
-            </div>
-            <div className="min-w-0">
-              <dt className="flex items-center gap-2 text-xs text-muted-foreground"><Clock3 className="size-3.5" /> {t('Started', 'Gestartet')}</dt>
-              <dd className="mt-1.5 text-sm font-medium">{formatDate(deployment.startedAt ?? deployment.createdAt, locale)}</dd>
-            </div>
-            <div className="min-w-0">
-              <dt className="flex items-center gap-2 text-xs text-muted-foreground"><Clock3 className="size-3.5" /> {t('Duration', 'Dauer')}</dt>
-              <dd className="mt-1.5 text-sm font-medium">{formatDuration(deployment.durationSeconds)}</dd>
-            </div>
-            {(deployment.runtimeDescription || deployment.runtimeKind) && (
-              <div className="min-w-0 sm:col-span-2">
-                <dt className="flex items-center gap-2 text-xs text-muted-foreground"><Server className="size-3.5" /> {t('Runtime', 'Laufzeit')}</dt>
-                <dd className="mt-1.5 truncate text-sm font-medium">{deployment.runtimeDescription ?? deployment.runtimeKind}</dd>
-              </div>
-            )}
-            {deployment.internalPort && (
-              <div className="min-w-0">
-                <dt className="flex items-center gap-2 text-xs text-muted-foreground"><Server className="size-3.5" /> {t('Internal port', 'Interner Port')}</dt>
-                <dd className="mt-1.5 font-mono text-sm font-medium">{deployment.internalPort}</dd>
-              </div>
-            )}
-            <div className="min-w-0">
-              <dt className="text-xs text-muted-foreground">Status</dt>
-              <dd className="mt-1.5"><StatusBadge status={deployment.status} /></dd>
-            </div>
-            <div className="min-w-0">
-              <dt className="text-xs text-muted-foreground">{t('Trigger', 'Auslöser')}</dt>
-              <dd className="mt-1.5 text-sm font-medium">
-                {deployment.trigger === 'github_push' ? 'GitHub Push' : deployment.trigger === 'rollback' ? 'Rollback' : t('Manual', 'Manuell')}
-              </dd>
-            </div>
-          </dl>
-          {(deployment.commitMessage || deployment.commitAuthor) && (
-            <div className="mt-6 flex min-w-0 items-start gap-3 border-t pt-5">
-              <span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-md border bg-muted/30 text-muted-foreground">
-                <GitCommitHorizontal className="size-4" aria-hidden="true" />
-              </span>
-              <div className="min-w-0">
-                <span className="text-xs text-muted-foreground">Commit</span>
-                {deployment.commitMessage && <p className="mt-1 text-sm font-medium leading-6">{deployment.commitMessage}</p>}
-                {deployment.commitAuthor && <p className="mt-1 text-xs text-muted-foreground">{t('by {author}', 'von {author}', { author: deployment.commitAuthor })}</p>}
-              </div>
-            </div>
-          )}
-        </CardContent>
-      </Card>
-
-      <section className="grid min-w-0 gap-3" aria-labelledby="deployment-logs-title">
-        <div>
-          <h2 id="deployment-logs-title" className="text-xl font-semibold tracking-tight">{t('Build output', 'Build-Ausgabe')}</h2>
-          <p className="mt-1 text-sm text-muted-foreground">{activeDeploymentStates.has(deployment.status) ? t('The output updates live.', 'Die Ausgabe wird live aktualisiert.') : t('Complete log for this deployment.', 'Vollständiges Log dieses Deployments.')}</p>
-        </div>
+      <div className="grid min-w-0 items-start gap-5 lg:grid-cols-[minmax(0,1.9fr)_minmax(19rem,1fr)]">
         <DeploymentLogsPanel deployment={deployment} />
-      </section>
+        <Card aria-labelledby="deployment-details-title">
+          <CardHeader>
+            <CardTitle><h2 id="deployment-details-title">{t('Deployment details', 'Deployment-Details')}</h2></CardTitle>
+          </CardHeader>
+          <CardContent className="grid gap-5">
+            <dl className="grid gap-3 text-sm">
+              {details.filter(detail => detail.value != null).map(({ label, value }) => (
+                <div key={label} className="flex min-w-0 items-baseline justify-between gap-4">
+                  <dt className="shrink-0 text-muted-foreground">{label}</dt>
+                  <dd className="text-right font-medium tabular-nums [overflow-wrap:anywhere]">{value}</dd>
+                </div>
+              ))}
+            </dl>
+            {(deployment.commitMessage || deployment.commitAuthor) && (
+              <div className="grid min-w-0 gap-1.5 border-t pt-4 [overflow-wrap:anywhere]">
+                <h3 className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                  <GitCommitHorizontal className="size-4" aria-hidden="true" /> Commit
+                </h3>
+                {deployment.commitMessage && <p className="whitespace-pre-line text-sm font-medium leading-relaxed">{deployment.commitMessage}</p>}
+                {deployment.commitAuthor && <p className="text-xs text-muted-foreground">{t('by {author}', 'von {author}', { author: deployment.commitAuthor })}</p>}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      </div>
 
       <AlertDialog open={cancelOpen} onOpenChange={(open) => {
         if (cancelDeployment.isPending) return;
@@ -541,6 +547,7 @@ export function DeploymentPage() {
             <AlertDialogDescription>
               {cancelBlock
                 ? t('The deployment status changed while this confirmation was open.', 'Der Deployment-Status hat sich geändert, während diese Bestätigung geöffnet war.')
+                : preview ? t('This stops the preview deployment. Production stays unchanged.', 'Das Preview-Deployment wird gestoppt. Die Produktion bleibt unverändert.')
                 : deployment.status === 'queued'
                   ? hasActiveProduction
                     ? t('This deployment will be removed from the queue before it can change production. The active production version stays unchanged.', 'Dieses Deployment wird aus der Warteschlange entfernt, bevor es die Produktion verändern kann. Die aktive Produktionsversion bleibt unverändert.')
@@ -552,7 +559,7 @@ export function DeploymentPage() {
           </AlertDialogHeader>
           <div className="rounded-lg border bg-muted/30 p-3 text-xs text-muted-foreground">
             <span className="block font-medium text-foreground">Deployment {deployment.id.slice(0, 8)}</span>
-            <span className="mt-1 block">{deploymentSourceLabel(deployment, project)}</span>
+            <span className="mt-1 block [overflow-wrap:anywhere]">{deploymentSourceLabel(deployment, project)}</span>
           </div>
           {cancelBlock && (
             <Alert id="cancel-deployment-status-change" role="status" aria-live="polite" className="border-warning/30 bg-warning/5">
@@ -614,10 +621,21 @@ export function DeploymentPage() {
                     'Shelter erstellt aus dieser unveränderlichen Version ein neues Deployment. Es wird erst nach einem erfolgreichen Healthcheck zur ersten Produktionsversion.',
                   )}</AlertDialogDescription>
           </AlertDialogHeader>
-          <div className="rounded-lg border bg-muted/30 p-3 text-xs text-muted-foreground">
-            <span className="block font-medium text-foreground">Deployment {deployment.id.slice(0, 8)}</span>
-            <span className="mt-1 block">{deploymentSourceLabel(deployment, project)}</span>
-            <span className="mt-1 block">{formatDate(deployment.finishedAt ?? deployment.startedAt ?? deployment.createdAt, locale)}</span>
+          <dl className="grid gap-3 rounded-lg border p-4 text-sm">
+            <div className="flex flex-wrap justify-between gap-2"><dt className="text-muted-foreground">{t('Live now','Aktuell live')}</dt>
+              <dd><code>{(review?.activeId??project.activeDeploymentId)?.slice(-8)??'—'}</code></dd></div>
+            <div className="flex flex-wrap justify-between gap-2"><dt className="text-muted-foreground">{t('Restore version','Zielversion')}</dt>
+              <dd><code>{deployment.id.slice(-8)}</code> · {formatDate(deployment.finishedAt ?? deployment.createdAt,locale)}</dd></div>
+            {(review?.hostname || project.url) && <div className="flex flex-wrap justify-between gap-2"><dt className="text-muted-foreground">{t('Address','Adresse')}</dt>
+              <dd className="[overflow-wrap:anywhere]">{review?.hostname??project.url}</dd></div>}
+          </dl>
+          <div className="grid gap-2 text-sm leading-relaxed text-muted-foreground">
+            <p>{review?.environment==='built'?t('This static version keeps the values used at build time.','Diese statische Version behält die Werte aus ihrem Build.'):
+              review?.environment==='changed'?t('Server settings have changed since that deployment. The restored app will use the current runtime variables.',
+                'Seit diesem Deployment haben sich Servereinstellungen geändert. Die wiederhergestellte App nutzt die aktuellen Laufzeitvariablen.'):
+              t('The app uses current runtime variables. Values built into the image stay as they were.',
+                'Die App nutzt die aktuellen Laufzeitvariablen. Im Build enthaltene Werte bleiben unverändert.')}</p>
+            <p>{t('Database changes and migrations remain in place.','Datenbankänderungen und Migrationen bleiben erhalten.')}</p>
           </div>
           {rollbackBlock && (
             <Alert id="rollback-deployment-status-change" role="status" aria-live="polite" className="border-warning/30 bg-warning/5">

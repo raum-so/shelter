@@ -20,6 +20,7 @@ const CreateApiTokenSchema = z.object({
   name: z.string().trim().min(2).max(80),
   access: z.enum(["read", "write", "domains", "agent"]).default("write"),
   projectIds: z.array(z.string().regex(/^prj_[a-f0-9]{32}$/)).max(50).optional(),
+  modelIds: z.array(z.string().regex(/^mdl_[a-f0-9]{32}$/)).max(50).optional(),
   instanceIds: z.array(z.string().regex(/^sb_[a-f0-9]{32}$/)).max(50).optional(),
   allProjects: z.boolean().optional(),
   allInstances: z.boolean().optional(),
@@ -86,33 +87,39 @@ export function registerApiTokenRoutes(app: FastifyInstance, database: Database,
     }
     if (input.access !== "domains" && input.projectId) throw badRequest("Project restriction requires domain access", "VALIDATION");
     const isAgentToken = input.access === "agent";
-    if (!isAgentToken && (input.permissions || input.projectIds || input.instanceIds || input.deviceCode || input.oauthRequest || input.allProjects !== undefined || input.allInstances !== undefined)) {
+    if (!isAgentToken && (input.permissions || input.projectIds || input.instanceIds || input.modelIds || input.deviceCode || input.oauthRequest || input.allProjects !== undefined || input.allInstances !== undefined)) {
       throw badRequest("Select agent access for agent permissions.", "VALIDATION");
     }
     if (input.deviceCode && input.oauthRequest) throw badRequest("Choose a single authorization method.", "VALIDATION");
     const projects = new Set(input.projectIds);
     const instances = new Set(input.instanceIds);
+    const models = new Set(input.modelIds);
     const scopes: ApiTokenScope[] = input.access === "agent"
       ? [...new Set<ApiTokenScope>(["agent:read", ...(input.permissions ?? [])])]
       : scopesForAccess(input.access);
     if ((input.allProjects && projects.size) || (input.allInstances && instances.size)) {
       throw badRequest("Choose either all resources or a list of IDs for each resource type.", "VALIDATION");
     }
-    if (isAgentToken && !input.allProjects && !input.allInstances && !projects.size && !instances.size && !scopes.includes("agent:create") && !scopes.includes("agent:host")) {
+    if (isAgentToken && !input.allProjects && !input.allInstances && !projects.size && !instances.size && !scopes.includes("agent:model-provision") && !models.size && !scopes.includes("agent:create") && !scopes.includes("agent:host")) {
       throw badRequest("Choose a project or instance.", "PROJECT_REQUIRED");
     }
     if (scopes.includes("agent:create") && !scopes.includes("agent:deploy")) {
       throw badRequest("Project creation includes the first deployment.", "VALIDATION");
     }
-    if (scopes.includes("agent:restore") && !scopes.includes("agent:supabase")) {
-      throw badRequest("Restore requires database operations.", "VALIDATION");
+    if ((models.size || scopes.some(s=>s.startsWith("agent:model-"))) && !scopes.includes("agent:model-read"))
+      throw badRequest("Choose model read access first.", "VALIDATION");
+    if (scopes.includes("agent:model-bind") && !scopes.includes("agent:deploy"))
+      throw badRequest("Connecting a model updates the app.", "VALIDATION");
+    if ((scopes.includes("agent:restore") || scopes.includes("agent:backup-copy")) && !scopes.includes("agent:supabase")) {
+      throw badRequest("Database backup operations require database access.", "VALIDATION");
     }
     const result = database.sqlite.transaction(() => {
       if (!database.getSession(authentication.sessionTokenHash)
         || database.findUserById(authentication.user.id)?.password_hash !== authentication.user.password_hash) {
         throw conflict("Sign in again.", "AUTH_STATE_CHANGED");
       }
-      if ([...projects].some(id => !database.getMutableProject(id))
+      if ([...models].some(id=>!database.sqlite.prepare("SELECT 1 FROM inference_models WHERE id=?").get(id))
+        || [...projects].some(id => !database.getMutableProject(id))
         || [...instances].some(id => !database.sqlite.prepare("SELECT 1 FROM supabase_instances WHERE id=?").get(id))) {
         throw badRequest("Choose available resources.", "PROJECT_REQUIRED");
       }
@@ -141,6 +148,7 @@ export function registerApiTokenRoutes(app: FastifyInstance, database: Database,
           .run(row.id, Number(Boolean(input.allProjects)), Number(Boolean(input.allInstances)));
       }
       for (const id of projects) database.sqlite.prepare("INSERT INTO agent_projects VALUES(?,?)").run(row.id, id);
+      for (const id of models) database.sqlite.prepare("INSERT INTO agent_models VALUES(?,?)").run(row.id,id);
       for (const id of instances) database.sqlite.prepare("INSERT INTO agent_instances VALUES(?,?)").run(row.id, id);
       device?.bind();
       oauth?.bind();
@@ -174,7 +182,10 @@ export function registerApiTokenRoutes(app: FastifyInstance, database: Database,
             id: request.auth.apiTokenId,
             name: request.auth.apiTokenName,
             scopes: request.auth.scopes,
-            ...(isAgent(request) ? agentResources(database, request.auth.apiTokenId) : {})
+            ...(isAgent(request) ? {
+              ...agentResources(database, request.auth.apiTokenId),
+              features: ["diagnostics", "analytics", "supabase-workflows", "supabase-copy", "primary-domain", "local-publish", "models"]
+            } : {})
           }
         },
         user: { id: request.auth.user.id, email: request.auth.user.email }

@@ -1,3 +1,4 @@
+import { backupStorageRevision } from "./supabase-backup.js";
 import { SUPABASE_WORKSPACE_SCHEMA } from "./supabase-workspace.js";
 import type { Database } from "../lib/database.js";
 import { conflict, notFound } from "../lib/errors.js";
@@ -138,14 +139,46 @@ export class SupabaseStore {
         )
         .get(id)) as { kind: string; phase: string } | undefined;
   }
+  maintenanceEstimate(id: string) {
+    const samples = this.db.sqlite.prepare(`
+      SELECT m.finished_at-m.started_at FROM supabase_maintenance m
+      JOIN supabase_jobs j ON j.id=m.job_id
+      JOIN supabase_backups b ON b.id=replace(j.id,'sbj_','sbb_') AND b.instance_id=j.instance_id AND b.status='ready'
+      WHERE j.instance_id=? AND j.action='backup' AND m.finished_at > m.started_at
+      ORDER BY m.finished_at DESC LIMIT 5
+    `).pluck().all(id) as number[];
+    if (!samples.length) return null;
+    return { pauseSeconds: Math.ceil(Math.max(...samples)/1000), samples:samples.length };
+  }
   backupCheck(id: string) {
-    return (
+    const row =
       this.db.sqlite
         .prepare(
-          "SELECT checked_at AS checkedAt,restored_at AS restoredAt,offsite_at AS offsiteAt,error FROM supabase_backup_checks WHERE backup_id=?",
+          `SELECT checked_at AS checkedAt, restored_at AS restoredAt, offsite_at AS offsiteAt,
+            p.encrypted_destination, x.storage_revision,
+            COALESCE(e.restore_error,e.upload_error,c.error) AS error,
+            COALESCE(e.restore_error,CASE WHEN c.error='BACKUP_VERIFY_FAILED' THEN c.error END) AS restoreError,
+            COALESCE(e.upload_error,CASE WHEN c.error='BACKUP_UPLOAD_FAILED' THEN c.error END) AS uploadError,
+            CASE WHEN e.verified_sha=b.sha256 AND e.restore_error IS NULL THEN
+              CASE WHEN e.sampled_file=1 THEN 'database-auth-storage-file' ELSE 'database-auth-storage' END END AS coverage
+          FROM supabase_backup_checks c JOIN supabase_backups b ON b.id=c.backup_id
+          LEFT JOIN supabase_backup_policies p ON p.instance_id=b.instance_id
+          LEFT JOIN supabase_backup_copies x ON x.backup_id=c.backup_id AND x.sha256=b.sha256
+          LEFT JOIN supabase_backup_evidence e ON e.backup_id=c.backup_id WHERE c.backup_id=?`,
         )
-        .get(id) ?? null
-    );
+        .get(id) as {checkedAt:string|null; restoredAt:string|null; offsiteAt:string|null; error:string|null;
+          coverage:string|null;restoreError:string|null;uploadError:string|null;
+          encrypted_destination:string|null; storage_revision:string|null} | undefined;
+    if (!row) return null;
+    const {encrypted_destination, storage_revision, ...evidence} = row;
+    // Keep historical timestamps visible while distinguishing evidence tied to
+    // this exact file and destination from earlier or unbound copies.
+    return {
+      ...evidence,
+      currentDestination: evidence.offsiteAt
+        ? Boolean(encrypted_destination && storage_revision === backupStorageRevision(encrypted_destination))
+        : null,
+    };
   }
   list(): SupabaseInstance[] {
     return this.db.sqlite
@@ -200,18 +233,28 @@ export class SupabaseStore {
       return this.enqueue(instance.id, "start");
     })();
   }
+  storageRevision(instanceId:string) {
+    const encrypted = this.db.sqlite.prepare(
+      "SELECT encrypted_destination FROM supabase_backup_policies WHERE instance_id=?"
+    ).pluck().get(instanceId) as string|null|undefined;
+    return encrypted ? backupStorageRevision(encrypted) : null;
+  }
+  backupIntent(jobId:string) {
+    return this.db.sqlite.prepare(
+      "SELECT storage_revision FROM supabase_backup_intents WHERE job_id=?"
+    ).pluck().get(jobId) as string|null|undefined;
+  }
+  hasActiveJob(id: string): boolean {
+    return Boolean(this.db.sqlite
+      .prepare("SELECT 1 FROM supabase_jobs WHERE instance_id = ? AND status IN ('queued','running')")
+      .get(id));
+  }
   enqueue(id: string, action: SupabaseAction, backupId?: string): SupabaseJob {
     return this.db.sqlite.transaction(() => {
       const instance = this.get(id);
       if (instance.status === "archived" && action !== "start")
         throw conflict("Instance is archived", "INSTANCE_ARCHIVED");
-      if (
-        this.db.sqlite
-          .prepare(
-            "SELECT 1 FROM supabase_jobs WHERE instance_id = ? AND status IN ('queued','running')",
-          )
-          .get(id)
-      )
+      if (this.hasActiveJob(id))
         throw conflict("An operation is already active", "INSTANCE_BUSY");
       if (
         action === "restore" &&
@@ -243,6 +286,9 @@ export class SupabaseStore {
           "INSERT INTO supabase_jobs VALUES (@id,@instance_id,@action,@backup_id,@resume_running,@status,@error,@created_at,@updated_at)",
         )
         .run(job);
+      if (action === "backup")
+        this.db.sqlite.prepare("INSERT INTO supabase_backup_intents(job_id,storage_revision) VALUES(?,?)")
+          .run(job.id, this.storageRevision(id));
       return job;
     })();
   }
@@ -338,6 +384,14 @@ export class SupabaseStore {
       )
       .run({ ...backup, settings_json: backup.settings_json ?? null });
   }
+  resumeBackup(id: string, instance: SupabaseInstance): void {
+    // Recovery marks interrupted snapshots as failed. Never replace a complete archive.
+    const result = this.db.sqlite.prepare(`
+      UPDATE supabase_backups SET status='creating'
+      WHERE id=? AND instance_id=? AND version=? AND generation=? AND status IN ('failed','creating')
+    `).run(id, instance.id, instance.version, instance.generation);
+    if (!result.changes) throw conflict("The snapshot no longer matches the database", "INVALID_BACKUP");
+  }
   finishBackup(id: string, size: number, sha: string): void {
     this.db.sqlite
       .prepare(
@@ -347,7 +401,7 @@ export class SupabaseStore {
   }
   failBackup(id: string): void {
     this.db.sqlite
-      .prepare("UPDATE supabase_backups SET status = 'failed' WHERE id = ?")
+      .prepare("UPDATE supabase_backups SET status = 'failed' WHERE id = ? AND status = 'creating'")
       .run(id);
   }
 }
@@ -367,6 +421,7 @@ export function presentSupabase(
     databasePort: instance.database_port,
     error: instance.error,
     createdAt: instance.created_at,
+    maintenance: store.maintenanceEstimate(instance.id),
     jobs: store.jobs(instance.id).map((j) => ({
       id: j.id,
       action: j.action,

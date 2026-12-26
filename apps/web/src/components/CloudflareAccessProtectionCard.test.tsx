@@ -45,7 +45,8 @@ describe('CloudflareAccessProtectionCard', () => {
       />,
     );
 
-    expect(html).toContain('Step 4 · Production security');
+    expect(html).toContain('Production security');
+    expect(html).not.toMatch(/Step \d/);
     expect(html).toContain('Production unsafe');
     expect(html).toContain('hosting.example.com');
     expect(html).toContain('Self-hosted Access application for exactly hosting.example.com');

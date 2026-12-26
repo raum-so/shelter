@@ -60,7 +60,7 @@ test("the offline marketplace contains only the executable, manifests, notices, 
   });
   const skills = ["setup", "debug", "deploy", "manage"].map(name => "plugins/shelter/skills/shelter-" + name + "/SKILL.md");
   const notices = Buffer.from(files["plugins/shelter/bin/index.js.LEGAL.txt"]).toString("utf8");
-  for (const name of ["@modelcontextprotocol/sdk", "zod", "fast-uri"]) assert.ok(notices.includes(name));
+  for (const name of ["@modelcontextprotocol/sdk", "zod", "fast-uri", "@fontsource-variable/dm-sans", "@fontsource-variable/newsreader"]) assert.ok(notices.includes(name));
   assert.deepEqual(Object.keys(files).sort(), [".agents/plugins/marketplace.json", "README.md", "LICENSE", "plugins/shelter/LICENSE",
     "plugins/shelter/assets/icon.png", "plugins/shelter/bin/index.js.LEGAL.txt", binary, "plugins/shelter/plugin.json",
     "plugins/shelter/mcp.json", ...skills].sort());
@@ -127,6 +127,17 @@ test("an isolated stdio plugin pairs, matches, analyzes, deploys, cancels and ro
     env: { HOME: temp, XDG_CONFIG_HOME: join(temp, "config"), PLUGIN_ROOT: plugin, SHELTER_MCP_VALUE_SAMPLE_SETTING: variable }, stderr: "pipe" });
   await client.connect(transport);
   t.after(() => client.close());
+  const logo = await readFile(join(root, "apps/web/public/brand/shelter-icon-64.png"));
+  const cards = await client.listResources();
+  assert.ok(cards.resources.some(card => card.uri.endsWith("project-card.html")));
+  for (const card of cards.resources) {
+    const { contents } = await client.readResource({ uri: card.uri });
+    const markup = contents[0].text;
+    assert.ok(markup.includes("data:image/png;base64," + logo.toString("base64")), card.uri);
+    assert.equal(markup.match(/data:font\/woff2;base64,/g)?.length, 2, card.uri);
+    assert.doesNotMatch(markup, /(?:src=["']|url\(["']?)https?:/);
+    assert.ok(Buffer.byteLength(markup) < 220 * 1024, card.uri);
+  }
   const invoke = async (name, args = {}, code) => {
     const reply = await client.callTool({ name: "shelter_" + name, arguments: args });
     assert.equal(JSON.stringify(reply).includes("shelter_pat_v1_"), false);
@@ -210,6 +221,20 @@ test("an isolated stdio plugin pairs, matches, analyzes, deploys, cancels and ro
   assert.equal(cancelled.deployment.status, "cancelled");
   assert.equal(cancelled.servingProduction, false);
   assert.equal(cancelled.activeDeploymentId, deployment.id);
+  assert.equal(cancelled.deployment.progress.state, "finished");
+  const receipt = await invoke("wait_for_action", { planId: queued.id, seconds: 1 });
+  assert.equal(receipt.finished, true);
+  assert.equal(receipt.progress.phase, "cancelled");
+  assert.equal(receipt.progress.state, "finished");
+  await invoke("rollback", { projectId, deploymentId: deployment.id }, "INVALID_ROLLBACK");
+  // The cancelled build never replaced production. Complete a new deployment
+  // before requesting a rollback to the retained image.
+  const newer = (await invoke("deploy", { projectId })).result.deploymentId;
+  db.updateDeployment(newer, {status:"ready",internal_port:3000,image_tag:"local:next",commit_sha:randomBytes(20).toString("hex")});
+  db.updateProject(project.id, {active_deployment_id:newer});
+  const diagnosis = await invoke("diagnose_project", { projectId });
+  assert.equal(diagnosis.currentDeploymentId,newer);
+  assert.equal(diagnosis.progress.state,"finished");
   const rollback = await invoke("rollback", { projectId, deploymentId: deployment.id });
   assert.equal(db.getDeployment(rollback.result.deploymentId).source_ref, "rollback:" + deployment.id);
   const revoked = await app.inject({ method: "DELETE", url: "/api/settings/api-tokens/" + tokenId, headers });

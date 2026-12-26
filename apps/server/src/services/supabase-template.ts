@@ -31,6 +31,9 @@ export interface SupabaseSecrets {
   jwtSecret: string;
   anonKey: string;
   serviceKey: string;
+  // Absent on older installations and their recovery points.
+  publishableKey?: string;
+  gatewaySecretKey?: string;
   studioPassword: string;
   realtimeKey: string;
   secretKeyBase: string;
@@ -97,7 +100,15 @@ export function supabaseNames(
   };
 }
 
-export function createSupabaseSecrets(smtpPassword = ""): SupabaseSecrets {
+// Follow the upstream self-hosted key format. These are independent opaque
+// gateway aliases. They do not change the signing key for user sessions.
+function opaqueKey(role: "publishable" | "secret") {
+  const value = "sb_" + role + "_" + randomBytes(17).toString("base64url").slice(0, 22);
+  const suffix = createHash("sha256").update("supabase-self-hosted|" + value).digest("base64url").slice(0, 8);
+  return value + "_" + suffix;
+}
+
+export function createSupabaseSecrets(smtpPassword = "") {
   const jwtSecret = randomBytes(48).toString("hex");
   const token = (role: string) => {
     const header = Buffer.from(
@@ -117,6 +128,8 @@ export function createSupabaseSecrets(smtpPassword = ""): SupabaseSecrets {
     databasePassword: randomBytes(32).toString("hex"),
     jwtSecret,
     anonKey: token("anon"),
+    publishableKey: opaqueKey("publishable"),
+    gatewaySecretKey: opaqueKey("secret"),
     serviceKey: token("service_role"),
     studioPassword: randomBytes(24).toString("hex"),
     realtimeKey: randomBytes(8).toString("hex"),
@@ -125,7 +138,18 @@ export function createSupabaseSecrets(smtpPassword = ""): SupabaseSecrets {
     s3Key: randomBytes(16).toString("hex"),
     s3Secret: randomBytes(32).toString("hex"),
     smtpPassword,
-  };
+  } satisfies SupabaseSecrets;
+}
+
+export function rotateSupabaseKeys(secrets: SupabaseSecrets) {
+  const replacement = createSupabaseSecrets();
+  secrets.jwtSecret = replacement.jwtSecret;
+  secrets.anonKey = replacement.anonKey;
+  secrets.serviceKey = replacement.serviceKey;
+  if (secrets.publishableKey && secrets.gatewaySecretKey) {
+    secrets.publishableKey = replacement.publishableKey;
+    secrets.gatewaySecretKey = replacement.gatewaySecretKey;
+  }
 }
 
 export function supabaseEnvironment(
@@ -288,7 +312,17 @@ export function supabaseTemplate(
     healthcheck: upstream.services["api-gw"].healthcheck!,
   };
   services.functions.command = ["start", "--user-worker-request-idle-timeout", "30000", "--main-service", "/opt/shelter/functions-router"];
-  return { services, gateway: gatewayConfiguration(instance, vars) };
+  // The pinned gateway translates both opaque aliases into existing signed
+  // role tokens. Only the gateway needs the secondary admin credential.
+  const gateway = { ...vars };
+  if (secrets.publishableKey && secrets.gatewaySecretKey) {
+    if (!/^sb_publishable_[\w-]{22}_[\w-]{8}$/.test(secrets.publishableKey) ||
+        !/^sb_secret_[\w-]{22}_[\w-]{8}$/.test(secrets.gatewaySecretKey))
+      throw new Error("Invalid Supabase API key configuration");
+    gateway.SUPABASE_PUBLISHABLE_KEY = secrets.publishableKey;
+    gateway.SUPABASE_SECRET_KEY = secrets.gatewaySecretKey;
+  }
+  return { services, gateway: gatewayConfiguration(instance, gateway) };
 }
 
 function gatewayConfiguration(
@@ -324,6 +358,31 @@ function gatewayConfiguration(
     end`,
     },
   });
+  if (vars.SUPABASE_PUBLISHABLE_KEY) {
+    // The pinned Envoy filter strips incoming sb-api-key and sets its own
+    // signed token on Functions requests. supabase-js can send only apikey.
+    // Preserve user JWTs and malformed credentials for the router to verify.
+    const rbac = filters.findIndex(filter => filter.name === "envoy.filters.http.rbac");
+    if (rbac < 1) throw new Error("Invalid Supabase gateway template");
+    filters.splice(rbac, 0, {
+      name: "envoy.filters.http.lua",
+      typed_config: {
+        "@type": "type.googleapis.com/envoy.extensions.filters.http.lua.v3.Lua",
+        inline_code: `function envoy_on_request(handle)
+          if handle:streamInfo():routeName() ~= "functions-v1-all" then return end
+          local headers = handle:headers()
+          if headers:get("sb-api-key") ~= "\${ANON_KEY}" then return end
+          local auth = headers:get("authorization")
+          local key = "\${SUPABASE_PUBLISHABLE_KEY}"
+          if auth == nil and headers:get("apikey") == key then
+            headers:add("authorization", "Bearer \${ANON_KEY}")
+          elseif auth == "Bearer " .. key then
+            headers:replace("authorization", "Bearer \${ANON_KEY}")
+          end
+        end`,
+      },
+    });
+  }
   // Request URLs can carry auth codes, access tokens and signed Storage credentials.
   delete http.access_log;
   const upstream = http.route_config.virtual_hosts[0]!;

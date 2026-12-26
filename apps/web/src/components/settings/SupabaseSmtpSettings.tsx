@@ -42,6 +42,7 @@ export function SupabaseSmtpSettings({
   const [password, setPassword] = useState("");
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    const testOnly = (event.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "test";
     const data = new FormData(event.currentTarget);
     const input: SupabaseSmtpInput =
       source === "custom"
@@ -61,6 +62,11 @@ export function SupabaseSmtpSettings({
     setError(null);
     setNotice("");
     try {
+      if (testOnly) {
+        await api.testSupabaseSender(instance.id,input);
+        setNotice(t("The sender accepted the test. Check your admin inbox before saving.","Der Absender hat die Testmail angenommen. Prüfe vor dem Speichern dein Admin-Postfach."));
+        return;
+      }
       await api.selectSupabaseSmtp(instance.id, input);
       setEditing(false);
       setNotice(t("SMTP update queued.", "SMTP-Aktualisierung eingereiht."));
@@ -71,7 +77,7 @@ export function SupabaseSmtpSettings({
     } catch (failure) {
       setError(failure);
     } finally {
-      setPassword("");
+      if (!testOnly) setPassword("");
       setSaving(false);
     }
   }
@@ -111,7 +117,7 @@ export function SupabaseSmtpSettings({
         </div>
       )}
       {editing && (
-        <form onSubmit={save} className="flex max-w-2xl flex-col gap-5">
+        <form onChange={()=>setNotice("")} onSubmit={save} className="flex max-w-2xl flex-col gap-5">
           <fieldset disabled={busy || saving} className="flex flex-col gap-4">
             <FieldGroup className="grid sm:grid-cols-2">
               <Field className="sm:col-span-2">
@@ -219,6 +225,9 @@ export function SupabaseSmtpSettings({
                 {saving && <Spinner />}
                 {t("Save email settings", "E-Mail-Einstellungen speichern")}
               </Button>
+              {source!=="disabled" && <Button variant="outline" type="submit" value="test">
+                {t("Send test to my inbox","Testmail an mich senden")}
+              </Button>}
               <Button
                 type="button"
                 variant="ghost"

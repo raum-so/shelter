@@ -29,7 +29,7 @@ import {
   CollapsibleContent,
 } from "@/components/ui/collapsible";
 
-export function MfaSettings() {
+export function MfaSettings({ onRecoveryChange }: { onRecoveryChange: (pendingOrVisible: boolean) => void }) {
   const { t } = useI18n(),
     client = useQueryClient();
   const status = useQuery({ queryKey: ["mfa"], queryFn: api.mfaStatus });
@@ -43,6 +43,7 @@ export function MfaSettings() {
   const [disable, setDisable] = useState(false),
     [error, setError] = useState(false);
   const refresh = () => {
+    void client.invalidateQueries({ queryKey: ["api-tokens"] });
     void client.invalidateQueries({ queryKey: ["mfa"] });
     void client.invalidateQueries({ queryKey: ["security-events"] });
   };
@@ -59,6 +60,8 @@ export function MfaSettings() {
   const enable = useMutation({
     mutationFn: () => api.enableMfa(code),
     gcTime: 0,
+    // The response contains the only copy of the recovery codes.
+    onMutate: () => onRecoveryChange(true),
     onSuccess: (result) => {
       setRecovery(result.recoveryCodes);
       setEnrollment(null);
@@ -66,7 +69,10 @@ export function MfaSettings() {
       enable.reset();
       refresh();
     },
-    onError: () => setError(true),
+    onError: () => {
+      onRecoveryChange(false);
+      setError(true);
+    },
   });
   const remove = useMutation({
     mutationFn: () => api.disableMfa(password, code.trim().toLowerCase()),
@@ -82,6 +88,7 @@ export function MfaSettings() {
   const busy = setup.isPending || enable.isPending || remove.isPending;
   function submit(event: FormEvent) {
     event.preventDefault();
+    if (busy) return;
     setError(false);
     if (disable) remove.mutate();
     else if (enrollment) enable.mutate();
@@ -89,18 +96,18 @@ export function MfaSettings() {
   }
   return (
     <Card>
-      <CardHeader>
+      <CardHeader className="border-b">
         <CardTitle>
-            {t("Two-factor authentication", "Zwei-Faktor-Anmeldung")}
+          {t("Two-factor authentication", "Zwei-Faktor-Anmeldung")}
         </CardTitle>
-        <CardAction>
-          {status.data?.enabled && (
-            <Badge variant="secondary">
-              <ShieldCheck data-icon="inline-start" />
-              {t("Enabled", "Aktiviert")}
+        {status.data && (
+          <CardAction>
+            <Badge variant={status.data.enabled || recovery ? "secondary" : "outline"}>
+              {(status.data.enabled || recovery) && <ShieldCheck data-icon="inline-start" />}
+              {status.data.enabled || recovery ? t("Enabled", "Aktiviert") : t("Not enabled", "Nicht aktiviert")}
             </Badge>
-          )}
-        </CardAction>
+          </CardAction>
+        )}
         <CardDescription>
           {t(
             "Protect your administrator account with a code from an authenticator app.",
@@ -111,7 +118,7 @@ export function MfaSettings() {
       <CardContent className="flex flex-col gap-5">
         {status.isPending ? (
           <Skeleton className="h-20" />
-        ) : status.isError ? (
+        ) : status.isError && !recovery ? (
           <Alert variant="destructive">
             <AlertDescription>
               {t(
@@ -145,7 +152,7 @@ export function MfaSettings() {
                 <code key={value}>{value}</code>
               ))}
             </div>
-            <Button className="self-start" onClick={() => setRecovery(null)}>
+            <Button className="self-start" onClick={() => { setRecovery(null); onRecoveryChange(false); }}>
               <CheckCircle2 data-icon="inline-start" />
               {t("I saved these codes", "Codes sind gesichert")}
             </Button>
@@ -162,6 +169,7 @@ export function MfaSettings() {
             <div>
               <Button
                 variant="outline"
+                className="h-auto min-h-9 max-w-full whitespace-normal"
                 onClick={() => {
                   setDisable(true);
                   setError(false);
@@ -197,7 +205,7 @@ export function MfaSettings() {
                   />
                   <Collapsible>
                     <CollapsibleTrigger asChild>
-                      <Button type="button" variant="link">
+                      <Button type="button" variant="link" className="h-auto max-w-full whitespace-normal px-0 text-left">
                         {t(
                           "Enter setup key manually",
                           "Einrichtungsschlüssel manuell eingeben",
@@ -235,6 +243,7 @@ export function MfaSettings() {
                   </FieldLabel>
                   <Input
                     id="mfa-code"
+                    inputMode={disable ? "text" : "numeric"}
                     autoComplete="one-time-code"
                     required
                     maxLength={disable ? 20 : 6}
@@ -256,7 +265,7 @@ export function MfaSettings() {
                   </FieldDescription>
                 </Field>
               )}
-              <p className="text-sm text-muted-foreground">
+              <p className="text-xs leading-5 text-muted-foreground">
                 {t(
                   "Changing this protection signs out other sessions and revokes existing personal API tokens.",
                   "Eine Änderung dieses Schutzes meldet andere Sitzungen ab und widerruft bestehende persönliche API-Token.",

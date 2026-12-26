@@ -9,6 +9,7 @@ x-logging: &default-logging
 x-metrics-environment: &metrics-environment
   METRICS_INTERVAL_SECONDS: ${METRICS_INTERVAL_SECONDS:-15}
   METRICS_RETENTION_HOURS: ${METRICS_RETENTION_HOURS:-48}
+  WORKER_CONTROL_IP: ${WORKER_CONTROL_IP:-10.253.253.5}
 
 x-control-plane: &control-plane
   image: ${CONTROL_PLANE_IMAGE:-shelter/control-plane:local}
@@ -29,6 +30,8 @@ x-control-plane: &control-plane
     RUNTIME_NETWORK: ${RUNTIME_NETWORK:-shelter-runtime}
     TRAEFIK_SERVICE_URL: http://traefik:80
     CHROMIUM_PATH: /usr/bin/chromium-browser
+    BUILD_MEMORY: ${BUILD_MEMORY:-2g}
+    BUILD_MEMORY_SWAP: ${BUILD_MEMORY_SWAP:-2g}
     TRUSTED_PROXY_IP: ${TRUSTED_PROXY_IP:-10.253.253.3}
     TRUSTED_CLOUDFLARED_IP: ${TRUSTED_CLOUDFLARED_IP:-10.253.253.4}
   restart: unless-stopped
@@ -94,6 +97,8 @@ services:
       BUILD_MIN_FREE_GB: ${BUILD_MIN_FREE_GB:-5}
       CONTROL_PLANE_IMAGE: ${CONTROL_PLANE_IMAGE:-shelter/control-plane:local}
       CHROMIUM_PATH: /usr/bin/chromium-browser
+      ANALYTICS_RECEIVER: "true"
+      TRUSTED_PROXY_IP: ${TRAEFIK_CONTROL_IP:-10.253.253.3}
       DOCKER_HOST: unix:///var/run/docker.sock
       DOCKER_CONFIG: /tmp/.docker
       HOME: /tmp
@@ -121,6 +126,16 @@ services:
       # able to call the panel router directly and bypass Cloudflare Access.
       - --entrypoints.web.address=${TRAEFIK_CONTROL_IP:-10.253.253.3}:80
       - --entrypoints.web.forwardedHeaders.trustedIPs=${CLOUDFLARED_CONTROL_IP:-10.253.253.4}/32
+      # Only explicitly opted-in routers count. The file provider restricts
+      # the metrics service to the worker on this separate control listener.
+      - --entrypoints.web.observability.metrics=false
+      - --entrypoints.analytics.address=${TRAEFIK_CONTROL_IP:-10.253.253.3}:9100
+      - --entrypoints.analytics.observability.metrics=false
+      - --metrics.prometheus=true
+      - --metrics.prometheus.manualrouting=true
+      - --metrics.prometheus.addentrypointslabels=false
+      - --metrics.prometheus.addserviceslabels=false
+      - --metrics.prometheus.addrouterslabels=true
       - --providers.file.directory=/routing
       - --providers.file.watch=true
       - --api.dashboard=false
@@ -128,7 +143,23 @@ services:
       - --global.checknewversion=false
       - --global.sendanonymoususage=false
       - --log.level=INFO
-      - --accesslog=false
+      # Only explicitly opted-in document routers export to the private worker.
+      # Discard local output, including stdout, even when the receiver is down.
+      - --experimental.otlplogs=true
+      - --entrypoints.web.observability.accesslogs=false
+      - --entrypoints.analytics.observability.accesslogs=false
+      - --entrypoints.traefik.address=:8080
+      - --entrypoints.traefik.observability.accesslogs=false
+      - --accesslog.filepath=/dev/null
+      - --accesslog.format=json
+      - --accesslog.filters.statuscodes=200
+      - --accesslog.fields.defaultmode=drop
+      - --accesslog.fields.names.RouterName=keep
+      - --accesslog.fields.names.RequestPath=keep
+      - --accesslog.fields.names.DownstreamStatus=keep
+      - --accesslog.fields.headers.defaultmode=drop
+      - --accesslog.fields.headers.names.Referer=keep
+      - --accesslog.otlp.http.endpoint=http://${WORKER_CONTROL_IP:-10.253.253.5}:4318/v1/logs
     volumes:
       - shelter-routing:/routing:ro
     networks:
