@@ -40,7 +40,8 @@ export function AgentConnections({ reveal, revoke, revoking }: Props) {
   const databases = useQuery({
     queryKey: ['supabase-instances'], queryFn: api.supabaseInstances, enabled: agents.some(row => row.instanceIds?.length),
   });
-  const resources = new Map([...(projects.data ?? []), ...(databases.data?.instances ?? [])].map(row => [row.id, row.name]));
+  const models=useQuery({queryKey:['models'],queryFn:api.models,enabled:agents.some(row=>row.modelIds?.length)});
+  const resources = new Map([...(projects.data ?? []), ...(databases.data?.instances ?? []), ...(models.data?.models??[]).map(model=>({id:model.id,name:model.desired.repository}))].map(row => [row.id, row.name]));
   const copyInstall = async () => {
     try {
       await copyText(installCommands);
@@ -63,8 +64,8 @@ export function AgentConnections({ reveal, revoke, revoking }: Props) {
     <CardHeader>
       <CardTitle>{t('AI agents', 'KI-Agenten')}</CardTitle>
       <CardDescription>
-        {t('Connect Codex or another MCP client to selected projects and databases.',
-          'Verbinde Codex oder einen anderen MCP-Client mit ausgewählten Projekten und Datenbanken.')}
+        {t('Connect Codex or another MCP client to selected projects, databases and AI models.',
+          'Verbinde Codex oder einen anderen MCP-Client mit ausgewählten Projekten, Datenbanken und KI-Modellen.')}
       </CardDescription>
       <CardAction className="mt-3 sm:mt-0">
         <Dialog open={open} onOpenChange={value => value ? setOpen(true) : close()}>
@@ -116,6 +117,7 @@ export function AgentConnections({ reveal, revoke, revoking }: Props) {
               <strong className="truncate font-medium">{token.name}</strong>
               <Badge variant="secondary">{token.allProjects ? t('All projects', 'Alle Projekte') : token.projectIds?.length === 1
                 ? t('1 project', '1 Projekt') : t('{n} projects', '{n} Projekte', { n: token.projectIds?.length ?? 0 })}</Badge>
+              {!!token.modelIds?.length && <Badge variant="outline">{t('Models','Modelle')} · {token.modelIds.length}</Badge>}
               {(token.allInstances || Boolean(token.instanceIds?.length)) && <Badge variant="outline">{token.allInstances ? t('All databases', 'Alle Datenbanken') : token.instanceIds?.length === 1
                 ? t('1 database', '1 Datenbank') : t('{n} databases', '{n} Datenbanken', { n: token.instanceIds!.length })}</Badge>}
             </div>
@@ -127,7 +129,7 @@ export function AgentConnections({ reveal, revoke, revoking }: Props) {
               <summary className="cursor-pointer rounded-sm font-medium focus-visible:ring-2 focus-visible:ring-ring">{t('View access', 'Zugriff anzeigen')}</summary>
               <p className="my-2 leading-5">{token.scopes.map(scope => labels[scope as AgentScope] ?? scope).join(' · ')}</p>
               <ul className="grid gap-1">
-                {[...token.projectIds ?? [], ...token.instanceIds ?? []].map(id => (
+                {[...token.projectIds ?? [], ...token.instanceIds ?? [], ...token.modelIds ?? []].map(id => (
                   <li key={id} className="break-words">{resources.get(id) ?? id} <code className="text-muted-foreground">{resources.has(id) && id.slice(-8)}</code></li>
                 ))}
               </ul>

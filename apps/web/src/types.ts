@@ -55,7 +55,8 @@ export interface Session {
 export type AgentScope =
   | 'agent:read' | 'agent:runtime' | 'agent:host' | 'agent:deploy' | 'agent:cancel'
   | 'agent:rollback' | 'agent:preview' | 'agent:environment' | 'agent:domains'
-  | 'agent:create' | 'agent:delete' | 'agent:supabase' | 'agent:restore';
+  | 'agent:create' | 'agent:delete' | 'agent:supabase' | 'agent:restore' | 'agent:backup-copy' | 'agent:analytics' | 'agent:upload'
+  | 'agent:model-read' | 'agent:model-provision' | 'agent:model-invoke' | 'agent:model-bind' | 'agent:model-delete';
 
 export type ApiTokenScope =
   | AgentScope
@@ -71,6 +72,7 @@ export interface ApiTokenSummary {
   allInstances?: boolean;
   projectIds?: string[];
   instanceIds?: string[];
+  modelIds?: string[];
   projectId?: string | null;
   id: string;
   name: string;
@@ -97,6 +99,7 @@ export interface AgentGrantInput extends Omit<CreateApiTokenInput, 'access' | 'p
   allInstances?: boolean;
   projectIds: string[];
   instanceIds: string[];
+  modelIds?: string[];
   permissions: AgentScope[];
 }
 
