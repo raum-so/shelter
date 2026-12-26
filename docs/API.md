@@ -360,6 +360,26 @@ require the administrator panel. Agent grants use separate diagnostic routes. Se
 [CLI guide](../apps/cli/README.md) for commands, exit behavior and agent examples.
 
 
+## Personal workspace preferences
+
+The signed-in panel user can pin projects and choose an optional display name.
+These preferences live in the existing SQLite settings store, scoped to the user.
+Both writes require a browser session and CSRF protection. Personal access
+tokens and agent grants cannot make these changes.
+
+- `PUT /api/auth/display-name` accepts `{ "name": "Alex" }` and returns the
+  trimmed name. Up to 48 characters are accepted. Email addresses, control
+  characters and bidirectional formatting controls are rejected. Send an empty
+  string to clear the preference. The browser's login and session responses
+  include `user.name` when set. The login address stays the same.
+- `PUT /api/projects/:id/pin` accepts `{ "pinned": true }` or
+  `{ "pinned": false }`. The response contains `pinnedProjectIds`, with the most
+  recent pin first. Repeating the same request preserves the order.
+  `GET /api/overview` includes the ordered IDs for browser sessions and omits
+  them for token access. Deleted projects disappear from the list.
+
+These preferences stay separate from the public branding profile.
+
 ## Platform branding
 
 `GET /api/branding` publicly returns `{ profile, revision }` because the appearance

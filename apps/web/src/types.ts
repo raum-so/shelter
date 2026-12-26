@@ -447,6 +447,7 @@ export interface OverviewStats {
 }
 
 export interface Overview {
+  pinnedProjectIds?: string[];
   stats?: OverviewStats;
   projects?: Project[];
   recentDeployments?: Deployment[];

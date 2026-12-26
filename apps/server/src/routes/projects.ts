@@ -14,7 +14,7 @@ import { badRequest, conflict, HttpError, notFound } from "../lib/errors.js";
 import { decryptString, encryptString, hashPassword, newId, normalizeHostname, toSlug, validEnvironmentKey } from "../lib/security.js";
 import { isValidStaticBasePath, STATIC_BASE_PATH_ERROR } from "../lib/static-base-path.js";
 import type { DeploymentRow, ProjectRow } from "../types/models.js";
-import { requireScopedAuth, requireScopedMutation, requireSessionAuth, requireSessionMutationAuth } from "../services/auth.js";
+import { requireScopedAuth, requireScopedMutation, requireSessionAuth, requireSessionMutationAuth, sessionAuthentication } from "../services/auth.js";
 import type { CloudflareService } from "../services/cloudflare.js";
 import type { ProjectDeletionService } from "../services/project-deletion.js";
 import { MAX_PROJECT_PREVIEW_BYTES, projectPreviewImagePath, projectPreviewState } from "../services/project-preview.js";
@@ -627,6 +627,23 @@ export async function replaceUploadedSource(database:Database,uploads:UploadServ
     return replaceSource.immediate();
 }
 
+// Pins are private panel preferences. They do not change a project's timestamp or permissions.
+const pinsKey = (userId: string) => `workspace.pins.${userId}`;
+
+function projectPins(database: Database, userId: string, projects: ProjectRow[]): string[] {
+  const raw = database.getSetting(pinsKey(userId));
+  if (!raw) return [];
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(value)) return [];
+  const visible = new Set(projects.map(project => project.id));
+  return [...new Set(value.filter((id): id is string => typeof id === "string" && visible.has(id)))];
+}
+
 export function registerProjectRoutes(
   app: FastifyInstance,
   config: AppConfig,
@@ -639,7 +656,7 @@ export function registerProjectRoutes(
 ): void {
   database.recoverPendingDomains();
 
-  app.get("/api/overview", { preHandler: requireScopedAuth("projects:read") }, async (_request, reply) => {
+  app.get("/api/overview", { preHandler: requireScopedAuth("projects:read") }, async (request, reply) => {
     reply.header("cache-control", "no-store");
     const cloudflareState = cloudflare.state();
     const projects = database.listProjects();
@@ -652,6 +669,7 @@ export function registerProjectRoutes(
     const heartbeat = database.getSetting("worker.heartbeat");
     const workerOnline = isWorkerOnline(heartbeat);
     return {
+      ...(request.auth?.kind === "session" ? { pinnedProjectIds: projectPins(database, request.auth.user.id, projects) } : {}),
       stats: {
         projects: projects.length,
         deployments: deployments.length,
@@ -723,6 +741,25 @@ export function registerProjectRoutes(
         database.getProjectDeletion(project.id)
       ))
     };
+  });
+
+  app.put<{ Params: { id: string }; Body: unknown }>("/api/projects/:id/pin", {
+    preHandler: requireSessionMutationAuth, bodyLimit: 1024
+  }, async (request, reply) => {
+    const { user } = sessionAuthentication(request);
+    const { pinned } = z.object({ pinned: z.boolean() }).strict().parse(request.body);
+    reply.header("cache-control", "no-store");
+    return database.sqlite.transaction(() => {
+      const projects = database.listProjects();
+      const id = request.params.id;
+      if (!projects.some(project => project.id === id)) throw notFound("Projekt nicht gefunden");
+      const ids = projectPins(database, user.id, projects);
+      if (ids.includes(id) === pinned) return { pinnedProjectIds: ids };
+      const pinnedProjectIds = pinned ? [id, ...ids] : ids.filter(existing => existing !== id);
+      if (pinnedProjectIds.length) database.setSetting(pinsKey(user.id), JSON.stringify(pinnedProjectIds));
+      else database.deleteSetting(pinsKey(user.id));
+      return { pinnedProjectIds };
+    }).immediate();
   });
 
   app.get<{ Params: { id: string } }>("/api/projects/:id/resources", { preHandler: requireSessionAuth }, async (request, reply) => {

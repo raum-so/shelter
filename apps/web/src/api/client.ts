@@ -335,6 +335,13 @@ export const api = {
   disableMfa: (currentPassword: string, code: string) => request<{ ok: true }>('/api/auth/mfa/disable', { method: 'POST', body: JSON.stringify({ currentPassword, code }) }),
   securityEvents: () => request<{ events: { event: string; resourceId: string | null; createdAt: string; status: number }[] }>('/api/auth/security-events'),
 
+  setDisplayName(name: string) {
+    return request<{ name: string }>('/api/auth/display-name', {
+      method: 'PUT',
+      body: JSON.stringify({ name }),
+    });
+  },
+
   logout() {
     return request<void>('/api/auth/logout', { method: 'POST' });
   },
@@ -389,6 +396,13 @@ export const api = {
     return unwrap(await request<RuntimeLogsResponse | { data: RuntimeLogsResponse }>(
       `/api/projects/${encodeURIComponent(id)}/runtime-logs?after=${Math.max(0, Math.trunc(after))}&limit=${Math.max(1, Math.min(500, Math.trunc(limit)))}`,
     ));
+  },
+
+  async setProjectPin(id: string, pinned: boolean) {
+    return request<{ pinnedProjectIds: string[] }>(`/api/projects/${encodeURIComponent(id)}/pin`, {
+      method: 'PUT',
+      body: JSON.stringify({ pinned }),
+    });
   },
 
   async projects() {

@@ -204,6 +204,11 @@ async function verifyLoginOrigin(request: FastifyRequest, reply: FastifyReply): 
 
 export function registerAuthRoutes(app: FastifyInstance, config: AppConfig, database: Database): void {
   const mfa = new MfaService(config, database);
+  const displayNameKey = (userId: string) => `workspace.name.${userId}`;
+  function browserUser({ id, email }: { id: string; email: string }) {
+    const name = database.getSetting(displayNameKey(id));
+    return name ? { id, email, name } : { id, email };
+  }
   const finishLogin = async (request: FastifyRequest, reply: FastifyReply, user: NonNullable<ReturnType<Database["findUserById"]>>, mfaVerified = false) => {
     const sessionToken = randomToken();
     const csrfToken = randomToken();
@@ -237,10 +242,11 @@ export function registerAuthRoutes(app: FastifyInstance, config: AppConfig, data
     });
     reply.clearCookie(LEGACY_SESSION_COOKIE, { path: "/" });
     recordSecurityEvent(database, user.id, "auth.login");
-    return { user: { id: user.id, email: user.email }, csrfToken };
+    return { user: browserUser(user), csrfToken };
   };
 
-  app.get("/api/auth/session", async (request) => {
+  app.get("/api/auth/session", async (request, reply) => {
+    reply.header("cache-control", "no-store");
     if (request.auth?.kind !== "session") return { user: null, csrfToken: null };
     const csrfToken = request.auth.csrfToken ?? randomToken();
     if (!request.auth.csrfToken) {
@@ -249,9 +255,23 @@ export function registerAuthRoutes(app: FastifyInstance, config: AppConfig, data
       );
     }
     return {
-      user: { id: request.auth.user.id, email: request.auth.user.email },
+      user: browserUser(request.auth.user),
       csrfToken
     };
+  });
+
+  // A display preference only. Keep the login address and all API token responses unchanged.
+  app.put<{ Body: unknown }>("/api/auth/display-name", {
+    preHandler: requireSessionMutationAuth, bodyLimit: 1024
+  }, async (request, reply) => {
+    const { user } = sessionAuthentication(request);
+    const { name } = z.object({
+      name: z.string().max(48).regex(/^[^@\p{Cc}\p{Bidi_Control}]*$/u).trim()
+    }).strict().parse(request.body);
+    const key = displayNameKey(user.id);
+    if (name) database.setSetting(key, name);
+    else database.deleteSetting(key);
+    return reply.header("cache-control", "no-store").send({ name });
   });
 
   app.post<{ Body: unknown }>("/api/auth/login", {
