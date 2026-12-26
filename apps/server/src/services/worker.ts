@@ -24,6 +24,8 @@ import { probeProjectContainer } from "./project-runtime-helper.js";
 import { analyzeProjectDirectory, type ProjectAnalysis } from "./project-analysis.js";
 import { captureProjectPreview, projectPreviewState } from "./project-preview.js";
 import { reconcileRouting } from "./routing.js";
+import { startAnalyticsReceiver } from "./analytics-receiver.js";
+import { runAnalytics } from "./analytics-proxy.js";
 import { ServerMetricsCollector } from "./server-metrics.js";
 import { updateJob, updatePending } from "./control-plane-updates.js";
 import {
@@ -184,6 +186,9 @@ export class DeploymentWorker {
     reconcileRouting(this.config, this.database);
     this.heartbeatTimer = startWorkerHeartbeat(this.database);
     this.metrics.start();
+    const analyticsAbort = new AbortController();
+    const receiver = startAnalyticsReceiver(this.config, this.database);
+    const analytics = runAnalytics(this.config, this.database, analyticsAbort.signal);
 
     try {
       while (!this.stopping) {
@@ -275,7 +280,9 @@ export class DeploymentWorker {
         await this.maintainDockerStorage(deployment.id);
       }
     } finally {
-      await this.metrics.stop();
+      receiver?.close();
+      analyticsAbort.abort();
+      await Promise.all([this.metrics.stop(), analytics]);
     }
   }
 

@@ -123,6 +123,30 @@ Traefik access logs are disabled globally. API request logging is also disabled 
 
 Cloudflare Access is not configured or verified automatically. Shelter exposes a checklist and stores an administrator confirmation bound to the exact current panel hostname; changing the hostname invalidates the confirmation. Until confirmation, the panel shows a red production-unsafe status without disabling deployments. This status records an operator acknowledgement and must not be interpreted as proof that an Access application or policy exists or is restrictive. Access remains a recommended additional layer and does not replace Shelter authentication or strong administrator credentials.
 
+### Web analytics
+
+An administrator can enable counters per active public production domain. Password protection disables collection. Preview hostnames, file storage, the panel and control services are excluded. Each measured router preserves the project's original destination and middleware chain. Rules accept a bounded set of literal paths and status codes. The API and worker serialize routing updates through SQLite. The worker verifies the active router revision and each domain's settings generation before using counters.
+
+Traefik exposes Prometheus through a manually routed entry point on the control IP only. The metrics route exists while at least one domain is being measured. It requires the worker's direct peer IP, independently of forwarded headers. Keep port 9100 private and do not route it through a public hostname, tunnel or host port. No extra container receives the Docker socket. The worker reads a bounded response, counts only configured router IDs, methods and statuses, and does not log the response.
+
+Page discovery is a separate choice. Only successful GET document routers with discovery enabled export selected access-log fields over OTLP/HTTP to the worker on the private control network. Traefik discards local access log output via `/dev/null`. The transient batch contains the router name, status, request target (including raw query) and Referer when supplied. Never publish port 4318 or expose this network. The worker checks the immediate peer address, bounds compressed and decoded input, matches current eligible routers and discards unrecognized fields. It does not log the payload. This transport is unencrypted inside the control network.
+
+Discovery stores separate hourly counts by sanitized path, registered referring domain and allowlisted UTM label for about 30 days. Numeric path segments, obvious identifiers and common private routes are masked. Rejecting unusual labels does not reliably remove personal information. Review the site's URL structure before enabling discovery. Each domain and hour admits 512 page labels and 80 labels per other dimension before grouping excess values. Reports group values outside the top 1,000 per dimension. Clearing data or deleting a domain also clears its discovery totals.
+
+The analytics tables hold operator-defined rules, counter baselines, coverage and time-bucketed totals. They contain no individual request records, visitor IDs, client IPs, cookies, user agents, full referrer URLs, raw query strings or form bodies. Shelter adds no tracker to served content. Use non-sensitive public paths and goal names. Both the routing file and backups may contain configured paths, and sparse aggregates can reveal activity. Protect backups separately. Clearing statistics in the panel does not edit existing backups. Review the privacy obligations of the entire site, including its application and any third-party services, before deciding how to handle consent.
+
+Application logs are separate. A static site's Nginx configuration can inherit access logging, and a custom runtime may log individual requests. Runtime log redaction targets known environment secrets and does not anonymize traffic. Review application, proxy, CDN and log retention settings independently of analytics.
+
+Example technical wording for site operators to adapt to their actual configuration
+
+> We count document requests and selected successful server responses to understand how often pages and forms are used. Our analytics stores time-based totals on our server without tracking cookies or visitor identifiers. We keep minute totals for about 48 hours and hourly totals for about 90 days. When discovery is enabled we also count pages, referring domains and campaign tags for about 30 days. We cannot use these counters to follow a person's route through the site.
+
+### Project domain forwarding
+
+The administrator selects active source and destination IDs from one project. Composite foreign keys enforce project ownership. The session-only mutation validates CSRF and rejects stale selections. Traefik gets a fixed, validated HTTPS destination. It preserves the request path and query and never substitutes the incoming host as the target. An unavailable primary leaves its forwarding addresses offline. Change or clear the primary before removing it, including for external customer domains.
+
+Use forwarding only between trusted hosts. Redirects can expose parameters and resubmitted form or API payloads to the primary. Keep unrelated customer domains independent. Access controls apply separately at the source and destination. The source's password endpoints and certificate validation path retain their own routes. Changes require no additional Cloudflare permissions.
+
 ### Sources and deployments
 
 - Manual Git accepts HTTPS URLs without embedded credentials only. Interactive prompts and the local Git protocol are disabled.

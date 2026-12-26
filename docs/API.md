@@ -247,6 +247,39 @@ Project and domain responses expose `isPrimary` and `redirectToDomainId`. The la
 
 Only active addresses belonging to this project are eligible. The destination cannot appear in the source list. Use a null destination and an empty list to clear the setting. Stale selections or unavailable addresses return HTTP 409. Removing a designated primary returns `PRIMARY_DOMAIN_IN_USE` until the setting changes. Forwarding pauses collection on source domains and does not change DNS. See [domain routing](../README.md#domains).
 
+### Web analytics in the administrator panel
+
+These endpoints require an administrator browser session, including for domain-scoped operations. Writes require CSRF protection. No visitor-facing event endpoint exists.
+
+- `GET /api/projects/{projectId}/analytics?domainId={domainId}&range=7d` returns `config`, `generation`, `now` and `report`. The default range is `7d`. Other options are `24h` and `30d`. Before setup, `generation` is an empty string and `report` is null.
+- `PUT /api/projects/{projectId}/domains/{domainId}/analytics` replaces the configuration. Send the current generation, including the empty string on first use. To pause, send the same rules with `enabled` set to false.
+- `DELETE /api/projects/{projectId}/domains/{domainId}/analytics/data` takes a JSON body containing the current `generation`. It clears stored counts while preserving rules and activation state.
+
+Example first configuration
+
+```json
+{
+  "generation": "",
+  "config": {
+    "enabled": true,
+    "discovery": true,
+    "pages": ["/"],
+    "goals": [
+      { "name": "Checkout", "method": "GET", "path": "/success", "status": 200 },
+      { "name": "Signup", "method": "POST", "path": "/api/signup", "status": 201 }
+    ]
+  }
+}
+```
+
+Set `discovery: true` to collect page, referrer and campaign rankings without configuring individual paths. Omitting it leaves discovery off. The legacy `pages` array may be empty. It controls separate chart counters. Existing clients can continue to use it.
+
+`report.traffic` contains an hourly window start in milliseconds and `rows` with `dimension`, `value` and `total`. Dimensions are independent and include `page`, `referrer`, `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content`, `utm_id`, `utm_source_platform`, `utm_creative_format` and `utm_marketing_tactic`. Special values are `:direct` (missing referrer), `:internal`, `:hidden` and `:other`. Do not add these rows to the separate chart totals.
+
+Use up to 12 unique page paths and 12 goals with unique names and method/path pairs. Names are limited to 60 characters. Paths are limited to 120 characters and use slash-separated ASCII letters, digits, underscores and hyphens. A trailing slash is optional. Paths under `/_shelter`, `/_next`, `/health`, `/healthz`, `/ready`, `/readyz` and `/metrics` are reserved. Only POST goals can target `/api` paths. GET requires status 200. POST supports 200, 201, 202 or 204. Invalid input returns HTTP 400. A changed generation or an ineligible activation returns HTTP 409. Reload before editing again.
+
+Report timestamps use Unix milliseconds. Each `series` entry contains a total, a five-minute count when fresh, and values aligned to `buckets`. Null denotes a missing interval. Sum only entries with `goal: null` for document totals. A null path represents other pages. `coverage` is the observed fraction of the interval. When `comparisonAvailable` is true, `comparableValues` and `previousValues` cover matching complete windows, starting at `comparisonStart` and one period earlier. See [measurement rules and limitations](../README.md#web-analytics).
+
 ### Inspect project observability in the administrator panel
 
 The following read-only endpoints intentionally require the administrator's browser session and reject personal access tokens because application output can contain sensitive data:

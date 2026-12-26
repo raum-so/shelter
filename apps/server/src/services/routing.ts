@@ -6,6 +6,9 @@ import { randomUUID } from "node:crypto";
 import type { AppConfig } from "../config.js";
 import type { Database } from "../lib/database.js";
 import { normalizeHostname } from "../lib/security.js";
+import { analyticsRevision, analyticsRevisionHeader, analyticsRouterRule, analyticsRouters } from "./analytics-proxy.js";
+import { analyticsEligible } from "./analytics-rules.js";
+import { AnalyticsStore } from "./analytics-store.js";
 import { panelHostnames } from "./panel-domains.js";
 import { stableContainerName } from "./runtime-identity.js";
 
@@ -39,6 +42,7 @@ function projectRoutes(database: Database, projectId: string) {
 export function reconcileRouting(config: AppConfig, database: Database): void {
   // The API and worker publish to the same file. Serialize from the first
   // query through rename so a stale snapshot cannot replace a newer route.
+  // Analytics changes may already hold this lock in their mutation transaction.
   if (database.sqlite.inTransaction) return writeRouting(config, database);
   database.sqlite.transaction(writeRouting).immediate(config, database);
 }
@@ -63,6 +67,8 @@ function writeRouting(config: AppConfig, database: Database): void {
     "  routers:"
   ];
   let hasProtectedDomains = false;
+  const analytics = new AnalyticsStore(database);
+  const measuredRouters: string[] = [];
 
   if (panelDomains.length > 0) {
     lines.push(
@@ -106,6 +112,23 @@ function writeRouting(config: AppConfig, database: Database): void {
         );
       } else {
         lines.push(`    ${routerName}:`, `      rule: ${yamlString(host)}`, ...destination);
+      }
+      const settings = redirectHost ? undefined : analytics.settings(domain.id);
+      if (settings?.enabled && analyticsEligible(database, domain)) {
+        // An exact page supersedes the catch-all document rule. The original
+        // host route still handles everything else with the same protections.
+        for (const { name, series } of analyticsRouters(domain.id, settings)) {
+          measuredRouters.push(name);
+          lines.push(
+            `    ${name}:`,
+            `      rule: ${yamlString(`${host} && ${analyticsRouterRule(series)}`)}`,
+            `      priority: ${series.path === null ? 500 : 600}`,
+            ...destination,
+            "      observability:",
+            "        metrics: true",
+            `        accessLogs: ${Boolean(settings.discovery && series.method === "GET")}`
+          );
+        }
       }
       if (domain.password_protection_enabled === 1) {
         hasProtectedDomains = true;
@@ -151,6 +174,17 @@ function writeRouting(config: AppConfig, database: Database): void {
 
   if (supabase.length === 0 && panelDomains.length === 0 && previews.length === 0 && projects.length === 0) {
     lines.push("    noop:", "      rule: \"Host(`never.invalid`)\"", "      entryPoints: [web]", "      service: noop");
+  }
+
+  if (measuredRouters.length) {
+    // ClientIP checks the peer IP directly, independent of forwarded headers.
+    lines.push(
+      "    analytics-scrape:",
+      `      rule: ${yamlString(`ClientIP(\`${config.WORKER_CONTROL_IP}/32\`) && Method(\`GET\`) && Path(\`/metrics\`)`)}`,
+      "      entryPoints: [analytics]",
+      "      middlewares: [analytics-revision]",
+      "      service: prometheus@internal"
+    );
   }
 
   lines.push("  services:");
@@ -228,6 +262,12 @@ function writeRouting(config: AppConfig, database: Database): void {
     "        frameDeny: true"
   );
 
+  if (measuredRouters.length) lines.push(
+    "    analytics-revision:",
+    "      headers:",
+    "        customResponseHeaders:",
+    `          ${analyticsRevisionHeader}: ${yamlString(analyticsRevision(measuredRouters))}`
+  );
   if (supabase.length) lines.push(
     "    supabase-https:", "      redirectScheme:", "        scheme: https", "        permanent: true",
     "    supabase-private:", "      headers:", "        customResponseHeaders:",

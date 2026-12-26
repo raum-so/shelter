@@ -27,6 +27,7 @@ import { registerOpenApiRoutes } from "./routes/openapi.js";
 import { registerGithubRoutes } from "./routes/github.js";
 import { registerProjectRoutes } from "./routes/projects.js";
 import { registerProjectObservabilityRoutes } from "./routes/project-observability.js";
+import { registerAnalyticsRoutes } from "./routes/analytics.js";
 import { registerSettingsRoutes } from "./routes/settings.js";
 import { registerServerMetricsRoutes } from "./routes/server-metrics.js";
 import { registerPullRequestPreviewRoutes } from "./routes/pull-request-previews.js";
@@ -137,6 +138,7 @@ export async function createApp(config: AppConfig, database = new Database(confi
   registerPullRequestPreviewRoutes(app, config, database, cloudflare, github);
   registerProjectObservabilityRoutes(app, config, database);
   registerDeploymentRoutes(app, database, config);
+  registerAnalyticsRoutes(app, config, database);
   registerSupabaseRoutes(app, config, database);
   registerSupabaseStudioRoutes(app, config, database);
   registerSmtpRoutes(app, config, database);

@@ -213,6 +213,31 @@ The worker samples host capacity, managed-container aggregates, and each active 
 
 Runtime output is collected by the worker on that same interval, separately from immutable build/deployment logs. Shelter keeps at most 5,000 runtime lines per project and serves at most 500 lines at a time for the active deployment. Exact configured environment-variable values are redacted before persistence, but applications can still emit derived, encoded, reformatted, or otherwise sensitive data. Treat runtime logs as sensitive administrator data and do not describe the interval-based view as instantaneous streaming.
 
+### Web analytics
+
+Open **Project → Web analytics**, select a public production domain and choose **Set up web analytics**. Collection is off by default. Enable **Discover pages and sources** to populate the page and traffic source lists automatically. Set up to 12 conversion goals separately. Existing domains keep their previous collection settings until you opt in. Use stable public paths without personal information. No script, tracking cookie, browser storage, DNS change or application redeploy is required.
+
+| What to measure | Example rule | How to interpret a hit |
+| --- | --- | --- |
+| Confirmation page | `GET /success` with status `200` | Someone loaded the document. Refreshing or opening it directly also counts. |
+| Form submission | `POST /api/signup` with status `201` | The endpoint returned the chosen status. Select the code your application actually returns. |
+
+Use **Test rule** to try sample paths and status codes locally. During the first day the goals list shows whether a real hit has arrived. Page goals automatically appear in the page list. A qualifying request increments the page count once and the matching goal once. The trend chart groups pages without a dedicated counter under **Other pages**. Discovery lists them individually in a separate report. Exact paths are case-sensitive, accept an optional trailing slash and ignore the query string.
+
+The **Pages** and **Traffic sources** lists use hourly totals, including the current hour, for the selected period. Search for paths or select a referrer or UTM dimension. Referrers show the registered domain, same-domain requests, or direct/unknown traffic when a browser sends no referrer. UTM shares use requests carrying that tag. Discovery starts when enabled and can miss requests during interruptions. Its totals can differ from the chart. The previous-period comparison applies to the counter chart only.
+
+Avoid personal data and secrets in public paths and campaign names. Shelter masks common identifiers and private path segments, groups excess values and ignores arbitrary query fields. Filtering cannot detect every sensitive value. See the [security model](SECURITY.md#web-analytics) before enabling discovery.
+
+Select a goal to see its hits per 100 page requests on that domain. This is a request frequency. Multiple submissions can produce more than 100 hits per 100 page requests. The figure is hidden when there are no measured page requests or the goal was added partway through the measured period.
+
+The worker polls private Traefik counters about every 30 seconds. Select a page or goal to filter the chart. The 24-hour, 7-day and 30-day views include deployment and rollback markers. **Previous period** compares two fully measured, equal periods under unchanged settings, excluding the unfinished minute or hour from both. The normal view includes the partial interval. After an interruption or counter reset, some hits can be lost. Check the last measurement time and coverage before drawing conclusions.
+
+Only successful top-level document requests reaching Traefik with `Sec-Fetch-Dest: document` count as page requests. Marked prefetches, API routes and reserved infrastructure paths are excluded. CDN or browser cache hits, clients without that header and client-only route changes can be missed. Some bots, retries, direct visits and reloads can count. For a single-page app, prefer a POST goal if the confirmation screen never requests a document. Counts describe requests and cannot identify people, reconstruct sessions, attribute a sale or verify payment.
+
+Use the settings button to pause, resume or clear statistics. Enabling domain password protection pauses collection until you remove protection and explicitly resume. You can still clear past statistics while protected. Removing a page folds earlier counts into **Other pages** once no GET goal uses that path. Removing or changing a goal's method, path or response code discards its old goal counts. Renaming a goal keeps them. Clearing statistics retains the rules. Deleting the domain deletes its statistics and rules. The worker prunes minute totals after 48 hours, discovery totals after 30 days and hourly counter totals after 90 days.
+
+For an existing installation, back up persistent state and update the API, worker and Traefik together using the matching Compose file. The SQLite schema change is additive. Keep the existing worker control IP consistent across services and leave ports 9100 and 4318 unpublished. If collection is delayed, check worker health and the installed Compose configuration. To roll back, pause analytics first and restore the previous matching release and routing configuration using the normal recovery procedure. See the [security model](SECURITY.md#web-analytics) and [panel API](docs/API.md#web-analytics-in-the-administrator-panel).
+
 ## Installation
 
 Run the installer from a trusted Shelter checkout on the VPS for a local source

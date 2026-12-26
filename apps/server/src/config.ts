@@ -71,6 +71,8 @@ const ConfigSchema = z.object({
   ),
   TRAEFIK_SERVICE_URL: z.url().default("http://traefik:80"),
   TRUSTED_PROXY_IP: z.ipv4().default("10.253.253.3"),
+  ANALYTICS_RECEIVER: z.enum(["true", "false"]).default("false"),
+  WORKER_CONTROL_IP: z.ipv4().default("10.253.253.5"),
   TRUSTED_CLOUDFLARED_IP: z.ipv4().default("10.253.253.4"),
   DEPLOYMENT_MEMORY: z.string().regex(/^\d+(?:\.\d+)?[bkmgBKMG]?$/).default("1g"),
   DEPLOYMENT_CPUS: z.string().regex(/^\d+(?:\.\d+)?$/).default("1.0"),

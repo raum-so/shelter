@@ -50,6 +50,7 @@ import type {
 import { gitHubRepositoryUrlFromFullName, trustedGitHubRepositoryUrl } from '../utils/github';
 import { SESSION_EXPIRED_EVENT } from '../lib/brand';
 import { localize } from '../i18n';
+import type { AnalyticsConfig, AnalyticsRange, DomainAnalytics } from './analytics';
 
 export class ApiError extends Error {
   status: number;
@@ -336,6 +337,22 @@ export const api = {
     ));
   },
 
+  projectAnalytics(id: string, domainId: string, range: AnalyticsRange, signal?: AbortSignal) {
+    const query = new URLSearchParams({ domainId, range });
+    return request<DomainAnalytics>(`/api/projects/${encodeURIComponent(id)}/analytics?${query}`, { signal });
+  },
+
+  saveAnalytics(id: string, domainId: string, generation: string, config: AnalyticsConfig) {
+    return request<{ ok: true }>(`/api/projects/${encodeURIComponent(id)}/domains/${encodeURIComponent(domainId)}/analytics`, {
+      method: 'PUT', body: JSON.stringify({ generation, config }),
+    });
+  },
+
+  clearAnalytics(id: string, domainId: string, generation: string) {
+    return request<{ ok: true }>(`/api/projects/${encodeURIComponent(id)}/domains/${encodeURIComponent(domainId)}/analytics/data`, {
+      method: 'DELETE', body: JSON.stringify({ generation }),
+    });
+  },
   async projectObservability(id: string, range: ProjectObservabilityRange) {
     return unwrap(await request<ProjectObservabilityResponse | { data: ProjectObservabilityResponse }>(
       `/api/projects/${encodeURIComponent(id)}/observability?range=${encodeURIComponent(range)}`,
