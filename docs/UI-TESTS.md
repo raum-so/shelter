@@ -116,10 +116,10 @@ review without sending a real deployment.
 - Change a mapped variable, pause for review and verify focus stays in the same
   input. An occupied key needs explicit replacement. Stale reviews and
   double-clicks must never publish an app.
-- Compare **Connect only** and **Connect and update**. On a new instance,
-  toggle **Update and test app**. The first screen needs no mail credentials.
-  Check prepared, waiting, publishing, failed and verified states. Verify the
-  success text limits the claim to the current deployment and API reachability.
+- On a new and an existing database, check that **Prepare for the next publication**
+  is selected. Choose **Publish and test now** by touch and keyboard. Confirm
+  that the review names the app and source. Navigate to a different app and
+  check that permission to publish was reset.
 - Simulate two missed observations. Verify a pending recheck, no restart
   prompt and no manual backup until health is known. After a missed backup
   window, verify the next start and the list of apps affected by a manual pause.

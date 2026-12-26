@@ -10,8 +10,8 @@ self-hosting integration, not an exposed `supabase start` development stack.
 
 1. Choose **Add database** on a project. Pick a running database or create a separate instance. For a new instance, Shelter suggests a name, website and matching domain. With one available domain it selects that domain automatically.
 2. Review the affected app, any conflicting variable names and sign-in destinations. Expand the details only to customize the mapping or review an explicit replacement. Email is optional.
-3. For an existing database, choose **Connect only** to stage settings, or **Connect and update** to approve publication and a connection check. When creating an instance, review the **Update and test app** option before submitting.
-4. Follow the connection from preparation to publication and verification. If you chose to stage only, return to **Apps** to authorize the update later. Open Studio separately when you need database tools.
+3. **Prepare for the next publication** saves settings without starting a deployment. **Publish and test now** publishes the displayed source to the named app and checks connectivity. The same choice applies when you create a database. Approve any replacement separately.
+4. Follow the connection from preparation to publication and verification. Return to **Apps** to authorize a staged update later. If an app is already live and only its test is missing, use **Test connection**. A new publication is unnecessary. Open Studio separately when you need database tools.
 
 No manual API key copying is needed for a managed app connection. The app's code still needs to use the configured database variables; connecting an app does not rewrite its features or migrate an unrelated database.
 

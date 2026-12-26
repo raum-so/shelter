@@ -138,7 +138,7 @@ Start with read access to a single project. Ask Codex to identify the repository
 
 ## Add a database
 
-Open your project and choose **Add database**. Choose a running Supabase instance or create a separate one. Review any existing variable names that would change. Connect only to stage the configuration, or approve an app update and a check together. Preview environments stay separate. The [Supabase guide](docs/SUPABASE.md) covers sign-in, redirects, import planning and isolated recovery tests.
+Open your project and choose **Add database**. Choose a running Supabase instance or create a separate one. Review any existing variable names that would change. The default saves settings for the next publication. **Publish and test now** also updates the live app and checks whether it can reach Supabase. If only the test is missing, choose **Test connection** without publishing again. Preview environments stay separate. The [Supabase guide](docs/SUPABASE.md) covers sign-in, redirects, import planning and isolated recovery tests.
 
 ## Host an AI model (experimental)
 

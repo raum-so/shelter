@@ -389,7 +389,8 @@ it("discards pending credential responses when the access panel closes", async (
 it("requires a preview and explicit production opt-in with a preselected app",async()=>{
   const query=client(),submit=vi.fn(),user=userEvent.setup();
   render(wrap(<SupabaseSetup initialProject={{id:"prj_app",name:"Live",website:"https://app.example.com"}} pending={false} onSubmit={submit}/>,query));
-  await user.click(await screen.findByLabelText("Update and test app"));
+  expect((await screen.findByRole("radio", {name:"Prepare for the next publication"})).getAttribute("aria-checked")).toBe("true");
+  await user.click(await screen.findByRole("radio", {name:"Publish and test now"}));
   await user.click(await screen.findByRole("button",{name:"Create and update app"}));
   expect(submit).toHaveBeenCalledWith(expect.objectContaining({connection:expect.objectContaining({publish:true,revision:"a".repeat(64)})}));
   query.clear();
@@ -594,5 +595,31 @@ it("uses the reviewed app key names and requires explicit approval before publis
     projectId: app.id, urlVariable: "VITE_SUPABASE_URL", keyVariable: "VITE_SUPABASE_PUBLISHABLE_KEY",
     replace: false, publish: true, revision: "a".repeat(64),
   }));
+  query.clear();
+});
+
+it("starts in prepare mode for an existing database and requires an explicit switch to publish", async () => {
+  const { query, save } = renderConnections();
+  const user = userEvent.setup();
+  expect((await screen.findByRole("radio", { name:"Prepare for the next publication" })).getAttribute("aria-checked")).toBe("true");
+  expect(screen.queryByRole("button", {name:"Connect and update app"})).toBeNull();
+  await user.click(screen.getByRole("radio", { name:"Publish and test now" }));
+  const publish = screen.getByRole<HTMLButtonElement>("button", {name:"Connect and update app"});
+  await waitFor(() => expect(publish.disabled).toBe(false));
+  expect(save).not.toHaveBeenCalled();
+  await user.click(publish);
+  await waitFor(() => expect(save).toHaveBeenCalledWith("sb_demo", expect.objectContaining({publish:true})));
+  query.clear();
+});
+
+it("can publish from Change connection with an already prepared instance", async () => {
+  const { query, save } = renderConnections({ link: {} });
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Change connection" }));
+  await user.click(await screen.findByRole("radio", { name:"Publish and test now" }));
+  const publish = screen.getByRole<HTMLButtonElement>("button", { name:"Connect and update app" });
+  await waitFor(() => expect(publish.disabled).toBe(false));
+  await user.click(publish);
+  await waitFor(() => expect(save).toHaveBeenCalledWith("sb_demo", expect.objectContaining({ publish:true })));
   query.clear();
 });

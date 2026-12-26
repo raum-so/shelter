@@ -1,3 +1,4 @@
+import { PublicationChoice } from "./SupabaseReview";
 import { WithHelp } from '@/components/Help';
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -97,6 +98,7 @@ export function SupabaseConnections(context: Context) {
   });
   const initialUpdate = context.project ? context.updateInstance : undefined;
   const [updateId, setUpdateId] = useState(initialUpdate && context.project ? context.project.id : "");
+  const [publish, setPublish] = useState(false);
   const [editing, setEditing] = useState(Boolean(initialUpdate || (context.project && context.startOpen))),
     [choice, setSelected] = useState<string | null>(initialUpdate ?? null);
   const [customUrl, setUrlVariable] = useState<string | null>(null),
@@ -135,6 +137,7 @@ export function SupabaseConnections(context: Context) {
   const keyVariable = customKey ?? existing?.keyVariable ?? defaults?.keyVariable ?? "";
   // Never reuse a review for the old database under a newly linked instance's name.
   const changedTarget = !!updateId && existing?.instanceId !== instanceId;
+  const sharedBy = catalog.data?.connections.filter(link => link.projectId !== projectId && link.instanceId === instanceId) ?? [];
   const available =
     !changedTarget &&
     !!selected &&
@@ -235,6 +238,7 @@ export function SupabaseConnections(context: Context) {
   const busy =
     redirect.isPending || connect.isPending || disconnect.isPending || cancel.isPending || check.isPending;
   function select(value: string) {
+    setPublish(false);
     setSelected(value);
     setConsent("");
     connect.reset();
@@ -705,8 +709,7 @@ export function SupabaseConnections(context: Context) {
         <form
           onSubmit={(event) => {
             event.preventDefault();
-            if (existing?.instanceId !== instanceId || existing?.status !== "redeploy_required")
-              submit(false);
+            submit(publish);
           }}
           className={
             context.project && context.startOpen
@@ -776,8 +779,18 @@ export function SupabaseConnections(context: Context) {
                 )}
               </div>
             )}
+            {context.project && !existing && !!options?.length && (
+              <p className="text-sm text-muted-foreground">{t(
+                "A separate database needs additional memory and storage on this server.",
+                "Eine eigene Datenbank benötigt zusätzlichen Arbeitsspeicher und Speicherplatz auf dem Server.")}</p>
+            )}
+            {available && !!sharedBy.length && <p className="text-sm [overflow-wrap:anywhere]">
+              {t("This database already serves", "Diese Datenbank nutzen bereits")} {sharedBy.map(link => link.projectName).join(", ")}.
+              {" "}{t("Apps share data, accounts and maintenance pauses.", "Die Apps teilen sich Daten, Konten und Wartungspausen.")}
+            </p>}
+            {available && <PublicationChoice id={id} publish={publish} onChange={setPublish} disabled={busy} />}
             {available && (
-              <SupabaseReview review={review} consent={consent} onConsent={setConsent} id={id} publish>
+              <SupabaseReview review={review} consent={consent} onConsent={setConsent} id={id} publish={publish}>
                 {!existing && (
                   <FieldGroup className="gap-3 pt-2">
                     <Field>
@@ -819,23 +832,11 @@ export function SupabaseConnections(context: Context) {
           </FieldGroup>
           <div className="flex flex-wrap gap-2">
             {available && (
-              <>
-                <Button
-                  type="button"
-                  onClick={() => submit(true)}
-                  disabled={busy || !reviewed || review.data?.busy}
-                >
-                  {connect.isPending ? <Spinner /> : <Link2 data-icon="inline-start" />}
-                  {existing?.instanceId === instanceId && existing.status === "redeploy_required"
-                    ? t("Update app and test", "Aktualisieren und testen")
-                    : t("Connect and update app", "Verbinden und aktualisieren")}
-                </Button>
-                {!(existing?.instanceId === instanceId && existing.status === "redeploy_required") && (
-                  <Button type="submit" variant="outline" value="prepare" disabled={busy || !reviewed}>
-                    {t("Connect only", "Nur verbinden")}
-                  </Button>
-                )}
-              </>
+              <Button type="submit" disabled={busy || !reviewed || (publish && review.data?.busy)}>
+                {connect.isPending ? <Spinner /> : <Link2 data-icon="inline-start" />}
+                {publish ? t("Connect and update app", "Verbinden und aktualisieren")
+                  : t("Connect only", "Nur verbinden")}
+              </Button>
             )}
             {(!context.project || !context.startOpen) && (
               <Button type="button" variant="ghost" disabled={busy} onClick={() => setEditing(false)}>
