@@ -5,7 +5,9 @@ import { randomBytes } from "node:crypto";
 import { expect, it } from "vitest";
 import { loadConfig } from "../src/config.js";
 import { runCommand } from "../src/lib/command.js";
-import type { SupabaseInstance } from "../src/services/supabase-store.js";
+import { Database } from "../src/lib/database.js";
+import { SupabaseWorker } from "../src/services/supabase-worker.js";
+import { SupabaseStore, type SupabaseInstance } from "../src/services/supabase-store.js";
 import {
   createSupabaseSecrets,
   rotateSupabaseKeys,
@@ -172,6 +174,41 @@ it.runIf(process.env.SHELTER_TEST_SUPABASE_DOCKER === "1")(
       await docker(["pull", nodeImage]);
       const port = await runtime.start(instance, secrets, false);
       expect(port).toBeGreaterThan(0);
+
+      // Replace only the router identity with a private, disposable peer.
+      // All service, health, gateway membership and volume reads hit Docker.
+      const router = (await docker([
+        "run", "--rm", "-d", "--network", names.frontend,
+        "--label", "shelter.control-plane=traefik", nodeImage, "sleep", "180",
+      ])).stdout.trim();
+      if (!/^[a-f0-9]{64}$/.test(router)) throw new Error("Missing test peer");
+      try {
+        const db = new Database(config);
+        try {
+          const store = new SupabaseStore(db);
+          store.create(instance);
+          store.finish(store.claim()!);
+          store.saveDomain(instance.api_hostname, "fixture", "api");
+          store.saveDomain(instance.studio_hostname, "fixture", "studio");
+          store.update(instance.id, { status: "error", error: "SUPABASE_STATUS_UNAVAILABLE" });
+          db.sqlite.prepare("INSERT INTO supabase_rechecks(instance_id,generation,next_at,delay_ms) VALUES(?,?,0,15000)")
+            .run(instance.id, instance.generation);
+          const worker = new SupabaseWorker(config, db, async (command, args, options) => {
+            if (command !== "docker" || (!["inspect", "ls"].includes(args[1]!) &&
+                !(args[0] === "exec" && args[2] === "postgrest" && args[3] === "--ready")))
+              throw new Error("Expected an observation only");
+            return runCommand(command, args.map(arg => arg === "shelter-traefik" ? router : arg), options);
+          });
+          await worker.processNext();
+          expect(store.get(instance.id).status).toBe("running");
+          const routes = fs.readFileSync(config.traefikConfigPath, "utf8");
+          expect(routes.includes(instance.api_hostname) && routes.includes(instance.studio_hostname)).toBe(true);
+        } finally {
+          db.sqlite.close();
+        }
+      } finally {
+        await docker(["rm", "-f", router]);
+      }
       for (const service of [
         "db",
         "auth",

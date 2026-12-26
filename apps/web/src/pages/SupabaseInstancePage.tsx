@@ -55,6 +55,7 @@ import {
 
 export function SupabaseStatus({ instance }: { instance: SupabaseInstance }) {
   const { t } = useI18n();
+  if (instance.recheckAt) return <StatusBadge status="checking" label={t("Rechecking", "Erneute Prüfung")} />;
   const labels = {
     queued: t("Waiting", "Wartet"),
     provisioning: t("Working", "Vorgang läuft"),
@@ -195,7 +196,7 @@ function InstanceWorkspace({ id }: { id: string }) {
         actions={
           <div className="flex flex-wrap items-center gap-3">
             <SupabaseStatus instance={instance} />
-            {instance.status === "running" ? (
+            {instance.recheckAt ? <Spinner /> : instance.status === "running" ? (
               <Button asChild>
                 <Link
                   to={`/studio/${instance.id}/launch`}
@@ -240,7 +241,17 @@ function InstanceWorkspace({ id }: { id: string }) {
           </AlertDescription>
         </Alert>
       )}
-      {instance.error && (
+      {instance.recheckAt ? (
+        <Alert role="status">
+          <AlertTitle>{t("Database status temporarily unknown", "Datenbankstatus vorübergehend unklar")}</AlertTitle>
+          <AlertDescription>
+            {t("Access is paused. Shelter checks the services and storage automatically. No restart is needed.",
+               "Der Zugriff pausiert. Shelter prüft Dienste und Speicher automatisch. Du musst nichts neu starten.")}
+            {" "}{t("Next check from", "Nächste Prüfung ab")}{" "}
+            <time dateTime={instance.recheckAt}>{new Date(instance.recheckAt).toLocaleTimeString(locale)}</time>
+          </AlertDescription>
+        </Alert>
+      ) : instance.error && (
         <Alert variant="destructive">
           <AlertTitle>
             {t(
@@ -287,7 +298,7 @@ function InstanceWorkspace({ id }: { id: string }) {
           </Card>
         </TabsContent>
         <TabsContent value="backups">
-          <SupabaseBackups instance={instance} busy={busy} onAction={ask} />
+          <SupabaseBackups instance={instance} busy={busy || !!instance.recheckAt} onAction={ask} />
         </TabsContent>
         <TabsContent value="settings" className="flex max-w-5xl flex-col gap-6">
           <Card>
@@ -342,7 +353,7 @@ function InstanceWorkspace({ id }: { id: string }) {
                     <h3 className="text-sm font-medium">{t("Instance availability", "Verfügbarkeit der Instanz")}</h3>
                     <p className="text-sm text-muted-foreground">{t("Pausing keeps your data. Connected apps are unavailable until you restart.", "Beim Pausieren bleiben deine Daten erhalten. Verbundene Apps sind bis zum Neustart nicht erreichbar.")}</p>
                   </div>
-                  {instance.status === "running" ? (
+                  {instance.status === "running" || instance.recheckAt ? (
                     <Button variant="outline" disabled={busy} onClick={() => ask("stop")}>{t("Pause instance", "Instanz pausieren")}</Button>
                   ) : (
                     <Button variant="outline" disabled={busy} onClick={() => action.mutate({ action: "start" })}>{t("Start instance", "Instanz starten")}</Button>
@@ -353,21 +364,21 @@ function InstanceWorkspace({ id }: { id: string }) {
                     <h3 className="text-sm font-medium">{t("Studio access", "Studio-Zugang")}</h3>
                     <p className="text-sm text-muted-foreground">{t("Replace the password used for manual Studio sign-in.", "Ersetzt das Passwort für die manuelle Anmeldung im Studio.")}</p>
                   </div>
-                  <Button variant="outline" disabled={busy} onClick={() => ask("rotate")}>{t("Renew Studio password", "Studio-Passwort erneuern")}</Button>
+                  <Button variant="outline" disabled={busy || !!instance.recheckAt} onClick={() => ask("rotate")}>{t("Renew Studio password", "Studio-Passwort erneuern")}</Button>
                 </div>
                 <div className="flex flex-col gap-3 py-5 sm:flex-row sm:items-center sm:justify-between">
                   <div className="flex min-w-0 flex-col gap-1">
                     <h3 className="text-sm font-medium">{t("API keys", "API-Schlüssel")}</h3>
                     <p className="text-sm text-muted-foreground">{t("Existing keys stop working. Connected apps need to be updated.", "Bisherige Schlüssel werden ungültig. Verbundene Apps müssen aktualisiert werden.")}</p>
                   </div>
-                  <Button variant="outline" disabled={busy} onClick={() => ask("rotate-keys")}>{t("Renew API keys", "API-Schlüssel erneuern")}</Button>
+                  <Button variant="outline" disabled={busy || !!instance.recheckAt} onClick={() => ask("rotate-keys")}>{t("Renew API keys", "API-Schlüssel erneuern")}</Button>
                 </div>
                 <div className="flex flex-col gap-3 pt-5 sm:flex-row sm:items-center sm:justify-between">
                   <div className="flex min-w-0 flex-col gap-1">
                     <h3 className="text-sm font-medium">{t("Archive instance", "Instanz archivieren")}</h3>
                     <p className="text-sm text-muted-foreground">{t("Stop this instance and disconnect its apps. Data and backups are retained.", "Stoppt die Instanz und trennt ihre Apps. Daten und Backups bleiben erhalten.")}</p>
                   </div>
-                  <Button variant="destructive" disabled={busy || instance.status === "archived"} onClick={() => ask("archive")}>{t("Archive instance", "Instanz archivieren")}</Button>
+                  <Button variant="destructive" disabled={busy || !!instance.recheckAt || instance.status === "archived"} onClick={() => ask("archive")}>{t("Archive instance", "Instanz archivieren")}</Button>
                 </div>
               </div>
               <p className="mt-6 text-xs text-muted-foreground">{instance.version}</p>

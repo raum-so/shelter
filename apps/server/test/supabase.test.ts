@@ -14,6 +14,7 @@ import { SupabaseWorker } from "../src/services/supabase-worker.js";
 import { SUPABASE_VOLUMES, SupabaseRuntime, SupabaseServiceError, type SupabaseCommand } from "../src/services/supabase-runtime.js";
 import { CommandTimeoutError } from "../src/lib/command.js";
 import { SupabaseStore } from "../src/services/supabase-store.js";
+import { reconcileRouting } from "../src/services/routing.js";
 import {
   decryptSupabaseBackup,
   encryptSupabaseBackup,
@@ -861,6 +862,101 @@ describe("Supabase startup and observation gaps", () => {
     await vi.advanceTimersByTimeAsync(15500);
     await worker.reconcile();
     expect(store.get(id)).toMatchObject({status:"error",error:"SUPABASE_STATUS_UNAVAILABLE"});
+  });
+  it.each(["healthy", "different generation", "missing volume", "stopped", "unhealthy", "missing domain", "busy", "delayed"] as const)(
+    "only restores a suspended route after a fresh check, even after worker restart (%s)", async (outcome) => {
+      const { config, db, ...rest } = await fixture();
+      const id = await connectionInstance({ config, db, ...rest });
+      const store = new SupabaseStore(db);
+      const instance = store.get(id);
+      store.saveDomain(instance.api_hostname, "zone", "api");
+      store.saveDomain(instance.studio_hostname, "zone", "studio");
+      reconcileRouting(config, db);
+      const routes = () => fs.readFileSync(config.traefikConfigPath, "utf8");
+      const unavailable = new SupabaseServiceError("SUPABASE_STATUS_UNAVAILABLE");
+      const inspect = vi.spyOn(SupabaseRuntime.prototype, "inspect")
+        .mockRejectedValueOnce(unavailable).mockRejectedValueOnce(unavailable)
+        .mockResolvedValue({
+          ...state(outcome === "unhealthy" ? "unhealthy" : "healthy"),
+          Config: { Image: "fixture", Labels: {
+            "shelter.generation": outcome === "different generation" ? "other" : instance.generation,
+          } },
+        });
+      const storage = vi.spyOn(SupabaseRuntime.prototype, "checkDataVolumes").mockResolvedValue(new Set(["db"]));
+      if (outcome === "missing volume") storage.mockRejectedValue(new SupabaseServiceError("SUPABASE_DATA_MISSING"));
+      vi.spyOn(SupabaseRuntime.prototype, "connectRouter").mockResolvedValue();
+      const command: SupabaseCommand = async () => { throw new Error("Unexpected Docker change"); };
+      const worker = new SupabaseWorker(config, db, command);
+      vi.useFakeTimers();
+      await worker.processNext();
+      expect(routes()).toContain(instance.api_hostname);
+      await vi.advanceTimersByTimeAsync(16_000);
+      await worker.processNext();
+      expect(routes()).not.toContain(instance.api_hostname);
+      expect(store.get(id).status).toBe("error");
+      expect(() => store.enqueue(id, "backup")).toThrow();
+      expect(() => store.enqueue(id, "start")).toThrow();
+      if (outcome === "stopped") store.update(id, { status: "stopped" });
+      if (outcome === "missing domain") db.sqlite.prepare("UPDATE supabase_domains SET record_id=NULL WHERE instance_id=?").run(id);
+      if (outcome === "busy") storage.mockImplementationOnce(async () => {
+        store.enqueue(id, "stop");
+        return new Set();
+      });
+      if (outcome === "delayed") inspect.mockRejectedValueOnce(unavailable);
+      const restarted = new SupabaseWorker(config, db, command);
+      await vi.advanceTimersByTimeAsync(31_000);
+      await restarted.processNext();
+      expect(routes().includes(instance.api_hostname)).toBe(outcome === "healthy");
+      expect(routes().includes(instance.studio_hostname)).toBe(outcome === "healthy");
+      expect(store.get(id).status).toBe(outcome === "healthy" ? "running" : outcome === "stopped" ? "stopped" : "error");
+      if (outcome === "missing volume") expect(store.get(id).error).toBe("SUPABASE_DATA_MISSING");
+      if (outcome === "stopped") expect(inspect).toHaveBeenCalledTimes(2);
+      if (outcome === "delayed") {
+        expect(store.recheck(store.get(id))?.delay_ms).toBe(30_000);
+        await vi.advanceTimersByTimeAsync(16_000);
+        await restarted.processNext();
+        expect(inspect).toHaveBeenCalledTimes(3);
+        await vi.advanceTimersByTimeAsync(16_000);
+        await restarted.processNext();
+        expect(routes()).toContain(instance.api_hostname);
+      }
+      if (outcome !== "busy") expect(store.recheck(store.get(id))).toBeUndefined();
+    },
+  );
+  it.each(["valid", "gateway detached", "router stopped", "foreign network", "wrong purpose", "router detached"])(
+    "verifies the existing gateway and router without changing their network (%s)", async scenario => {
+      const ctx = await fixture();
+      const id = await connectionInstance(ctx);
+      const instance = new SupabaseStore(ctx.db).get(id);
+      const reads: string[] = [];
+      const runtime = new SupabaseRuntime(ctx.config, async (_command, args) => {
+        reads.push(args.slice(0, 2).join(" "));
+        const result = args[0] === "container" ? {
+          Id: "router", Config: {Labels: {"shelter.control-plane": "traefik"}},
+          State: {Running: scenario !== "router stopped", Status: "running"},
+        } : {
+          Labels: { "shelter.supabase": scenario === "foreign network" ? "another" : id,
+            "shelter.purpose": scenario === "wrong purpose" ? "supabase-backend" : "supabase-frontend" },
+          Containers: { router: scenario !== "router detached", gateway: scenario !== "gateway detached" },
+        };
+        return { stdout: JSON.stringify([result]), stderr: "", exitCode: 0 };
+      });
+      const result = runtime.connectRouter(instance, "gateway");
+      if (scenario === "valid") await expect(result).resolves.toBeUndefined();
+      else await expect(result).rejects.toThrow();
+      expect(reads).toEqual(["container inspect", "network inspect"]);
+    },
+  );
+  it("never revives a failed start with the same observation error", async () => {
+    const ctx = await fixture();
+    const id = await connectionInstance(ctx);
+    const store = new SupabaseStore(ctx.db);
+    store.update(id, {status:"error", error:"SUPABASE_STATUS_UNAVAILABLE"});
+    const inspect = vi.spyOn(SupabaseRuntime.prototype, "inspect");
+    const worker = new SupabaseWorker(ctx.config, ctx.db, async () => { throw new Error("offline"); });
+    await worker.processNext();
+    expect(inspect).not.toHaveBeenCalled();
+    expect(store.get(id).status).toBe("error");
   });
   it("fails closed on a missing or unowned component without exposing the diagnostic",async()=>{
     const ctx=await fixture();

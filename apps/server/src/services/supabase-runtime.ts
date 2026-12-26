@@ -1225,7 +1225,7 @@ export class SupabaseRuntime {
     }
     throw new SupabaseServiceError("SUPABASE_START_TIMEOUT");
   }
-  async connectRouter(instance: SupabaseInstance) {
+  async connectRouter(instance: SupabaseInstance, verifyGateway?: string) {
     const names = supabaseNames(instance);
     const result = await this.docker(
       ["container", "inspect", "shelter-traefik"],
@@ -1236,10 +1236,21 @@ export class SupabaseRuntime {
     if (router?.Config.Labels["shelter.control-plane"] !== "traefik")
       throw new Error("Shelter router ownership mismatch");
     const network = await this.docker(["network", "inspect", names.frontend]);
-    const attached =
-      (
-        JSON.parse(network.stdout) as { Containers: Record<string, unknown> }[]
-      )[0]?.Containers ?? {};
+    const frontend = (JSON.parse(network.stdout) as {
+      Labels?: Record<string, string>; Containers?: Record<string, unknown>;
+    }[])[0];
+    const attached = frontend?.Containers ?? {};
+    if (verifyGateway !== undefined) {
+      // A monitoring retry is strictly observational. Never attach a new
+      // network or repair ownership as a side effect of making a route live.
+      if (frontend?.Labels?.["shelter.supabase"] !== instance.id ||
+          frontend.Labels["shelter.purpose"] !== "supabase-frontend" ||
+          !attached[verifyGateway] || !attached[router.Id] || !router.State.Running ||
+          router.State.Status === "restarting" ||
+          (router.State.Health && router.State.Health.Status !== "healthy"))
+        throw new Error("Cannot verify the active Supabase route");
+      return;
+    }
     if (!attached[router.Id])
       await this.docker(["network", "connect", names.frontend, router.Id]);
   }

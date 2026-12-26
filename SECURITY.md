@@ -337,6 +337,12 @@ The worker checks the exact active version and refuses a superseded delivery
 or a changed job. An independent agent check has its own narrower permission
 requirements. A successful probe is evidence of reachability only.
 
+After repeated inconclusive runtime observations the worker suspends access.
+The persisted recheck is tied to that generation. Reopening uses read-only
+observations of existing services, data volumes, gateway, router and recorded
+domain ownership. This path cannot provision a replacement, recover a failed
+start or override an intervening operation.
+
 Supabase instances use a pinned nine-service template with an optional tenth
 container for Edge Functions. Only the worker
 controls Docker. Each instance has separate backend and ingress networks;

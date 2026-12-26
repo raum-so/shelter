@@ -11,7 +11,8 @@ export function supabaseMemoryBudget(reservedInstances: number) {
 
 export function runningSupabaseCount(db: Database, exceptId?: string) {
   return db.sqlite.prepare(
-    "SELECT COUNT(*) FROM supabase_instances WHERE status IN ('running','provisioning') AND id<>?"
+    `SELECT COUNT(*) FROM supabase_instances WHERE id<>? AND
+      (status IN ('running','provisioning') OR id IN (SELECT instance_id FROM supabase_rechecks))`
   ).pluck().get(exceptId ?? "") as number;
 }
 

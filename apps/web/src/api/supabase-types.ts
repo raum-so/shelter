@@ -1,4 +1,5 @@
 export interface SupabaseInstance {
+  recheckAt?: string | null;
   maintenance?: {pauseSeconds:number;samples:number} | null;
   id: string;
   name: string;

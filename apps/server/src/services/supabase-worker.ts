@@ -682,36 +682,71 @@ export class SupabaseWorker {
       fs.rmSync(temporary, { force: true });
     }
   }
+  private async observe(instance: SupabaseInstance, recovering: boolean) {
+    if (recovering) await this.runtime.checkDataVolumes(instance, true);
+    let gateway: string | undefined;
+    for (const service of supabaseServices(instance)) {
+      const container = await this.runtime.inspect(instance, service);
+      if (!container?.State.Running || container.State.Health?.Status === "unhealthy")
+        throw new Error("Unhealthy service");
+      if (recovering) {
+        if (container.Config.Labels["shelter.generation"] !== instance.generation)
+          throw new Error("Supabase generation mismatch");
+        if (container.State.Status === "restarting" ||
+            (container.State.Health && container.State.Health.Status !== "healthy"))
+          throw new SupabaseServiceError("SUPABASE_STATUS_UNAVAILABLE");
+        if (service === "api-gw") gateway = container.Id;
+      }
+    }
+    if (recovering && !gateway) throw new Error("Missing Supabase gateway");
+    await this.runtime.connectRouter(instance, gateway);
+  }
+
   private async reconcile() {
     if (Date.now() - this.lastReconcile < 15_000) return;
     this.lastReconcile = Date.now();
-    for (const instance of this.store
-      .list()
-      .filter((i) => i.status === "running")) {
+    for (const instance of this.store.list()) {
+      if (instance.status !== "running") this.missingSamples.delete(instance.id);
+      // Only a monitoring outage can schedule recovery. Never retry a failed
+      // start, user stop, restore or other operation just because its code matches.
+      const retry = this.store.recheck(instance);
+      if (retry ? retry.next_at > Date.now() : instance.status !== "running") continue;
+      if (this.store.hasActiveJob(instance.id)) continue;
+      let failure: string | null = null;
       try {
-        for (const service of supabaseServices(instance)) {
-          const state = (await this.runtime.inspect(instance, service))?.State;
-          if (!state?.Running || state.Health?.Status === "unhealthy")
-            throw new Error("Unhealthy service");
-        }
-        await this.runtime.connectRouter(instance);
+        await this.observe(instance, !!retry);
         this.missingSamples.delete(instance.id);
+        if (!retry) continue;
       } catch (error) {
-        // One missed observation cannot establish an outage. A missing,
-        // unhealthy or unowned container still fails closed immediately.
         const missing = error instanceof CommandTimeoutError ||
           (error instanceof SupabaseServiceError && error.code === "SUPABASE_STATUS_UNAVAILABLE");
-        if (missing && this.missingSamples.get(instance.id) !== instance.generation) {
-          this.missingSamples.set(instance.id, instance.generation);
+        const sample = instance.generation + ":" + instance.updated_at;
+        if (!retry && missing && this.missingSamples.get(instance.id) !== sample) {
+          this.missingSamples.set(instance.id, sample);
           continue;
         }
         this.missingSamples.delete(instance.id);
-        this.store.update(instance.id, {
-          status: "error",
-          error: missing ? "SUPABASE_STATUS_UNAVAILABLE" : "SERVICE_START_FAILED",
-        });
-        reconcileRouting(this.config, this.database);
+        failure = missing ? "SUPABASE_STATUS_UNAVAILABLE"
+          : error instanceof SupabaseServiceError ? error.code : "SERVICE_START_FAILED";
       }
+      this.database.sqlite.transaction(() => {
+        const current = this.store.get(instance.id);
+        if (current.status !== instance.status || current.generation !== instance.generation ||
+            current.updated_at !== instance.updated_at || this.store.hasActiveJob(instance.id) ||
+            this.store.recheck(current)?.next_at !== retry?.next_at) return;
+        if (retry && !this.store.ownsDomains(current)) failure = "SERVICE_START_FAILED";
+        this.store.update(instance.id, { status: failure ? "error" : "running", error: failure });
+        if (!retry) this.database.sqlite.prepare(
+          "DELETE FROM supabase_connection_checks WHERE instance_id=?",
+        ).run(instance.id);
+        if (failure === "SUPABASE_STATUS_UNAVAILABLE") {
+          const delay = retry ? Math.min(120_000, retry.delay_ms * 2) : 15_000;
+          this.database.sqlite.prepare(
+            "INSERT INTO supabase_rechecks(instance_id,generation,next_at,delay_ms) VALUES(?,?,?,?)",
+          ).run(instance.id, instance.generation, Date.now() + delay, delay);
+        }
+        if (!retry || !failure) reconcileRouting(this.config, this.database);
+      }).immediate();
     }
     this.lastReconcile = Date.now();
   }

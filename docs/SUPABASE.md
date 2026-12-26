@@ -513,8 +513,19 @@ stale measurements are labelled as such. The worker repeats its authoritative
 capacity checks when provisioning. A setup preview cannot reserve future free
 memory, hostnames or subnets. The worker reuses an exact cached image digest
 when available. It waits for the required services to become healthy within a
-bounded startup period. When Docker stops answering, check the worker and the
-original job before trying again. Reuse an existing instance for a retry.
+bounded startup period. For a failed start, check the worker and original job
+before retrying on the same instance.
+
+For an already running database, a single missed observation leaves routes
+intact. Two consecutive inconclusive observations suspend both routes. The
+worker keeps the memory reservation and schedules an automatic check, starting
+after 15 seconds and doubling the delay up to two minutes. These are minimum
+delays. The check survives worker restarts and never starts containers, connects
+networks or creates volumes. Reopening requires the original generation, healthy
+owned services, verified data volumes, gateway and router on the owned network
+and both recorded domain mappings. An explicit stop takes precedence. Confirmed
+faults and failed starts require operator attention. Test app reachability again
+after recovery.
 
 The overview separates instance health, app connection, outgoing email and data
 protection. A running instance is not presented as fully backed up. Backup time,
