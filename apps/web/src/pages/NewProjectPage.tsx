@@ -1,3 +1,4 @@
+import { WorkspaceIcon } from '@/components/WorkspaceIcon';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AnimatePresence, motion } from 'motion/react';
 import {
@@ -13,7 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import { api } from '../api/client';
 import { NavigationGuard } from '../components/NavigationGuard';
@@ -188,7 +189,8 @@ export function NewProjectPage() {
   const projectNameManuallyEdited = useRef(false);
   const manuallyEditedBuildFields = useRef(new Set<DetectableBuildConfigField>());
   const analysisRequests = useRef(new AnalysisRequestCoordinator());
-  const [sourceMode, setSourceMode] = useState<SourceMode>('git');
+  const [params] = useSearchParams();
+  const [sourceMode, setSourceMode] = useState<SourceMode>(() => params.get('source') === 'upload' ? 'upload' : 'git');
   const [gitSourceMode, setGitSourceMode] = useState<GitSourceMode>('github');
   const [uploadKind, setUploadKind] = useState<UploadKind>('files');
   const [config, setConfig] = useState<BuildConfig>(initialConfig);
@@ -680,7 +682,7 @@ export function NewProjectPage() {
       branch: sourceMode !== 'git'
         ? undefined
         : !trimmedBranch
-          ? t('Enter the branch to deploy.', 'Gib den Branch an, der deployed werden soll.')
+          ? t('Enter the branch to deploy.', 'Gib den Branch an, den du veröffentlichen möchtest.')
           : trimmedBranch.length > MAX_BRANCH_LENGTH
             ? t('The branch may contain at most {count} characters.', 'Der Branch darf höchstens {count} Zeichen lang sein.', { count: MAX_BRANCH_LENGTH })
             : undefined,
@@ -869,7 +871,7 @@ export function NewProjectPage() {
   }
 
   return (
-    <div className="flex min-w-0 flex-col gap-6 pb-28 xl:pb-0">
+    <div className="flex min-w-0 flex-col gap-6 lg:pb-28 xl:pb-0">
       <NavigationGuard
         when={navigationProtected}
         locked={createProject.isPending}
@@ -880,9 +882,10 @@ export function NewProjectPage() {
       />
 
       <PageIntro
+        mark={<WorkspaceIcon name="launch" className="size-11 sm:size-13" />}
         eyebrow={createProject.isPending ? t('New project', 'Neues Projekt') : <Link to="/projects" className="inline-flex items-center gap-1.5 hover:text-foreground"><ArrowLeft className="size-3.5" aria-hidden="true" />{t('Back to project list', 'Zur Projektliste')}</Link>}
         title={t('Create project', 'Projekt anlegen')}
-        description={t('Choose a source, name the project, and start the first build.', 'Quelle auswählen, Projekt benennen und den ersten Build starten.')}
+        description={t('Choose where your files are, then give your project a name.', 'Wähle aus, wo deine Dateien liegen, und gib deinem Projekt einen Namen.')}
       />
 
       {createProject.isError && (
@@ -1071,7 +1074,7 @@ export function NewProjectPage() {
 
                           <div className="flex items-center justify-between gap-4 rounded-lg border bg-muted/20 p-4">
                             <div className="min-w-0">
-                              <Label htmlFor="new-project-auto-deploy" className="font-medium">{t('Automatically deploy GitHub pushes', 'Bei GitHub-Push automatisch deployen')}</Label>
+                              <Label htmlFor="new-project-auto-deploy" className="font-medium">{t('Automatically deploy GitHub pushes', 'Bei Änderungen auf GitHub veröffentlichen')}</Label>
                               <p id="new-project-auto-deploy-description" className="mt-1 text-xs leading-5 text-muted-foreground">
                                 {autoDeploy
                                   ? <>{t('Every new push to', 'Jeder neue Push auf')} <span className="font-mono text-foreground">{branch || t('the selected branch', 'den gewählten Branch')}</span> {t('starts a deployment.', 'startet ein Deployment.')}</>
@@ -1547,7 +1550,7 @@ export function NewProjectPage() {
           </Card>
         </aside>
 
-        <div className="fixed right-0 bottom-0 left-0 z-40 border-t bg-background/95 shadow-lg backdrop-blur supports-[backdrop-filter]:bg-background/85 lg:left-60 xl:hidden">
+        <div data-mobile-actions="" className="right-0 bottom-0 left-0 z-40 border-t bg-background/95 shadow-lg backdrop-blur supports-[backdrop-filter]:bg-background/85 lg:left-60 xl:hidden">
           <div className="mx-auto flex min-h-18 w-full max-w-[88rem] items-center justify-between gap-3 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6 lg:px-8">
             <div className="min-w-0" aria-live="polite">
               <strong className="block truncate text-sm font-medium">{actionStatus}</strong>

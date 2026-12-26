@@ -1,3 +1,6 @@
+import { SectionTabs } from '@/components/SectionTabs';
+import { ProjectPin } from '@/components/ProjectPin';
+import { ProjectMark } from '@/components/ProjectMark';
 import { ProjectModel } from "@/components/services/ProjectModel";
 import { useModels } from "@/components/services/ModelList";
 import { ProjectDatabase } from "@/components/services/ProjectDatabase";
@@ -83,7 +86,7 @@ import {
 import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
 import { RadioGroup, RadioGroupItem } from '../components/ui/radio-group';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs';
+import { Tabs, TabsContent } from '../components/ui/tabs';
 import type { Domain, EnvironmentVariable, Project } from '../types';
 import { formatDate, formatDuration, formatRelative } from '../utils/format';
 import {
@@ -447,7 +450,7 @@ function ProjectWorkspace({ id }: { id: string }) {
       toast.success(t('Deployment queued', 'Deployment eingereiht'), {
         description: project?.sourceType === 'git'
           ? t('The current state of “{branch}” is fetched fresh from the repository.', 'Der aktuelle Stand von „{branch}“ wird frisch aus dem Repository geladen.', { branch: manualDeployBranch })
-          : t('The build starts as soon as the worker is available.', 'Der Build startet, sobald der Worker frei ist.'),
+          : t('The build starts as soon as the build service is available.', 'Der Build startet, sobald der Build-Dienst frei ist.'),
       });
       navigate(`/projects/${id}/deployments/${queued.id}`);
     },
@@ -758,11 +761,11 @@ function ProjectWorkspace({ id }: { id: string }) {
   const tabs: Array<{ id: ProjectTab; label: string; count?: number }> = [
     { id: 'overview', label: t('Overview', 'Übersicht') },
     ...(!fileStorage ? [{ id: 'analytics' as const, label: t('Web analytics', 'Webanalyse') }] : []),
-    { id: 'observability', label: 'Observability' },
+    { id: 'observability', label: t('Health & logs', 'Status & Logs') },
     { id: 'deployments', label: fileStorage ? t('Versions', 'Versionen') : 'Deployments', count: deployments.length },
-    ...(!fileStorage && project.sourceType === 'git' ? [{ id: 'previews' as const, label: t('Previews', 'Previews') }] : []),
+    ...(!fileStorage && project.sourceType === 'git' ? [{ id: 'previews' as const, label: t('Previews', 'Vorschauen') }] : []),
     { id: 'domains', label: 'Domains', count: project.domains?.length ?? 0 },
-    { id: 'environment', label: t('Environment', 'Umgebung'), count: project.environmentKeys?.length ?? 0 },
+    { id: 'environment', label: t('Variables', 'Variablen'), count: project.environmentKeys?.length ?? 0 },
     { id: 'settings', label: t('Settings', 'Einstellungen') },
   ];
   return (
@@ -782,8 +785,10 @@ function ProjectWorkspace({ id }: { id: string }) {
       />
 
       <PageIntro
+        mark={<ProjectMark id={project.id} className="size-11 rounded-2xl sm:size-13" />}
         eyebrow={<Link to="/projects" className="inline-flex items-center gap-1.5 hover:text-foreground"><ArrowLeft className="size-3.5" aria-hidden="true" />{t('All projects', 'Alle Projekte')}</Link>}
         title={project.name}
+        besideTitle={<><StatusBadge status={project.status} /><ProjectPin project={project} /></>}
         description={project.sourceType === 'git' ? (
           <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
             <span className="truncate" title={project.github?.fullName ?? displayRepository(project.repositoryUrl)}>
@@ -803,7 +808,6 @@ function ProjectWorkspace({ id }: { id: string }) {
           : t('Directly uploaded project', 'Direkt hochgeladenes Projekt')}
         actions={
           <>
-            <StatusBadge status={project.status} />
             {primaryUrl && !deletionFailed && (
               <Button asChild variant="outline">
                 <a href={primaryUrl} target="_blank" rel="noreferrer">{fileStorage ? t('Open storage', 'Ablage öffnen') : t('Visit', 'Öffnen')} <ExternalLink data-icon="inline-end" /></a>
@@ -820,10 +824,10 @@ function ProjectWorkspace({ id }: { id: string }) {
                 onClick={() => deploy.mutate(undefined)}
                 loading={deploy.isPending}
                 disabled={deploymentActive || deletionFailed}
-                aria-label={t('Deploy latest from branch {branch}', 'Deployen · Aktueller Stand von Branch {branch}', { branch: manualDeployBranch })}
+                aria-label={t('Deploy latest from branch {branch}', 'Veröffentlichen · Aktueller Stand von Branch {branch}', { branch: manualDeployBranch })}
                 title={t(`Fetches the latest commit from “${manualDeployBranch}” and starts a deployment`, `Lädt den neuesten Commit von „${manualDeployBranch}“ und startet ein Deployment`)}
               >
-                {!deploy.isPending && <Rocket />} {t('Deploy latest', 'Deployen')}
+                {!deploy.isPending && <Rocket />} {t('Deploy latest', 'Veröffentlichen')}
               </Button>
             ) : null}
           </>
@@ -839,7 +843,7 @@ function ProjectWorkspace({ id }: { id: string }) {
       {project.sourceType === 'git' && deploy.isError && (
         <Alert variant="destructive">
           <AlertTriangle />
-          <AlertTitle>{t(`Could not deploy “${manualDeployBranch}”`, `„${manualDeployBranch}“ konnte nicht deployed werden`)}</AlertTitle>
+          <AlertTitle>{t(`Could not deploy “${manualDeployBranch}”`, `„${manualDeployBranch}“ konnte nicht veröffentlicht werden`)}</AlertTitle>
           <AlertDescription>{deploy.error instanceof Error ? deploy.error.message : t('Please try again.', 'Bitte versuche es erneut.')}</AlertDescription>
           <Button
             variant="outline"
@@ -871,16 +875,8 @@ function ProjectWorkspace({ id }: { id: string }) {
       )}
 
       <Tabs id="project-tabs" value={activeTab} onValueChange={(value) => setActiveTab(value as ProjectTab)} className="min-w-0 scroll-mt-20 gap-6">
-        <TabsList variant="line" aria-label={t('Project sections', 'Projektbereiche')}>
-          {tabs.map((tab) => (
-            <TabsTrigger key={tab.id} value={tab.id}>
-              {tab.label}
-              {tab.count !== undefined && tab.count > 0 && (
-                <Badge variant="secondary" className="h-5 min-w-5 px-1.5 text-[0.65rem]">{tab.count}</Badge>
-              )}
-            </TabsTrigger>
-          ))}
-        </TabsList>
+        <SectionTabs label={t('Project sections', 'Projektbereiche')} items={tabs}
+          selected={activeTab} onSelect={setActiveTab} />
 
         <TabsContent value="overview" className="grid min-w-0 gap-5">
           <motion.div className="grid min-w-0 gap-5" initial={{ opacity: 0, y: 5 }} animate={{ opacity: 1, y: 0 }}>
@@ -913,7 +909,7 @@ function ProjectWorkspace({ id }: { id: string }) {
                   <Button asChild size="sm" className="col-start-2 mt-2 w-fit"><Link to={`/projects/${project.id}/upload`}>{t('Upload version', 'Version hochladen')}</Link></Button>
                 ) : (
                   <Button size="sm" className="col-start-2 mt-2 w-fit" onClick={() => deploy.mutate(undefined)} loading={deploy.isPending} disabled={deploymentActive}>
-                    {!deploy.isPending && <Rocket />} {t('Deploy latest', 'Deployen')}
+                    {!deploy.isPending && <Rocket />} {t('Deploy latest', 'Veröffentlichen')}
                   </Button>
                 )}
               </Alert>
@@ -1124,7 +1120,7 @@ function ProjectWorkspace({ id }: { id: string }) {
                         <Button asChild><Link to={`/projects/${project.id}/upload`}>{t('Upload version', 'Version hochladen')}</Link></Button>
                       ) : project.sourceType === 'git' ? (
                         <Button onClick={() => deploy.mutate(undefined)} loading={deploy.isPending} disabled={deploymentActive || deletionFailed}>
-                          {!deploy.isPending && <Rocket />} {t('Deploy latest', 'Deployen')}
+                          {!deploy.isPending && <Rocket />} {t('Deploy latest', 'Veröffentlichen')}
                         </Button>
                       ) : null}
                     </EmptyContent>

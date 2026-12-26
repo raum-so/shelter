@@ -58,8 +58,8 @@ Most deployment platforms trade ownership for convenience. Traditional self-host
 - **Safe activation:** a disposable, resource-bounded helper probes each candidate on its project-only network before Traefik receives the new route.
 - **Cloudflare integration:** OAuth, tunnels, zones, DNS, hostname availability, and multiple project domains in one place. [External customer domains](docs/EXTERNAL-DOMAINS.md) connect through Cloudflare for SaaS with ownership verification and automatic HTTPS. Use CNAME for subdomains and ALIAS or CNAME flattening for root domains. Shared applications and dedicated customer projects are both supported.
 - **Instant context:** successful website deployments receive an automatic screenshot preview in the project overview.
-- **Dashboard** shows recent deployments and the last hour of CPU, memory and disk usage. Select a metric to filter projects. A failed build can appear under **Needs attention** while an older deployment remains in production.
-- **Quick search** opens with **⌘ K** on macOS, **Ctrl K** elsewhere, or the search button on mobile. Search by project, domain, repository or page. Use the arrow keys to select, Enter to open and Escape to dismiss. Matching a domain opens its project inside Shelter.
+- **Home** shows live projects, work in progress, recent deployments and any projects needing attention. Pin a project from its folder, list row or detail page. The account menu lets you set or remove a personal display name. Expand **Server & connections** for system details.
+- **Quick search** opens with **⌘ K** on macOS, **Ctrl K** elsewhere, or the search button on mobile. Search by project, domain, repository or page. Try **Codex**, **MCP**, **Supabase** or **Hugging Face**. Use the arrow keys to select, Enter to open and Escape to dismiss. Matching a domain opens its project inside Shelter.
 - **Operations** include paged deployment logs, rollbacks, project deletion, encrypted variables, resource limits and per-project runtime observability. Inspect server and project history with a pointer, touch or the arrow keys.
 - **[Web analytics](#web-analytics)** counts page requests and conversion goals on your VPS. Set up a success page or form endpoint in the panel without adding website code.
 - **Managed Supabase:** add a database from your app, review variable conflicts and publish with a connection check. Each instance has separate API and protected Studio hostnames, persistent data, and encrypted cold backups. See [Supabase operations](docs/SUPABASE.md) for capacity requirements and supported features.
@@ -114,7 +114,7 @@ through Cloudflare, the panel domain, Cloudflare Access, optional GitHub and
 your first deployment. Progress is derived from the saved configuration and
 running projects, so it survives browser changes and interrupted setup.
 See the [setup guide screenshot](docs/images/setup-guide-light.png), captured
-with a disposable local account and no provider connections.
+with a disposable local account and simulated provider data.
 
 A Cloudflare account with an active zone is required for publishing, not for
 the local installation. GitHub is optional: uploads and public Git URLs work too.

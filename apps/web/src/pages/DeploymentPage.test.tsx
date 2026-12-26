@@ -102,7 +102,7 @@ describe('DeploymentPage cancellation safety', () => {
     expect(requestedButton).toContain('disabled=""');
     expect(requestedButton).toContain('Der Abbruch wurde bereits angefordert.');
     expect(html).toContain('Abbruch angefordert');
-    expect(html).toContain('Der Worker stoppt am nächsten sicheren Kontrollpunkt.');
+    expect(html).toContain('Shelter stoppt diese Veröffentlichung, sobald das sicher möglich ist.');
     expect(html).toContain(expected);
   });
 

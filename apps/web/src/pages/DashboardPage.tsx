@@ -4,11 +4,9 @@ import {
   ArrowUpRight,
   Box,
   CloudCog,
-  Files,
   GitBranch,
   LayoutGrid,
   List,
-  LoaderCircle,
   Plus,
   RefreshCw,
   Search,
@@ -21,14 +19,15 @@ import { useQuery } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { NativeSelect } from '@/components/ui/native-select';
+import { WorkspaceIcon } from '@/components/WorkspaceIcon';
+import { ProjectFolder } from '@/components/ProjectFolder';
+import { ProjectPin } from '@/components/ProjectPin';
 import { ProjectMark } from '@/components/ProjectMark';
 import { projectDomain, matchesProjectFilter, matchesProjectQuery, projectFilters } from '@/utils/project-list';
 import {
   Card,
   CardContent,
-  CardDescription,
   CardHeader,
-  CardTitle,
 } from '@/components/ui/card';
 import {
   Empty,
@@ -80,8 +79,8 @@ function ProjectRow({ project }: { project: Project }) {
   const projectUrl = `/projects/${project.id}`;
 
   return (
-    <li className="grid min-w-0 grid-cols-2 gap-3 px-4 py-4 transition-colors hover:bg-muted/50 sm:px-6 md:grid-cols-[minmax(0,1.35fr)_minmax(10rem,0.9fr)_minmax(12rem,0.9fr)] md:items-center md:gap-5">
-      <div className="col-span-2 grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 md:col-span-1">
+    <li className="relative grid min-w-0 grid-cols-2 gap-3 py-5 transition-colors hover:bg-muted/50 md:grid-cols-[minmax(0,1.35fr)_minmax(8rem,0.9fr)_minmax(10rem,0.9fr)] md:items-center md:gap-5 md:pr-11">
+      <div className="col-span-2 grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 pr-10 md:col-span-1 md:pr-0">
         <ProjectMark id={project.id} className="row-span-2" />
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <Link title={project.name} className="truncate font-semibold hover:underline hover:underline-offset-4" to={projectUrl}>
@@ -132,6 +131,7 @@ function ProjectRow({ project }: { project: Project }) {
           <span className="mt-1 block text-muted-foreground">{t('No deployment yet', 'Noch kein Deployment')}</span>
         )}
       </div>
+      <ProjectPin project={project} className="absolute top-4 right-0 md:top-1/2 md:-translate-y-1/2" />
     </li>
   );
 }
@@ -158,67 +158,10 @@ function ProjectGridCard({ project }: { project: Project }) {
   const deployment = project.currentDeployment ?? project.deployments?.[0];
   const { domain: primaryDomain, url: domainUrl } = projectAddress(project);
   const projectUrl = `/projects/${project.id}`;
-  const [failedPreview, setFailedPreview] = useState<string>();
-  const previewReady = project.preview?.status === 'ready' && project.activeDeploymentId === project.preview.deploymentId
-    && Boolean(project.preview.imageUrl) && failedPreview !== project.preview.imageUrl;
-  const fileStorage = isFileStorageProject(project);
-  const sourceLabel = project.repositoryUrl?.replace(/^https?:\/\//, '')
-    ?? (fileStorage ? t('File storage', 'Dateiablage') : project.framework)
-    ?? t('Direct upload', 'Direkt-Upload');
-
   return (
-    <Card className="group relative min-w-0 gap-0 overflow-hidden py-0 transition-colors hover:border-foreground/25">
-      <Link
-        to={projectUrl}
-        className="relative block aspect-[16/9] overflow-hidden border-b bg-muted/35 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset"
-        aria-label={t('Open {name}', '{name} öffnen', { name: project.name })}
-      >
-        {fileStorage ? (
-          <div className="absolute inset-0 grid place-items-center workspace-pattern bg-muted/35 text-muted-foreground">
-            <span className="grid justify-items-center gap-2 text-xs">
-              <span className="grid size-11 place-items-center rounded-lg bg-muted">
-                <Files className="size-5" aria-hidden="true" />
-              </span>
-              {t('File storage', 'Dateiablage')}
-            </span>
-          </div>
-        ) : previewReady ? (
-          <img
-            src={project.preview?.imageUrl}
-            onError={() => setFailedPreview(project.preview?.imageUrl)}
-            alt=""
-            className="size-full object-cover object-top transition-transform duration-500 group-hover:scale-[1.015]"
-            loading="lazy"
-          />
-        ) : (
-          <div className="absolute inset-0 grid place-items-center workspace-pattern bg-muted/35 text-muted-foreground">
-            <span className="grid justify-items-center gap-2 text-xs">
-              {project.preview?.status === 'pending'
-                ? <LoaderCircle className="size-5 animate-spin" aria-hidden="true" />
-                : <ProjectMark id={project.id} className="size-12 bg-card shadow-panel" />}
-              {project.preview?.status === 'pending' ? t('Creating preview', 'Vorschau wird erstellt') : t('No website preview', 'Keine Website-Vorschau')}
-            </span>
-          </div>
-        )}
-        <span className="absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-black/45 to-transparent opacity-0 transition-opacity group-hover:opacity-100" aria-hidden="true" />
-      </Link>
-
-      <CardHeader className="gap-2 p-4 pb-3">
-        <div className="flex min-w-0 items-start justify-between gap-3">
-          <div className="min-w-0">
-            <CardTitle className="truncate">
-              <Link className="outline-none hover:underline hover:underline-offset-4 focus-visible:underline" to={projectUrl}>{project.name}</Link>
-            </CardTitle>
-            <CardDescription className="mt-1 flex min-w-0 items-center gap-1.5">
-              {project.sourceType === 'git' ? <GitBranch className="size-3.5 shrink-0" /> : <Upload className="size-3.5 shrink-0" />}
-              <span className="truncate">{sourceLabel}</span>
-            </CardDescription>
-          </div>
-          <StatusBadge status={project.status} className="shrink-0" />
-        </div>
-      </CardHeader>
-
-      <CardContent className="mt-auto grid gap-3 border-t bg-muted/10 px-4 py-3 text-xs">
+    <div className="grid min-w-0 content-start gap-3">
+      <ProjectFolder project={project} showPreview />
+      <div className="grid min-w-0 gap-2 px-2 py-1 text-[13px]">
         <div className="flex min-w-0 items-center justify-between gap-3">
           <span className="text-muted-foreground">Domain</span>
           {domainUrl && primaryDomain?.hostname ? (
@@ -238,15 +181,15 @@ function ProjectGridCard({ project }: { project: Project }) {
             </Link>
           ) : <span>{t('None yet', 'Noch keiner')}</span>}
         </div>
-      </CardContent>
-    </Card>
+      </div>
+    </div>
   );
 }
 
 function ProjectGridSkeleton() {
   const { t } = useI18n();
   return (
-    <div className="grid gap-4 p-4 sm:grid-cols-2 sm:p-6 xl:grid-cols-3" role="status" aria-label={t('Loading projects', 'Projekte werden geladen')}>
+    <div className="grid gap-x-5 gap-y-7 pt-6 sm:grid-cols-2 xl:grid-cols-3" role="status" aria-label={t('Loading projects', 'Projekte werden geladen')}>
       {Array.from({ length: 6 }, (_, index) => (
         <div className="overflow-hidden rounded-xl border" key={index}>
           <Skeleton className="aspect-[16/9] rounded-none" />
@@ -276,6 +219,7 @@ export function DashboardPage() {
   const filter = projectFilters.find(value => value === params.get('filter')) ?? 'all';
   const filterLabels = {
     all: t('All projects', 'Alle Projekte'),
+    pinned: t('Pinned', 'Angeheftet'),
     live: t('In production', 'In Produktion'),
     deploying: t('Active builds', 'Aktive Builds'),
     domains: t('With domains', 'Mit Domains'),
@@ -291,8 +235,8 @@ export function DashboardPage() {
     }, { replace: true });
   }
   const filteredProjects = useMemo(() => projects.filter(project =>
-    matchesProjectFilter(project, filter) && (!searchQuery.trim() || matchesProjectQuery(project, searchQuery))
-  ), [searchQuery, filter, projects]);
+    matchesProjectFilter(project, filter, data?.pinnedProjectIds) && (!searchQuery.trim() || matchesProjectQuery(project, searchQuery))
+  ), [searchQuery, filter, projects, data?.pinnedProjectIds]);
 
   const visibleProjects = filteredProjects.slice(0, visibleProjectCount);
   const remainingProjects = Math.max(0, filteredProjects.length - visibleProjects.length);
@@ -300,8 +244,8 @@ export function DashboardPage() {
   const cloudflareConnected = data?.cloudflare?.connected ?? data?.system?.tunnelConfigured ?? false;
   const infrastructureIssue = data?.system?.workerOnline === false
     ? {
-        title: t('The deployment worker is offline', 'Der Deployment-Worker ist offline'),
-        description: t('New builds cannot be processed right now. Existing projects remain available.', 'Neue Builds können momentan nicht verarbeitet werden. Bestehende Projekte bleiben erreichbar.'),
+        title: t('The build service is offline', 'Der Build-Dienst ist offline'),
+        description: t('New versions have to wait. Sites that are already live keep running.', 'Neue Versionen müssen warten. Bereits veröffentlichte Websites laufen weiter.'),
         action: t('Reload status', 'Status neu laden'),
         kind: 'worker' as const,
       }
@@ -352,8 +296,9 @@ export function DashboardPage() {
   return (
     <div className="flex min-w-0 w-full flex-col gap-6">
       <PageIntro
+        mark={<WorkspaceIcon name="projects" className="size-11 sm:size-13" />}
         title={t('Projects', 'Projekte')}
-        description={t('Deploy websites, connect domains, and keep track of deployments.', 'Websites bereitstellen, Domains verbinden und Deployments im Blick behalten.')}
+        description={t('Find a website or pin it to your home page.', 'Finde deine Websites und hefte sie auf der Startseite an.')}
         actions={(
           <Button asChild size="lg">
             <Link to="/projects/new"><Plus aria-hidden="true" /> {t('New project', 'Neues Projekt')}</Link>
@@ -406,9 +351,9 @@ export function DashboardPage() {
       )}
 
       <section className="min-w-0" aria-labelledby="projects-title">
-        <Card className="gap-0 overflow-hidden py-0">
+        <Card className="gap-0 rounded-none border-none bg-transparent py-0 shadow-none ring-0">
           <h2 className="sr-only" id="projects-title">{t('All projects', 'Alle Projekte')}</h2>
-          {projects.length > 0 && <CardHeader className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-b p-4 sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:px-6 sm:py-4">
+          {projects.length > 0 && <CardHeader className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-b px-0 pt-0 pb-4 sm:grid-cols-[minmax(0,1fr)_auto_auto]">
               <div className="relative col-span-2 w-full min-w-0 sm:col-span-1 sm:max-w-md">
                 <label className="sr-only" htmlFor="project-search">{t('Search projects', 'Projekte durchsuchen')}</label>
                 <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
@@ -443,7 +388,7 @@ export function DashboardPage() {
               <NativeSelect className="w-full min-w-0 sm:w-fit" value={filter} onChange={event => changeFilter(event.target.value)} aria-label={t('Filter projects', 'Projekte filtern')}>
                 {projectFilters.map(value => <option key={value} value={value}>{filterLabels[value]}</option>)}
               </NativeSelect>
-              <div className="flex h-9 items-center rounded-lg border bg-muted/50 p-1" role="group" aria-label={t('Project view', 'Darstellung der Projekte')}>
+              <div className="flex min-h-10 items-center rounded-xl border bg-muted p-0.5" role="group" aria-label={t('Project view', 'Darstellung der Projekte')}>
                 <Button
                   type="button"
                   variant="ghost"
@@ -518,7 +463,7 @@ export function DashboardPage() {
             ) : (
               <>
                 {projectView === 'grid' ? (
-                  <div className="grid gap-4 p-4 sm:grid-cols-2 sm:p-6 xl:grid-cols-3">
+                  <div className="grid gap-x-5 gap-y-7 pt-6 sm:grid-cols-2 xl:grid-cols-3">
                     {visibleProjects.map((project) => <ProjectGridCard project={project} key={project.id} />)}
                   </div>
                 ) : (

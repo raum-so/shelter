@@ -1,3 +1,4 @@
+import { ProjectMark } from '@/components/ProjectMark';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
@@ -50,7 +51,7 @@ function failureTitle(kind: string | null, t: Translate): string {
   if (kind === 'timeout') return t('Deployment timed out', 'Zeitlimit des Deployments überschritten');
   if (kind === 'healthcheck') return t('Health check failed', 'Healthcheck fehlgeschlagen');
   if (kind === 'activation') return t('Activation failed', 'Aktivierung fehlgeschlagen');
-  if (kind === 'worker') return t('Deployment worker stopped', 'Deployment-Worker wurde gestoppt');
+  if (kind === 'worker') return t('Build service stopped', 'Build-Dienst wurde gestoppt');
   return t('Deployment failed', 'Deployment fehlgeschlagen');
 }
 
@@ -99,8 +100,8 @@ function failureDescription(kind: string | null, hasActiveProduction: boolean, t
   }
   if (kind === 'worker') {
     return t(
-      'The deployment worker could not finish this operation. Review the output before trying again.',
-      'Der Deployment-Worker konnte diesen Vorgang nicht abschließen. Prüfe vor einem neuen Versuch die Ausgabe.',
+      'The build service could not finish this operation. Review the output before trying again.',
+      'Der Build-Dienst konnte diesen Vorgang nicht abschließen. Prüfe vor einem neuen Versuch die Ausgabe.',
     );
   }
   return hasActiveProduction
@@ -350,8 +351,9 @@ export function DeploymentPage() {
   return (
     <div className="grid min-w-0 gap-6">
       <PageIntro
+        mark={<ProjectMark id={project.id} className="size-11 rounded-2xl sm:size-13" />}
         eyebrow={<Link to={historyUrl} className="inline-flex min-w-0 items-center gap-1.5 hover:text-foreground"><ArrowLeft className="size-3.5 shrink-0" aria-hidden="true" /><span className="truncate">{project.name}</span><span className="shrink-0">· {preview ? t('Previews', 'Previews') : 'Deployments'}</span></Link>}
-        title={`Deployment ${deployment.id.slice(0, 8)}`}
+        title={deployment.commitMessage?.split('\n')[0]?.trim().slice(0, 70) || t('Deployment', 'Veröffentlichung')}
         description={`${deploymentSourceLabel(deployment, project)} · ${formatRelative(deployment.createdAt ?? deployment.startedAt, locale)}`}
         actions={
           <div className="flex flex-wrap items-center gap-2">
@@ -408,14 +410,14 @@ export function DeploymentPage() {
           <LoaderCircle className="animate-spin" />
           <AlertTitle>{t('Cancellation requested', 'Abbruch angefordert')}</AlertTitle>
           <AlertDescription>{preview
-            ? t('The worker will stop the preview at the next safe checkpoint.', 'Der Worker stoppt die Vorschau am nächsten sicheren Kontrollpunkt.')
+            ? t('Shelter will stop this preview as soon as it is safe to do so.', 'Shelter stoppt diese Vorschau, sobald das sicher möglich ist.')
             : hasActiveProduction ? t(
-                'The worker will stop at the next safe checkpoint. The active production version remains online.',
-                'Der Worker stoppt am nächsten sicheren Kontrollpunkt. Die aktive Produktionsversion bleibt online.',
+                'Shelter will stop this deployment as soon as it is safe to do so. The active production version remains online.',
+                'Shelter stoppt diese Veröffentlichung, sobald das sicher möglich ist. Die aktive Produktionsversion bleibt online.',
               )
             : t(
-                'The worker will stop at the next safe checkpoint. No version is live yet, and this deployment will not be activated.',
-                'Der Worker stoppt am nächsten sicheren Kontrollpunkt. Es ist noch keine Version live und dieses Deployment wird nicht aktiviert.',
+                'Shelter will stop this deployment as soon as it is safe to do so. No version is live yet, and this deployment will not be activated.',
+                'Shelter stoppt diese Veröffentlichung, sobald das sicher möglich ist. Es ist noch keine Version live und dieses Deployment wird nicht aktiviert.',
               )}</AlertDescription>
         </Alert>
       )}

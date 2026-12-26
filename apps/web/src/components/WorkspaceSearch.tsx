@@ -5,20 +5,34 @@ import { useI18n } from '@/i18n';
 import type { Project } from '@/types';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from './ui/dialog';
 import { Input } from './ui/input';
+import { WorkspaceIcon, type WorkspaceSymbol } from './WorkspaceIcon';
+import type { settingsDestinations } from './settings/sections';
+import { ProjectMark } from './ProjectMark';
+
+// Both route changes and closing the search dialog can restore keyboard focus.
+export function focusWorkspaceContent() {
+  const main = document.getElementById('main-content');
+  const target = main?.querySelector<HTMLElement>('[data-route-focus]');
+  (target ?? main)?.focus({ preventScroll: true });
+}
 
 export interface Destination {
   label: string;
   to: string;
   icon: LucideIcon;
+  symbol?: WorkspaceSymbol;
+  keywords?: string;
+  detail?: string;
+  searchOnly?: boolean;
 }
 
 interface Result extends Destination {
   section: string;
-  detail?: string;
+  projectId?: string;
 }
 
 export function searchDestinations(
-  query: string, projects: Project[], pages: Destination[], settings: Record<string, string>,
+  query: string, projects: Project[], pages: Destination[], settings: ReturnType<typeof settingsDestinations>,
   labels: { projects: string; workspace: string; settings: string },
 ): Result[] {
   const term = query.trim().toLowerCase();
@@ -28,11 +42,13 @@ export function searchDestinations(
     const domain = project.domains?.find(item => match(item.hostname));
     if (!match(project.name) && !domain && !match(project.repositoryUrl)) continue;
     const detail = domain?.hostname ?? project.repositoryUrl?.replace(/^https?:\/\//, '');
-    results.push({ label: project.name, icon: FolderKanban, section: labels.projects, detail, to: `/projects/${encodeURIComponent(project.id)}` });
+    results.push({ label: project.name, projectId: project.id, icon: FolderKanban, section: labels.projects, detail, to: `/projects/${encodeURIComponent(project.id)}` });
   }
-  const shortcuts = pages.filter(item => match(item.label)).map(item => ({ ...item, section: labels.workspace }));
-  const sections = Object.entries(settings).filter(([, label]) => match(label))
-    .map(([to, label]) => ({ to, label, icon: Settings2, section: labels.settings }));
+  const shortcuts = pages
+    .filter(item => term ? match(item.label) || match(item.keywords) || match(item.detail) : !item.searchOnly)
+    .map(item => ({ ...item, section: labels.workspace }));
+  const sections = settings.filter(({ label }) => match(label))
+    .map(({ to, label, key }) => ({ to, label, symbol: key, icon: Settings2, section: labels.settings }));
   return term ? [...results, ...shortcuts, ...sections] : [...shortcuts, ...results.slice(0, 5), ...sections];
 }
 
@@ -41,7 +57,7 @@ export function WorkspaceSearch({ open, onOpenChange, pages, projects, settings 
   onOpenChange: (value: boolean) => void;
   pages: Destination[];
   projects: Project[];
-  settings: Record<string, string>;
+  settings: ReturnType<typeof settingsDestinations>;
 }) {
   const { t } = useI18n();
   const navigate = useNavigate();
@@ -87,19 +103,19 @@ export function WorkspaceSearch({ open, onOpenChange, pages, projects, settings 
           event.preventDefault();
           if (previous.current) previous.current.focus({ preventScroll: true });
           else if (!document.querySelector('[role="alertdialog"], [role="dialog"][data-state="open"]')) {
-            document.getElementById('main-content')?.focus({ preventScroll: true });
+            focusWorkspaceContent();
           }
         }}
       >
         <div className="relative flex items-center border-b px-4 py-2.5 pr-14 focus-within:border-ring/60">
           <DialogTitle className="sr-only">{t('Quick search', 'Schnellsuche')}</DialogTitle>
-          <DialogDescription className="sr-only">{t('Search projects, domains and pages.', 'Suche nach Projekten, Domains und Seiten.')}</DialogDescription>
+          <DialogDescription className="sr-only">{t('Search projects, domains, services and pages.', 'Suche nach Projekten, Domains, Diensten und Seiten.')}</DialogDescription>
           <Search className="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
           <Input
             role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls={listId}
             aria-activedescendant={active >= 0 ? `${listId}-${active}` : undefined}
             aria-label={t('Search workspace', 'Arbeitsbereich durchsuchen')}
-            placeholder={t('Projects, domains, pages…', 'Projekte, Domains, Seiten…')}
+            placeholder={t('Projects, domains, services…', 'Projekte, Domains, Dienste…')}
             autoComplete="off" spellCheck={false}
             className="border-0 bg-transparent shadow-none focus-visible:ring-0 md:text-base"
             value={query} onChange={(event) => { setQuery(event.target.value); setIndex(0); }}
@@ -125,7 +141,9 @@ export function WorkspaceSearch({ open, onOpenChange, pages, projects, settings 
                     onClick={() => choose(item)}
                     className="flex min-h-11 cursor-pointer items-center gap-3 rounded-lg px-3 py-2 hover:bg-muted aria-selected:bg-accent aria-selected:text-accent-foreground"
                   >
-                    <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                    {item.projectId ? <ProjectMark id={item.projectId} className="size-6 rounded-lg" />
+                      : item.symbol ? <WorkspaceIcon name={item.symbol} className="size-6" />
+                      : <Icon className="mx-1 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />}
                     <span className="min-w-0 flex-1 truncate font-medium"><span className="sr-only">{section} </span>{label}</span>
                     {detail && <span className="max-w-[42%] truncate text-xs text-muted-foreground">{detail}</span>}
                     {i === active && <CornerDownLeft className="size-3.5 shrink-0" aria-hidden="true" />}

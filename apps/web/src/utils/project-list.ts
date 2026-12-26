@@ -1,7 +1,7 @@
 import type { Project } from '@/types';
 import { projectRuntimeSearchTerms } from './project-runtime';
 
-export const projectFilters = ['all', 'live', 'deploying', 'domains', 'attention'] as const;
+export const projectFilters = ['all', 'pinned', 'live', 'deploying', 'domains', 'attention'] as const;
 export type ProjectFilter = typeof projectFilters[number];
 
 export function projectDomain(project: Project) {
@@ -10,9 +10,10 @@ export function projectDomain(project: Project) {
     ?? project.domains?.[0];
 }
 
-export function matchesProjectFilter(project: Project, filter: ProjectFilter): boolean {
+export function matchesProjectFilter(project: Project, filter: ProjectFilter, pinned: readonly string[] = []): boolean {
   switch (filter) {
     case 'all': return true;
+    case 'pinned': return pinned.includes(project.id);
     case 'domains': return Boolean(project.domains?.length);
     case 'deploying': return project.status === 'deploying';
     case 'live': return Boolean(project.activeDeploymentId && !project.deletionStatus);

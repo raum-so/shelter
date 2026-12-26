@@ -1,3 +1,4 @@
+import { WorkspaceIcon } from './WorkspaceIcon';
 import { FileArchive, Files, FolderOpen, TriangleAlert, X } from 'lucide-react';
 import { type ChangeEvent, type DragEvent, useId, useRef, useState } from 'react';
 import { useI18n } from '../i18n';
@@ -174,9 +175,7 @@ export function ProjectUploadPicker({
             dragging ? 'border-primary bg-accent' : 'border-input bg-muted/25',
           )}
         >
-          <span className={cn('mb-3 grid size-10 place-items-center rounded-xl border bg-card text-foreground shadow-panel transition-transform', dragging && 'motion-safe:-translate-y-1')}>
-            <Icon className="size-5" aria-hidden="true" />
-          </span>
+          <WorkspaceIcon name={kind === 'files' ? 'files' : 'projects'} className={cn('mb-3 size-12 transition-transform', dragging && 'motion-safe:-translate-y-1')} />
           {kind !== 'folder' && <strong className="mb-1 hidden font-medium [@media(pointer:fine)]:block">
             {kind === 'zip' ? t('Drop a ZIP archive here', 'ZIP-Archiv hier ablegen') : t('Drop files here', 'Dateien hier ablegen')}
           </strong>}
@@ -210,9 +209,6 @@ export function ProjectUploadPicker({
             <Icon data-icon="inline-start" aria-hidden="true" />
             <span className="truncate">{prompts[kind]}</span>
           </Button>
-          <span className="mt-3 text-xs text-muted-foreground">
-            {t('Large files are transferred in 10 MB chunks.', 'Große Dateien werden in 10-MB-Blöcken übertragen.')}
-          </span>
         </div>
       )}
 

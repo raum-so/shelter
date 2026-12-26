@@ -207,7 +207,7 @@ export function ProjectHistoryChart({
         <div className="max-w-sm">
           <Activity className="mx-auto size-5 text-muted-foreground" aria-hidden="true" />
           <p className="mt-3 text-sm font-medium">{t('Building the first project timeline', 'Der erste Projektverlauf wird aufgebaut')}</p>
-          <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{t('Two worker samples are required before a trend can be drawn.', 'Für einen Verlauf werden zwei Messpunkte des Workers benötigt.')}</p>
+          <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{t('Two measurements are required before a trend can be drawn.', 'Für einen Verlauf werden zwei Messpunkte benötigt.')}</p>
         </div>
       </div>
     );
@@ -425,7 +425,7 @@ export function ProjectObservabilityTab({
             <p className="mt-1 text-xs text-muted-foreground">
               {data.sampledAt
                 ? t('Updated {time} · every {seconds}s', 'Aktualisiert {time} · alle {seconds}s', { time: formatRelative(data.sampledAt, locale), seconds: data.intervalSeconds })
-                : t('The worker needs up to two collection intervals for the first complete sample.', 'Der Worker benötigt bis zu zwei Erfassungsintervalle für den ersten vollständigen Messpunkt.')}
+                : t('Shelter needs up to two collection intervals for the first complete sample.', 'Shelter benötigt bis zu zwei Erfassungsintervalle für den ersten vollständigen Messpunkt.')}
             </p>
           </div>
         </div>
@@ -583,8 +583,8 @@ export function ProjectObservabilityTab({
 
           <div className="flex flex-col gap-2 text-[0.7rem] leading-relaxed text-muted-foreground sm:flex-row sm:items-start sm:justify-between">
             <p>{t(
-              'Admin-only · active deployment only · worker refresh about every {seconds}s · {hours}h retention · up to 5,000 lines per project; this view keeps the latest 500.',
-              'Nur für Admins · nur aktives Deployment · Worker-Aktualisierung etwa alle {seconds}s · {hours} Std. Aufbewahrung · bis zu 5.000 Zeilen pro Projekt; diese Ansicht hält die letzten 500.',
+              'Admin-only · active deployment only · updated about every {seconds}s · {hours}h retention · up to 5,000 lines per project; this view keeps the latest 500.',
+              'Nur für Admins · nur aktives Deployment · Aktualisierung etwa alle {seconds}s · {hours} Std. Aufbewahrung · bis zu 5.000 Zeilen pro Projekt; diese Ansicht hält die letzten 500.',
               { seconds: data.intervalSeconds, hours: data.retentionHours },
             )}</p>
             <p className="max-w-xl sm:text-right">{t(

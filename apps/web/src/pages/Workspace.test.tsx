@@ -4,11 +4,12 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
+import { api } from '@/api/client';
 import { AppShell } from '@/components/AppShell';
 import { ThemeProvider } from '@/components/ThemeProvider';
 import { Progress } from '@/components/ui/progress';
 import { I18nProvider, LOCALE_STORAGE_KEY } from '@/i18n';
-import type { Project } from '@/types';
+import type { Overview, Project, User } from '@/types';
 import { DashboardPage } from './DashboardPage';
 import { OverviewPage } from './OverviewPage';
 
@@ -27,7 +28,7 @@ const projects: Project[] = [
 ];
 
 let client: QueryClient;
-function setup(path = '/dashboard') {
+function setup(path = '/dashboard', pinnedProjectIds?: string[], account: User = { id: 'admin' }) {
   vi.stubGlobal('localStorage', {
     getItem: (key: string) => {
       if (key === LOCALE_STORAGE_KEY) return 'en';
@@ -37,7 +38,7 @@ function setup(path = '/dashboard') {
   });
   vi.stubGlobal('scrollTo', () => {});
   client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
-  client.setQueryData(['overview'], { projects, system: { workerOnline: true, tunnelConfigured: true } });
+  client.setQueryData(['overview'], { projects, pinnedProjectIds, system: { workerOnline: true, tunnelConfigured: true } });
   client.setQueryData(['projects'], projects);
   client.setQueryData(['server-metrics', '1h'], { current: null, history: [] });
   render(
@@ -46,7 +47,7 @@ function setup(path = '/dashboard') {
         <ThemeProvider defaultTheme="light">
           <MemoryRouter initialEntries={[path]}>
             <Routes>
-              <Route element={<AppShell session={{ user: { id: 'admin' }, csrfToken: null }} />}>
+              <Route element={<AppShell session={{ user: account, csrfToken: null }} />}>
                 <Route path="/dashboard" element={<OverviewPage />} />
                 <Route path="/projects" element={<DashboardPage />} />
                 <Route path="/projects/one" element={<h1>Project details</h1>} />
@@ -66,13 +67,64 @@ afterEach(async () => {
   cleanup();
   client?.clear();
   await new Promise(resolve => setTimeout(resolve, 0));
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+it('shows only a provided first name, links directly to upload and keeps pins optional', () => {
+  setup('/dashboard', undefined, { name: 'Sofia Winter' });
+  const title = screen.getByRole('heading', { level: 1 });
+  expect(title.textContent).toContain(', Sofia.');
+  expect(title.textContent).not.toContain('Winter');
+  expect(screen.getByRole('link', { name: /Upload/ }).getAttribute('href')).toBe('/projects/new?source=upload');
+  expect(screen.queryByRole('button', { name: /^Pin / })).toBeNull();
+});
+
+it('never derives a greeting from the account email', () => {
+  setup('/dashboard', [], { email: 'private@example.org' });
+  expect(screen.getByRole('heading', { level: 1 }).textContent).not.toContain('private');
+});
+
+it('updates the pinned folders and sidebar together without navigating', async () => {
+  const user = setup('/dashboard', []);
+  const setPin = vi.spyOn(api, 'setProjectPin').mockResolvedValueOnce({ pinnedProjectIds: ['two'] })
+    .mockResolvedValueOnce({ pinnedProjectIds: [] });
+  vi.spyOn(api, 'overview').mockImplementation(async () => ({
+    ...client.getQueryData<Overview>(['overview']), projects, recentDeployments: [],
+  }));
+  await user.click(screen.getByRole('button', { name: 'Pin Summer to home', pressed: false }));
+  expect(setPin).toHaveBeenCalledWith('two', true);
+  const unpin = await screen.findByRole('button', { name: 'Unpin Summer', pressed: true });
+  const sidebar = within(screen.getByRole('complementary'));
+  expect(sidebar.getByRole('link', { name: 'Pinned project Summer' }).getAttribute('href')).toBe('/projects/two');
+  expect(screen.queryByRole('link', { name: 'Open Frost' })).toBeNull();
+  await user.click(unpin);
+  expect(setPin).toHaveBeenCalledWith('two', false);
+  expect(await screen.findByRole('link', { name: 'Open Frost' })).toBeTruthy();
+  expect(sidebar.queryByRole('link', { name: 'Pinned project Summer' })).toBeNull();
+});
+
+it('keeps the previous pinned selection after a failed request and ignores stale project IDs', async () => {
+  const user = setup('/projects?filter=pinned', ['missing', 'one']);
+  const setPin = vi.spyOn(api, 'setProjectPin').mockRejectedValueOnce(new Error('offline'));
+  expect(screen.queryByRole('link', { name: 'Summer' })).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Unpin Frost' }));
+  expect(setPin).toHaveBeenCalledWith('one', false);
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Unpin Frost', pressed: true }).hasAttribute('disabled')).toBe(false));
+  expect(client.getQueryData<Overview>(['overview'])?.pinnedProjectIds).toEqual(['missing', 'one']);
+  await user.click(screen.getByRole('button', { name: 'Grid view' }));
+  expect(screen.getByRole('link', { name: 'Open Frost' })).toBeTruthy();
 });
 
 it('navigates from a failed build to filtered projects even when production is live', async () => {
   const user = setup();
   expect(screen.getByText('frost.example')).toBeTruthy();
-  expect(screen.getByText('Waiting for the first measurement.')).toBeTruthy();
+  expect(screen.queryByText('Waiting for the first measurement.')).toBeNull();
+  const metrics = screen.getByText('Server & connections');
+  await user.click(metrics);
+  expect(await screen.findByText('Waiting for the first measurement.')).toBeTruthy();
+  await user.click(metrics);
+  await waitFor(() => expect(screen.queryByText('Waiting for the first measurement.')).toBeNull());
   await user.click(screen.getByRole('link', { name: /Needs attention/ }));
   const filter = screen.getByLabelText('Filter projects') as HTMLSelectElement;
   expect(filter.value).toBe('attention');
@@ -89,6 +141,20 @@ it('navigates from a failed build to filtered projects even when production is l
   expect(screen.getByRole('link', { name: 'Check domain' }).getAttribute('href')).toBe('/projects/two?tab=domains');
   await user.click(screen.getByRole('button', { name: 'Grid view' }));
   expect(screen.getByRole('link', { name: 'Open Summer' })).toBeTruthy();
+});
+
+it.each([
+  ['codex', 'Codex'],
+  ['MCP', 'Codex'],
+  ['supabase', 'Services'],
+  ['Hugging Face', 'AI model'],
+  ['laya', 'AI model'],
+  ['GGUF', 'AI model'],
+])('finds the %s workflow without knowing the menu path', async (term, label) => {
+  const user = setup();
+  fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+  await user.type(screen.getByRole('combobox'), term);
+  expect(screen.getByRole('option', { selected: true }).textContent).toContain(label);
 });
 
 it('matches aliases in the quick search and navigates to the internal project', async () => {

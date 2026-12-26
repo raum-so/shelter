@@ -1,3 +1,4 @@
+import { WorkspaceIcon } from '@/components/WorkspaceIcon';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, UploadCloud } from 'lucide-react';
 import { useEffect, useState } from 'react';
@@ -50,6 +51,7 @@ export function UploadProjectSourcePage() {
     return (
       <div className="grid gap-6">
         <PageIntro
+        mark={<WorkspaceIcon name="files" className="size-11 sm:size-13" />}
           eyebrow={<Link className="inline-flex items-center gap-1.5" to="/projects"><ArrowLeft className="size-3.5" />{t('All projects', 'Alle Projekte')}</Link>}
           title={t('New version', 'Neue Version')}
         />
@@ -66,6 +68,7 @@ export function UploadProjectSourcePage() {
     return (
       <div className="grid gap-6">
         <PageIntro
+        mark={<WorkspaceIcon name="files" className="size-11 sm:size-13" />}
           eyebrow={<Link className="inline-flex items-center gap-1.5" to={`/projects/${project.id}?tab=deployments`}>
             <ArrowLeft className="size-3.5" />{t('Back to deployments', 'Zurück zu Deployments')}
           </Link>}
@@ -95,6 +98,7 @@ export function UploadProjectSourcePage() {
       />
 
       <PageIntro
+        mark={<WorkspaceIcon name="files" className="size-11 sm:size-13" />}
         eyebrow={<Link className="inline-flex items-center gap-1.5 hover:text-foreground" to={`/projects/${project.id}?tab=deployments`}>
           <ArrowLeft className="size-3.5" aria-hidden="true" />{t('Back to deployments', 'Zurück zu Deployments')}
         </Link>}
