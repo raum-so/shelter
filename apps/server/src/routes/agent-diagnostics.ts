@@ -1,3 +1,4 @@
+import { SupabaseBackupPolicy } from "../services/supabase-backup-policy.js";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { AppConfig } from "../config.js";
@@ -73,8 +74,10 @@ export function registerAgentDiagnostics(app: FastifyInstance, config: AppConfig
     reply.header("cache-control", "no-store");
     const { instanceIds, allInstances } = agentResources(db, apiTokenId);
     const instances = allInstances ? store.list() : instanceIds.map(id => store.get(id));
-    return { limited:!allInstances,truncated:instances.length>100,instances: instances.slice(0,100).map(({ id, name, version, status, api_hostname }) => {
-      return { id, name, version, status, apiHostname: api_hostname };
+    return { limited:!allInstances,truncated:instances.length>100,instances: instances.slice(0,100).map(instance => {
+      const { id, name, version, status, api_hostname } = instance;
+      const retry = store.recheck(instance);
+      return { id, name, version, status, apiHostname: api_hostname, ...(retry ? {recheckAt:new Date(retry.next_at).toISOString()} : {}) };
     }) };
   });
   app.get<{ Params: { id: string } }>("/api/agents/supabase/:id", bounded, async (request, reply) => {
@@ -82,7 +85,9 @@ export function registerAgentDiagnostics(app: FastifyInstance, config: AppConfig
     reply.header("cache-control", "no-store");
     const { id } = request.params;
     assertInstanceGrant(db, apiTokenId, id);
-    const { name, version, status, api_hostname, error } = store.get(id);
+    const instance = store.get(id);
+    const { name, version, status, api_hostname, error } = instance;
+    const retry = store.recheck(instance);
     const { allProjects, projectIds } = agentResources(db, apiTokenId);
     const backups = store.backups(id);
     const jobs = store.jobs(id);
@@ -98,6 +103,8 @@ export function registerAgentDiagnostics(app: FastifyInstance, config: AppConfig
       compatibleBackups: compatible.length,
     } : null;
     return { id, name, version, status, apiHostname: api_hostname, storage,
+      recheckAt: retry ? new Date(retry.next_at).toISOString() : null,
+      schedule: new SupabaseBackupPolicy(config, db).scheduleStatus(id),
       limited:!allProjects, backupsTruncated:backups.length>50, maintenance:store.maintenanceEstimate(id),
       ...new SupabaseConnections(config, db).diagnostics(id, allProjects ? null : new Set(projectIds)),
       jobs: jobs.map(({ id, action, status, created_at }) => ({ id, action, status, createdAt: created_at, operation:store.operationSummary(id) })),

@@ -14,6 +14,7 @@ import { SupabaseWorker } from "../src/services/supabase-worker.js";
 import { SUPABASE_VOLUMES, SupabaseRuntime, SupabaseServiceError, type SupabaseCommand } from "../src/services/supabase-runtime.js";
 import { CommandTimeoutError } from "../src/lib/command.js";
 import { SupabaseStore } from "../src/services/supabase-store.js";
+import { reconcileRouting } from "../src/services/routing.js";
 import {
   decryptSupabaseBackup,
   encryptSupabaseBackup,
@@ -861,6 +862,101 @@ describe("Supabase startup and observation gaps", () => {
     await vi.advanceTimersByTimeAsync(15500);
     await worker.reconcile();
     expect(store.get(id)).toMatchObject({status:"error",error:"SUPABASE_STATUS_UNAVAILABLE"});
+  });
+  it.each(["healthy", "different generation", "missing volume", "stopped", "unhealthy", "missing domain", "busy", "delayed"] as const)(
+    "only restores a suspended route after a fresh check, even after worker restart (%s)", async (outcome) => {
+      const { config, db, ...rest } = await fixture();
+      const id = await connectionInstance({ config, db, ...rest });
+      const store = new SupabaseStore(db);
+      const instance = store.get(id);
+      store.saveDomain(instance.api_hostname, "zone", "api");
+      store.saveDomain(instance.studio_hostname, "zone", "studio");
+      reconcileRouting(config, db);
+      const routes = () => fs.readFileSync(config.traefikConfigPath, "utf8");
+      const unavailable = new SupabaseServiceError("SUPABASE_STATUS_UNAVAILABLE");
+      const inspect = vi.spyOn(SupabaseRuntime.prototype, "inspect")
+        .mockRejectedValueOnce(unavailable).mockRejectedValueOnce(unavailable)
+        .mockResolvedValue({
+          ...state(outcome === "unhealthy" ? "unhealthy" : "healthy"),
+          Config: { Image: "fixture", Labels: {
+            "shelter.generation": outcome === "different generation" ? "other" : instance.generation,
+          } },
+        });
+      const storage = vi.spyOn(SupabaseRuntime.prototype, "checkDataVolumes").mockResolvedValue(new Set(["db"]));
+      if (outcome === "missing volume") storage.mockRejectedValue(new SupabaseServiceError("SUPABASE_DATA_MISSING"));
+      vi.spyOn(SupabaseRuntime.prototype, "connectRouter").mockResolvedValue();
+      const command: SupabaseCommand = async () => { throw new Error("Unexpected Docker change"); };
+      const worker = new SupabaseWorker(config, db, command);
+      vi.useFakeTimers();
+      await worker.processNext();
+      expect(routes()).toContain(instance.api_hostname);
+      await vi.advanceTimersByTimeAsync(16_000);
+      await worker.processNext();
+      expect(routes()).not.toContain(instance.api_hostname);
+      expect(store.get(id).status).toBe("error");
+      expect(() => store.enqueue(id, "backup")).toThrow();
+      expect(() => store.enqueue(id, "start")).toThrow();
+      if (outcome === "stopped") store.update(id, { status: "stopped" });
+      if (outcome === "missing domain") db.sqlite.prepare("UPDATE supabase_domains SET record_id=NULL WHERE instance_id=?").run(id);
+      if (outcome === "busy") storage.mockImplementationOnce(async () => {
+        store.enqueue(id, "stop");
+        return new Set();
+      });
+      if (outcome === "delayed") inspect.mockRejectedValueOnce(unavailable);
+      const restarted = new SupabaseWorker(config, db, command);
+      await vi.advanceTimersByTimeAsync(31_000);
+      await restarted.processNext();
+      expect(routes().includes(instance.api_hostname)).toBe(outcome === "healthy");
+      expect(routes().includes(instance.studio_hostname)).toBe(outcome === "healthy");
+      expect(store.get(id).status).toBe(outcome === "healthy" ? "running" : outcome === "stopped" ? "stopped" : "error");
+      if (outcome === "missing volume") expect(store.get(id).error).toBe("SUPABASE_DATA_MISSING");
+      if (outcome === "stopped") expect(inspect).toHaveBeenCalledTimes(2);
+      if (outcome === "delayed") {
+        expect(store.recheck(store.get(id))?.delay_ms).toBe(30_000);
+        await vi.advanceTimersByTimeAsync(16_000);
+        await restarted.processNext();
+        expect(inspect).toHaveBeenCalledTimes(3);
+        await vi.advanceTimersByTimeAsync(16_000);
+        await restarted.processNext();
+        expect(routes()).toContain(instance.api_hostname);
+      }
+      if (outcome !== "busy") expect(store.recheck(store.get(id))).toBeUndefined();
+    },
+  );
+  it.each(["valid", "gateway detached", "router stopped", "foreign network", "wrong purpose", "router detached"])(
+    "verifies the existing gateway and router without changing their network (%s)", async scenario => {
+      const ctx = await fixture();
+      const id = await connectionInstance(ctx);
+      const instance = new SupabaseStore(ctx.db).get(id);
+      const reads: string[] = [];
+      const runtime = new SupabaseRuntime(ctx.config, async (_command, args) => {
+        reads.push(args.slice(0, 2).join(" "));
+        const result = args[0] === "container" ? {
+          Id: "router", Config: {Labels: {"shelter.control-plane": "traefik"}},
+          State: {Running: scenario !== "router stopped", Status: "running"},
+        } : {
+          Labels: { "shelter.supabase": scenario === "foreign network" ? "another" : id,
+            "shelter.purpose": scenario === "wrong purpose" ? "supabase-backend" : "supabase-frontend" },
+          Containers: { router: scenario !== "router detached", gateway: scenario !== "gateway detached" },
+        };
+        return { stdout: JSON.stringify([result]), stderr: "", exitCode: 0 };
+      });
+      const result = runtime.connectRouter(instance, "gateway");
+      if (scenario === "valid") await expect(result).resolves.toBeUndefined();
+      else await expect(result).rejects.toThrow();
+      expect(reads).toEqual(["container inspect", "network inspect"]);
+    },
+  );
+  it("never revives a failed start with the same observation error", async () => {
+    const ctx = await fixture();
+    const id = await connectionInstance(ctx);
+    const store = new SupabaseStore(ctx.db);
+    store.update(id, {status:"error", error:"SUPABASE_STATUS_UNAVAILABLE"});
+    const inspect = vi.spyOn(SupabaseRuntime.prototype, "inspect");
+    const worker = new SupabaseWorker(ctx.config, ctx.db, async () => { throw new Error("offline"); });
+    await worker.processNext();
+    expect(inspect).not.toHaveBeenCalled();
+    expect(store.get(id).status).toBe("error");
   });
   it("fails closed on a missing or unowned component without exposing the diagnostic",async()=>{
     const ctx=await fixture();
@@ -1924,7 +2020,9 @@ it("persists a backup schedule without exposing storage credentials and queues o
   const { SupabaseBackupPolicy } =
     await import("../src/services/supabase-backup-policy.js");
   const policy = new SupabaseBackupPolicy(config, db);
+  const original = policy.get(id);
   policy.schedule();
+  expect(policy.get(id)).toMatchObject({missedAt: new Date(0).toISOString(), policyRevision: original.policyRevision});
   expect(store.jobs(id).filter((j) => j.action === "backup")).toHaveLength(0);
   const next=new Date(policy.get(id).nextAt!);
   expect(next.getUTCHours()).toBe(3);
@@ -1933,9 +2031,20 @@ it("persists a backup schedule without exposing storage credentials and queues o
   expect(store.jobs(id).filter((j) => j.action === "backup")).toHaveLength(1);
   expect(db.sqlite.prepare("SELECT ends_at FROM supabase_schedule_windows WHERE job_id=?").pluck().get(store.jobs(id)[0]!.id))
     .toBe(next.getTime()+3600_000);
-  expect(new Date(policy.get(id).nextAt!).getTime()).toBeGreaterThan(
-    Date.now(),
-  );
+  expect(new Date(policy.get(id).nextAt!).getTime()).toBeGreaterThan(Date.now());
+  const first = store.jobs(id)[0]!;
+  db.sqlite.prepare("UPDATE supabase_schedule_windows SET ends_at=? WHERE job_id=?").run(Date.now() - 10, first.id);
+  const worker = new SupabaseWorker(config, db, async () => { throw new Error("No container changes expected"); });
+  await worker.processNext();
+  expect(store.jobs(id)[0]?.error).toBe("BACKUP_WINDOW_MISSED");
+  expect(store.get(id).status).toBe("running");
+  const missed = policy.get(id).missedAt;
+  expect(missed && Date.parse(missed)).toBeGreaterThan(Date.now() - 3700_000);
+  db.sqlite.prepare(`
+    INSERT INTO supabase_backups(id,instance_id,version,generation,status,encrypted_secrets,size_bytes,sha256,created_at)
+    SELECT ?,id,version,generation,'ready',encrypted_secrets,1,'test',? FROM supabase_instances WHERE id=?
+  `).run(newId("sbb"), new Date().toISOString(), id);
+  expect(policy.get(id).missedAt).toBeNull();
 });
 
 it("does not replay a mutating function test after worker recovery", async () => {
@@ -2086,6 +2195,64 @@ it("verifies a backup using separate container, network and volume identities wi
 });
 
 describe("reviewed Supabase delivery", () => {
+  it.each(["existing", "new", "revoked", "expired during check"] as const)(
+    "checks a reviewed personal-token publication exactly once with current rights (%s)", async (scenario) => {
+      const context = await fixture();
+      const { app, db, config, input } = context;
+      const projectId = await connectionProject(context, "App", "app.example.com");
+      const store = new SupabaseStore(db);
+      const links = new SupabaseConnections(config, db);
+      const issued = await app.inject({
+        method: "POST", url: "/api/settings/api-tokens", headers: context.headers,
+        payload: { name: "Publisher", access: "write", currentPassword: config.ADMIN_PASSWORD },
+      });
+      const headers = { authorization: "Bearer " + issued.json().secret };
+      const tokenId = issued.json().apiToken.id;
+      const existing = scenario === "new" ? undefined : await connectionInstance(context);
+      const preview = await app.inject({
+        method: "POST", url: "/api/supabase/connection-preview", headers,
+        payload: { projectId, instanceId: existing, siteUrl: input.siteUrl },
+      });
+      expect(preview.statusCode).toBe(200);
+      const connection = { projectId, siteUrl: input.siteUrl, revision: preview.json().revision, publish: true };
+      const response = await app.inject({
+        method: "POST", headers,
+        url: existing ? "/api/supabase/" + existing + "/connections" : "/api/supabase",
+        payload: existing ? connection : { ...input, connection },
+      });
+      expect(response.statusCode).toBe(existing ? 200 : 202);
+      if (!existing) {
+        store.finish(store.claim()!);
+        store.update(response.json().instance.id, { status: "running" });
+        links.reconcile();
+      }
+      const deploymentId = links.get(projectId)!.delivery!.deploymentId!;
+      links.deliveries.beforeBuild(deploymentId);
+      db.updateDeployment(deploymentId, { status: "ready", runtime_container: "fixture" });
+      db.updateProject(projectId, { active_deployment_id: deploymentId });
+      links.reconcile();
+      expect(links.get(projectId)?.delivery?.phase).toBe("checking");
+      if (scenario === "revoked") db.sqlite.prepare("UPDATE api_tokens SET revoked_at=? WHERE id=?")
+        .run(new Date().toISOString(), tokenId);
+      const request = vi.spyOn(SupabaseRuntime.prototype, "request").mockImplementation(async () => {
+        if (scenario === "expired during check") db.sqlite.prepare("UPDATE api_tokens SET expires_at=? WHERE id=?")
+          .run(new Date(0).toISOString(), tokenId);
+        return { status: 200, body: "{}", durationMs: 1 };
+      });
+      const worker = new SupabaseWorker(config, db, async () => ({
+        stdout: projectId + "|" + deploymentId, stderr: "", exitCode: 0,
+      }));
+      await worker.processNext();
+      links.reconcile();
+      const denied = scenario === "revoked" || scenario === "expired during check";
+      expect(request).toHaveBeenCalledTimes(scenario === "revoked" ? 0 : 1);
+      expect(links.get(projectId)?.delivery).toMatchObject(denied
+        ? { phase: "failed", errorCode: "ACCESS_EXPIRED" } : { phase: "verified" });
+      expect(links.get(projectId)?.verification?.ok).toBe(denied ? undefined : true);
+      expect(db.getProject(projectId)?.active_deployment_id).toBe(deploymentId);
+      expect(store.claim()).toBeFalsy();
+    },
+  );
   it("binds a publish to its preview, checks the exact app once and survives worker restarts", async () => {
     const context = await fixture();
     const {app,db,headers,config} = context;
@@ -2106,6 +2273,11 @@ describe("reviewed Supabase delivery", () => {
     const links = new SupabaseConnections(config,db);
     links.reconcile();
     expect(links.get(projectId)?.delivery?.deploymentId).toBe(deploymentId);
+    const expectStep = (nextStep: string) => {
+      expect(links.diagnostics(instanceId, null).connections[0]).toMatchObject({ nextStep });
+      expect(links.get(projectId)).toMatchObject({ nextStep });
+    };
+    expectStep("deploying");
     links.deliveries.beforeBuild(deploymentId);
     db.updateDeployment(deploymentId,{status:"ready", runtime_container:"fixture"});
     db.updateProject(projectId,{active_deployment_id:deploymentId});
@@ -2114,11 +2286,20 @@ describe("reviewed Supabase delivery", () => {
     const store = new SupabaseStore(db);
     const job = store.claim()!;
     expect(links.get(projectId)?.delivery).toMatchObject({phase:"checking",jobId:job.id,id});
+    expectStep("checking");
     const stamp = links.checkRevision(instanceId,projectId);
     links.recordCheck(projectId,deploymentId,true,stamp);
     store.finish(job);
     links.reconcile();
     expect(links.get(projectId)?.delivery?.phase).toBe("verified");
+    expectStep("verified");
+    db.createDomain({ id: newId("dom"), project_id: projectId, hostname: "new.example.org",
+      zone_id: null, dns_record_id: null, status: "active", error: null, created_at: new Date().toISOString() });
+    expectStep("review_address");
+    links.queueCheck(instanceId, projectId);
+    expectStep("checking");
+    store.finish(store.claim()!);
+    expectStep("review_address");
     expect(store.claim()).toBeFalsy();
     store.update(instanceId,{generation:newId("gen")});
     expect(() => links.recordCheck(projectId,deploymentId,true,stamp)).toThrow();

@@ -1,4 +1,5 @@
 export interface SupabaseInstance {
+  recheckAt?: string | null;
   maintenance?: {pauseSeconds:number;samples:number} | null;
   id: string;
   name: string;
@@ -93,6 +94,8 @@ export interface SupabaseConnectionPreview {
   revision: string;
 }
 export interface SupabaseConnection {
+  nextStep?: "test" | "verified" | "review_test" | "redeploy" | "wait" | "review_service" | "repair"
+    | "deploying" | "checking" | "rechecking" | "review_address";
   suggestedSiteUrl?: string | null;
   delivery?: {
     id: string;
@@ -192,6 +195,7 @@ export interface SupabaseBackupPolicy {
   enabled: boolean;
   hourUtc: number;
   nextAt: string | null;
+  missedAt?: string | null;
   destination: "local" | "s3";
   s3: {
     endpoint: string;

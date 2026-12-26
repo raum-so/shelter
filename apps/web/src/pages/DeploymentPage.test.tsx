@@ -117,6 +117,30 @@ describe('DeploymentPage cancellation safety', () => {
     expect(html).toContain(expected);
   });
 
+  it.each(['en', 'de'] as const)('does not claim the old version is online after failed recovery in %s', locale => {
+    const failed: Deployment = { id: 'new', projectId: 'site', status: 'failed',
+      failureKind: 'activation', rollbackStatus: 'automatic_failed', rollbackDeploymentId: 'old' };
+    const project: Project = { id: 'site', name: 'Site', status: 'live', activeDeploymentId: 'old' };
+    const html = renderDeploymentPage(project, failed, locale);
+    expect(html).not.toMatch(/unverändert|stayed unchanged|bleibt online|remains active/);
+    expect(html).toContain(locale === 'de' ? 'Versionen prüfen' : 'Review versions');
+    expect(html).toContain(locale === 'de' ? 'welche Version erreichbar ist' : 'which version is online');
+  });
+
+  it('distinguishes confirmed recovery from a later successful release', () => {
+    const failed: Deployment = { id: 'new', projectId: 'site', status: 'failed',
+      failureKind: 'activation', rollbackStatus: 'automatic_succeeded', rollbackDeploymentId: 'old', createdAt: '2026-03-01T10:00:00Z' };
+    const project: Project = { id: 'site', name: 'Site', status: 'live', activeDeploymentId: 'old' };
+    const recovered = renderDeploymentPage(project, failed, 'en');
+    expect(recovered).toContain('Open recovered version');
+    expect(recovered).not.toContain('Open active version');
+    const later = { ...failed, id: 'latest', status: 'ready', createdAt: '2026-03-01T11:00:00Z' };
+    const html = renderDeploymentPage({ ...project, activeDeploymentId: later.id, deployments: [later, failed] },
+      { ...failed, rollbackStatus: 'automatic_failed' }, 'en');
+    expect(html).toContain('/projects/site/deployments/latest');
+    expect(html).not.toContain('Automatic recovery failed');
+  });
+
   it('uses localized first-deployment fallback copy and never echoes a raw backend error', () => {
     const failed: Deployment = {
       id: 'dep_failed',

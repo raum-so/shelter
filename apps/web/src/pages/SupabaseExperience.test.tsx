@@ -281,7 +281,7 @@ it.each(["missing", "stale", "failed", "unbound", "previous storage", "verified"
         query,
       ),
     );
-    expect(screen.getByText("Set up connection")).toBeDefined();
+    expect(screen.getByText("No apps connected yet")).toBeDefined();
     expect(screen.queryByText("Sign-in emails")).toBeNull();
     expect(screen.queryByText(/of 4 ready/)).toBeNull();
     if (evidence === "verified") {
@@ -309,6 +309,21 @@ it("explains missing setup information and keeps the domain choice when several 
   expect(submit).toHaveBeenCalledWith(expect.objectContaining({apiHostname:"meine-app-db.example.org",studioHostname:"meine-app-studio.example.org"}));
   query.clear();
 });
+it("shows a skipped maintenance window without starting an out-of-hours backup", () => {
+  const query = client(), action = vi.fn();
+  const instance: SupabaseInstance = {id:"sb_demo",name:"Demo",version:"v1",apiUrl:"https://db.example.com",
+    studioUrl:"https://studio.example.com",status:"running",databasePort:null,error:null,createdAt:new Date().toISOString(),
+    settings:{siteUrl:"https://app.example.com",redirectUrls:[]},jobs:[],backups:[]};
+  const missedAt = "2026-03-05T05:00:00.000Z", nextAt = "2026-03-06T05:00:00.000Z";
+  query.setQueryData(["supabase-backup-policy",instance.id], {enabled:true, missedAt, nextAt, hourUtc:5, destination:"local"});
+  render(wrap(<SupabaseBackups instance={instance} busy={false} onAction={action}/>,query));
+  const alert = screen.getByText(/Backup window missed/).closest('[role=alert]')!;
+  expect(Array.from(alert.querySelectorAll("time"), el => el.dateTime)).toEqual([missedAt, nextAt]);
+  expect(screen.getByText("Duration unknown for the first backup")).toBeDefined();
+  expect(action).not.toHaveBeenCalled();
+  query.clear();
+});
+
 it("directs a prepared app connection to the remaining deployment step", async () => {
   const query=client(), navigate=vi.fn(), user=userEvent.setup();
   const instance: SupabaseInstance={id:"sb_demo",name:"Demo",version:"v1",apiUrl:"https://db.example.com",studioUrl:"https://studio.example.com",status:"running",databasePort:null,error:null,createdAt:new Date().toISOString(),settings:{siteUrl:"https://app.example.com",redirectUrls:[]},jobs:[],backups:[]};
@@ -317,6 +332,33 @@ it("directs a prepared app connection to the remaining deployment step", async (
   expect(screen.getByText("Your database is ready. Update your app once to activate the connection.")).toBeDefined();
   await user.click(screen.getByRole("button",{name:"Update app"}));
   expect(navigate).toHaveBeenCalledWith("apps");
+  query.clear();
+});
+
+it.each([
+  ["deploying", "Updating app"], ["checking", "Testing connection"],
+  ["verified", "Review address"], ["failed", "Test connection"],
+] as const)("shows one current task for the affected app during %s", (phase, expected) => {
+  const query = client(), time = new Date().toISOString();
+  const instance: SupabaseInstance = {id:"sb_demo",name:"Demo",version:"v1",apiUrl:"https://db.example.com",
+    studioUrl:"https://studio.example.com",status:"running",databasePort:null,error:null,createdAt:time,
+    settings:{siteUrl:"https://app.example.com",redirectUrls:[]},jobs:[],backups:[]};
+  query.setQueryData(["supabase-backup-policy", instance.id], {enabled:false});
+  const link: SupabaseConnection = {
+    projectId:"prj_app",projectName:"Orchard",instanceId:instance.id,instanceName:instance.name,
+    apiUrl:instance.apiUrl,urlVariable:"SUPABASE_URL",keyVariable:"SUPABASE_ANON_KEY",siteUrl:instance.settings.siteUrl,
+    status:phase === "deploying" ? "redeploy_required" : "ready",errorCode:null,serviceStatus:"running",updatedAt:time,
+    suggestedSiteUrl: phase === "verified" ? "https://new.example.com" : null,
+    verification: phase === "verified" ? {ok:true, checkedAt:time} : null,
+    delivery:{id:"delivery",phase,jobId:null,deploymentId:"active",previousDeploymentId:null,updatedAt:time,
+      errorCode:phase === "failed" ? "ACCESS_EXPIRED" : null},
+  };
+  render(wrap(<SupabaseOverview instance={instance} connections={[link]} connectionsReady navigate={vi.fn()}/>,query));
+  expect(screen.queryByRole("button",{name:"Update app"})).toBeNull();
+  if (phase !== "failed") expect(screen.queryByRole("button",{name:"Test connection"})).toBeNull();
+  if (phase === "failed") expect(screen.getByText(/app is live/i)).toBeDefined();
+  expect(screen.getAllByText(expected).length).toBeGreaterThan(0);
+  expect(screen.getAllByText("Orchard").length).toBeGreaterThan(1);
   query.clear();
 });
 
@@ -374,7 +416,8 @@ it("discards pending credential responses when the access panel closes", async (
 it("requires a preview and explicit production opt-in with a preselected app",async()=>{
   const query=client(),submit=vi.fn(),user=userEvent.setup();
   render(wrap(<SupabaseSetup initialProject={{id:"prj_app",name:"Live",website:"https://app.example.com"}} pending={false} onSubmit={submit}/>,query));
-  await user.click(await screen.findByLabelText("Update and test app"));
+  expect((await screen.findByRole("radio", {name:"Prepare for the next publication"})).getAttribute("aria-checked")).toBe("true");
+  await user.click(await screen.findByRole("radio", {name:"Publish and test now"}));
   await user.click(await screen.findByRole("button",{name:"Create and update app"}));
   expect(submit).toHaveBeenCalledWith(expect.objectContaining({connection:expect.objectContaining({publish:true,revision:"a".repeat(64)})}));
   query.clear();
@@ -500,7 +543,7 @@ it("distinguishes service status, connection progress and stale reviews on the p
   expect(await button("Review connection")).toBeTruthy();
   await set({ status: "needs_update", errorCode: "KEYS_CHANGED" });
   expect(await button("Update app")).toBeTruthy();
-  expect(screen.queryByText("Connected")).toBeNull();
+  expect(screen.queryByText("Supabase reachable")).toBeNull();
   await set({ status: "redeploy_required", verification: null });
   expect(await button("Update app")).toBeTruthy();
   for (const [phase, label] of [["preparing", "Connecting"], ["deploying", "Updating app"], ["checking", "Testing"]] as const) {
@@ -515,10 +558,10 @@ it("distinguishes service status, connection progress and stale reviews on the p
   await set({ suggestedSiteUrl: "https://example.org" });
   expect(await button("Review address")).toBeTruthy();
   await set({});
-  expect(await button("Connected")).toBeTruthy();
+  expect(await button("Supabase reachable")).toBeTruthy();
   await act(async () => { await query.invalidateQueries({ queryKey: key }); });
   const retry = await button("Retry loading database");
-  expect(screen.queryByText("Connected")).toBeNull();
+  expect(screen.queryByText("Supabase reachable")).toBeNull();
   expect(screen.queryByText("Add database")).toBeNull();
   await userEvent.setup().click(retry);
   expect(await button("Add database")).toBeTruthy();
@@ -579,5 +622,73 @@ it("uses the reviewed app key names and requires explicit approval before publis
     projectId: app.id, urlVariable: "VITE_SUPABASE_URL", keyVariable: "VITE_SUPABASE_PUBLISHABLE_KEY",
     replace: false, publish: true, revision: "a".repeat(64),
   }));
+  query.clear();
+});
+
+it("retires an open update form if another tab published and started a check", async () => {
+  const { query, save, existing } = renderConnections({ link: {} });
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Update app" }));
+  const submit = screen.getByRole<HTMLButtonElement>("button", { name: "Update app and test" });
+  await waitFor(() => expect(submit.disabled).toBe(false));
+  const key = ["supabase-connections"];
+  const catalog = query.getQueryData<SupabaseConnectionCatalog>(key)!;
+  await act(async () => {
+    query.setQueryData(key, { ...catalog, connections: [{ ...existing, status:"ready", nextStep:"checking" }] });
+  });
+  expect(await screen.findByText("Testing")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Update app and test" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Test connection" })).toBeNull();
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Change connection" }).disabled).toBe(true);
+  await act(async () => {
+    query.setQueryData(key, { ...catalog, connections: [{ ...existing, status:"ready", nextStep:"verified",
+      verification:{ok:true,checkedAt:new Date().toISOString()} }] });
+  });
+  expect(await screen.findByText("Supabase reachable")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Update app" })).toBeNull();
+  expect(save).not.toHaveBeenCalled();
+  query.clear();
+});
+
+it("retries just the outstanding connection test after publication lost its grant", async () => {
+  const { query, save } = renderConnections({ link: { status:"ready", nextStep:"test", delivery:{
+    id:"delivery",phase:"failed",errorCode:"ACCESS_EXPIRED",deploymentId:"active",previousDeploymentId:"prior",
+    jobId:null,updatedAt:new Date().toISOString(),
+  } } });
+  const check = vi.spyOn(api, "supabaseCheckConnection").mockResolvedValue({jobId:"test"});
+  const user = userEvent.setup();
+  expect(screen.getByText(/Only the connection test is missing/)).toBeTruthy();
+  expect(screen.getByText("Test pending")).toBeTruthy();
+  expect(screen.queryByText("Connection tested")).toBeNull();
+  expect(screen.queryByRole("button", { name:"Update app" })).toBeNull();
+  await user.click(screen.getByRole("button", {name:"Test connection"}));
+  await waitFor(() => expect(check).toHaveBeenCalledWith("sb_demo",app.id));
+  expect(save).not.toHaveBeenCalled();
+  query.clear();
+});
+
+it("starts in prepare mode for an existing database and requires an explicit switch to publish", async () => {
+  const { query, save } = renderConnections();
+  const user = userEvent.setup();
+  expect((await screen.findByRole("radio", { name:"Prepare for the next publication" })).getAttribute("aria-checked")).toBe("true");
+  expect(screen.queryByRole("button", {name:"Connect and update app"})).toBeNull();
+  await user.click(screen.getByRole("radio", { name:"Publish and test now" }));
+  const publish = screen.getByRole<HTMLButtonElement>("button", {name:"Connect and update app"});
+  await waitFor(() => expect(publish.disabled).toBe(false));
+  expect(save).not.toHaveBeenCalled();
+  await user.click(publish);
+  await waitFor(() => expect(save).toHaveBeenCalledWith("sb_demo", expect.objectContaining({publish:true})));
+  query.clear();
+});
+
+it("can publish from Change connection with an already prepared instance", async () => {
+  const { query, save } = renderConnections({ link: {} });
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Change connection" }));
+  await user.click(await screen.findByRole("radio", { name:"Publish and test now" }));
+  const publish = screen.getByRole<HTMLButtonElement>("button", { name:"Connect and update app" });
+  await waitFor(() => expect(publish.disabled).toBe(false));
+  await user.click(publish);
+  await waitFor(() => expect(save).toHaveBeenCalledWith("sb_demo", expect.objectContaining({ publish:true })));
   query.clear();
 });

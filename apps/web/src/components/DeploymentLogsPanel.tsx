@@ -1,4 +1,5 @@
-import { useQuery } from '@tanstack/react-query';
+import { TechnicalDetails, useExpertMode } from './ExpertMode';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ChevronLeft,
   ChevronRight,
@@ -33,6 +34,8 @@ export function DeploymentLogsPanel({ deployment }: { deployment?: Deployment })
 
 function DeploymentOutput({ deployment }: { deployment: Deployment | undefined }) {
   const { t } = useI18n();
+  const { expert } = useExpertMode();
+  const client = useQueryClient();
   const [streamedLines, setStreamedLines] = useState<Array<{ id?: number; line: string }>>([]);
   const [following, setFollowing] = useState(true);
   const [pages, setPages] = useState([0]);
@@ -100,7 +103,7 @@ function DeploymentOutput({ deployment }: { deployment: Deployment | undefined }
     }
   }
 
-  return (
+  const terminal = (
     <Card aria-labelledby="deployment-logs-title" className="w-full min-w-0 max-w-full gap-0 overflow-hidden bg-terminal py-0 text-terminal-foreground">
       <CardHeader className="flex min-h-13 flex-wrap items-center justify-between gap-2 border-b border-terminal-foreground/15 px-4 py-3">
         <CardTitle><h2 id="deployment-logs-title">{t('Build output', 'Protokoll der Veröffentlichung')}</h2></CardTitle>
@@ -150,7 +153,8 @@ function DeploymentOutput({ deployment }: { deployment: Deployment | undefined }
 
       <div
         ref={viewportRef}
-        className="terminal-scrollbar relative h-[clamp(15rem,55svh,32rem)] w-full min-w-0 max-w-full overflow-x-auto overflow-y-auto px-4 py-4 font-mono text-xs leading-6 text-terminal-foreground/90"
+        className={cn("terminal-scrollbar relative w-full min-w-0 max-w-full overflow-x-auto overflow-y-auto px-4 py-4 font-mono text-xs leading-6 text-terminal-foreground/90",
+          (active || content) && "h-[clamp(15rem,55svh,32rem)]")}
         role="region"
         aria-label={t('Deployment logs', 'Deployment-Logs')}
         tabIndex={0}
@@ -175,7 +179,7 @@ function DeploymentOutput({ deployment }: { deployment: Deployment | undefined }
         ) : content ? (
           <pre className={cn('m-0 min-w-max font-inherit', wrapLines && 'min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]')}>{content}</pre>
         ) : (
-          <p className="text-terminal-foreground/70">{after ? t('End of output.', 'Ende der Ausgabe.') : t('No output yet.', 'Noch keine Ausgabe.')}</p>
+          <p className="text-terminal-foreground/70">{after ? t('End of output.', 'Ende der Ausgabe.') : active ? t('No output yet.', 'Noch keine Ausgabe.') : t('No further details are available.', 'Es liegen keine weiteren Details vor.')}</p>
         )}
       </div>
 
@@ -214,6 +218,28 @@ function DeploymentOutput({ deployment }: { deployment: Deployment | undefined }
           </>
         )}
       </CardFooter>
+    </Card>
+  );
+  if (expert || deployment?.status !== 'failed' || !logs.isSuccess) return terminal;
+  // Summarize only the first page of the same sanitized output. Browsing
+  // later pages must not replace the error with unrelated messages.
+  const first = after === 0 ? content : client.getQueryData<{content:string}>(['deployment-logs', deployment.id, 'archive', 0])?.content;
+  const cause = first?.split('\n').map(line => line.trim()).find(line =>
+    /\b(error|err!|failed|fatal|exception|fehler|fehlgeschlagen|abgebrochen|timeout|zeitlimit)\b/i.test(line) &&
+    !/\b(0 errors?|no errors?|without errors?)\b/i.test(line));
+  return (
+    <Card className="min-w-0 gap-3 px-5 text-sm">
+      {cause ? <>
+        <h2 className="font-medium">{t('First error in the log', 'Erster Fehler im Protokoll')}</h2>
+        <p className="font-mono text-xs leading-relaxed [overflow-wrap:anywhere]">{cause.length > 300 ? cause.slice(0, 300) + '…' : cause}</p>
+      </> : !content && !paged ? (
+        <p className="text-muted-foreground" role="status">{t('No further details are available.', 'Es liegen keine weiteren Details vor.')}</p>
+      ) : null}
+      {(content || paged) && (
+        <TechnicalDetails title={t('View full log', 'Gesamtes Protokoll ansehen')} lazy>
+          {terminal}
+        </TechnicalDetails>
+      )}
     </Card>
   );
 }

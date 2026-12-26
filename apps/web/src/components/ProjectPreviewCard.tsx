@@ -148,9 +148,9 @@ export function ProjectPreviewCard({ project, publicUrl }: ProjectPreviewCardPro
               )}
 
               {pending && (
-                <div className="grid min-h-52 place-items-center p-4 text-center sm:min-h-64 sm:p-8" role="status">
-                  <div className="grid max-w-sm justify-items-center gap-3">
-                    <span className="grid size-11 place-items-center rounded-xl border bg-background shadow-sm">
+                <div className="grid place-items-center p-3 text-center sm:min-h-64 sm:p-8" role="status">
+                  <div className="grid max-w-sm justify-items-center gap-2 sm:gap-3">
+                    <span className="hidden size-11 place-items-center rounded-xl sm:grid border bg-background shadow-sm">
                       <LoaderCircle className="size-5 animate-spin text-muted-foreground" />
                     </span>
                     <div>
@@ -162,9 +162,9 @@ export function ProjectPreviewCard({ project, publicUrl }: ProjectPreviewCardPro
               )}
 
               {unavailable && (
-                <div className="grid min-h-52 place-items-center p-4 text-center sm:min-h-64 sm:p-8">
+                <div className="grid place-items-center p-3 text-center sm:min-h-64 sm:p-8">
                   <div className="grid max-w-md justify-items-center gap-3">
-                    <span className="grid size-12 place-items-center rounded-xl border bg-background shadow-sm">
+                    <span className="hidden size-12 place-items-center rounded-xl sm:grid border bg-background shadow-sm">
                       <ImageOff className="size-5 text-muted-foreground" />
                     </span>
                     <div>
@@ -183,9 +183,6 @@ export function ProjectPreviewCard({ project, publicUrl }: ProjectPreviewCardPro
 
       <CardFooter className="flex-nowrap justify-between gap-3 border-0 bg-transparent text-xs text-muted-foreground">
         <span className="min-w-0">{t('Updated after every successful deployment', 'Aktualisiert sich nach jeder Veröffentlichung')}</span>
-        {publicUrl && <Button asChild variant="outline" size="sm">
-          <a href={publicUrl} target="_blank" rel="noreferrer">{t('Open', 'Öffnen')} <ExternalLink data-icon="inline-end" /></a>
-        </Button>}
       </CardFooter>
     </Card>
   );

@@ -295,7 +295,7 @@ export const supabaseOpenApiPaths = {
       responses: {
         "200": {
           description:
-            "Connection states, suggested variable names and app websites; no credentials",
+            "Connection states, nextStep for each app, suggested variable names and app websites. Credentials are excluded.",
         },
         ...errors,
       },

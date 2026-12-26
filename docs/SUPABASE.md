@@ -10,8 +10,8 @@ self-hosting integration, not an exposed `supabase start` development stack.
 
 1. Choose **Add database** on a project. Pick a running database or create a separate instance. For a new instance, Shelter suggests a name, website and matching domain. With one available domain it selects that domain automatically.
 2. Review the affected app, any conflicting variable names and sign-in destinations. Expand the details only to customize the mapping or review an explicit replacement. Email is optional.
-3. For an existing database, choose **Connect only** to stage settings, or **Connect and update** to approve publication and a connection check. When creating an instance, review the **Update and test app** option before submitting.
-4. Follow the connection from preparation to publication and verification. If you chose to stage only, return to **Apps** to authorize the update later. Open Studio separately when you need database tools.
+3. **Prepare for the next publication** saves settings without starting a deployment. **Publish and test now** publishes the displayed source to the named app and checks connectivity. The same choice applies when you create a database. Approve any replacement separately.
+4. Follow the connection from preparation to publication and verification. Return to **Apps** to authorize a staged update later. If an app is already live and only its test is missing, use **Test connection**. A new publication is unnecessary. Open Studio separately when you need database tools.
 
 No manual API key copying is needed for a managed app connection. The app's code still needs to use the configured database variables; connecting an app does not rewrite its features or migrate an unrelated database.
 
@@ -145,7 +145,8 @@ A delivery records the intended app, connection, current configuration, previous
 deployment and accepted action. The worker rechecks relevant permissions and
 configuration at each transition. A pending delivery can be cancelled before
 publication starts. Once a deployment exists, inspect that deployment instead.
-A failed candidate leaves the old app active and retains the prepared connection.
+An unsuccessful candidate retains the prepared connection. If automatic recovery
+fails, check the website and review versions before assuming the previous one is online.
 Review the error and retry from the same instance. A successful deployment followed
 by a failed connectivity test needs diagnosis. It does not roll back an already
 published app.
@@ -155,7 +156,10 @@ from the current app network. It cannot establish that the app reads the variabl
 or that its row-level policies permit the intended queries. When the source
 analysis cannot confirm a variable, check the framework-specific names and the
 app's initialization code. After updating, sign in with a disposable user and
-exercise a representative query through the app. Rotation or restore can require
+exercise a representative query through the app. In a separate test environment,
+compare access as a guest and two distinct accounts. Check allowed and denied
+rows and private file downloads. Test sign-in and password reset with the exact
+callback paths before retiring a domain. Rotation or restore can require
 updating the connection and redeploying. If only a managed app key has
 changed, choose **Update app** on the project to open the review directly.
 Use **Update app and test** to confirm. Manually edited mappings and values
@@ -181,7 +185,7 @@ needs an explicit allowed URL.
 Connections never copy the service-role key or database password, and they do not
 join application containers to the database's Docker network.
 
-## Review an import
+## Review a migration
 
 Use a disposable, unlinked destination with capacity for a second copy and a
 tested recovery path. In the instance settings, copy the read-only inventory
@@ -426,7 +430,11 @@ configuration invalidates the previous connectivity result.
 
 Daily schedules use an explicit one-hour UTC start window and remain disabled
 until confirmed. A busy instance can defer the start within that hour. A missed
-window skips to the next day. A backup that already started can finish later.
+window skips to the next day. The worker checks the window before probing the
+database and again before pausing it. If the worker was offline or the queue
+did not reach the backup in time, **Backups** shows the missed start and the next
+scheduled window. A newer completed local backup clears the notice. The
+schedule revision stays valid. A backup already in progress can finish later.
 The interruption estimate uses the longest of the last five measured pauses
 that produced a local archive. Upload time is excluded. Treat it as guidance.
 A restore test can follow a local backup when weekly testing is enabled and no
@@ -513,8 +521,19 @@ stale measurements are labelled as such. The worker repeats its authoritative
 capacity checks when provisioning. A setup preview cannot reserve future free
 memory, hostnames or subnets. The worker reuses an exact cached image digest
 when available. It waits for the required services to become healthy within a
-bounded startup period. When Docker stops answering, check the worker and the
-original job before trying again. Reuse an existing instance for a retry.
+bounded startup period. For a failed start, check the worker and original job
+before retrying on the same instance.
+
+For an already running database, a single missed observation leaves routes
+intact. Two consecutive inconclusive observations suspend both routes. The
+worker keeps the memory reservation and schedules an automatic check, starting
+after 15 seconds and doubling the delay up to two minutes. These are minimum
+delays. The check survives worker restarts and never starts containers, connects
+networks or creates volumes. Reopening requires the original generation, healthy
+owned services, verified data volumes, gateway and router on the owned network
+and both recorded domain mappings. An explicit stop takes precedence. Confirmed
+faults and failed starts require operator attention. Test app reachability again
+after recovery.
 
 The overview separates instance health, app connection, outgoing email and data
 protection. A running instance is not presented as fully backed up. Backup time,

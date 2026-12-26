@@ -20,6 +20,12 @@ CREATE TABLE IF NOT EXISTS supabase_domains (
  instance_id TEXT NOT NULL REFERENCES supabase_instances(id),
  zone_id TEXT, record_id TEXT
 );
+CREATE TABLE IF NOT EXISTS supabase_rechecks (
+ instance_id TEXT PRIMARY KEY REFERENCES supabase_instances(id) ON DELETE CASCADE,
+ generation TEXT NOT NULL, next_at INTEGER NOT NULL, delay_ms INTEGER NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS supabase_cancel_recheck AFTER UPDATE ON supabase_instances
+ BEGIN DELETE FROM supabase_rechecks WHERE instance_id=NEW.id; END;
 CREATE TABLE IF NOT EXISTS supabase_jobs (
  id TEXT PRIMARY KEY, instance_id TEXT NOT NULL REFERENCES supabase_instances(id),
  action TEXT NOT NULL CHECK(action IN ('start','stop','backup','restore','rotate','rotate-keys','archive')),
@@ -249,9 +255,23 @@ export class SupabaseStore {
       .prepare("SELECT 1 FROM supabase_jobs WHERE instance_id = ? AND status IN ('queued','running')")
       .get(id));
   }
+  recheck(instance: SupabaseInstance) {
+    if (instance.status !== "error" || instance.error !== "SUPABASE_STATUS_UNAVAILABLE") return;
+    return this.db.sqlite.prepare(
+      "SELECT next_at, delay_ms FROM supabase_rechecks WHERE instance_id=? AND generation=?",
+    ).get(instance.id, instance.generation) as { next_at: number; delay_ms: number } | undefined;
+  }
+  ownsDomains(instance: SupabaseInstance) {
+    return this.db.sqlite.prepare(`
+      SELECT COUNT(*) FROM supabase_domains WHERE instance_id=? AND hostname IN (?,?)
+      AND length(zone_id)>0 AND length(record_id)>0
+    `).pluck().get(instance.id, instance.api_hostname, instance.studio_hostname) === 2;
+  }
   enqueue(id: string, action: SupabaseAction, backupId?: string): SupabaseJob {
     return this.db.sqlite.transaction(() => {
       const instance = this.get(id);
+      if (this.recheck(instance) && action !== "stop")
+        throw conflict("Database availability is being rechecked", "INSTANCE_BUSY");
       if (instance.status === "archived" && action !== "start")
         throw conflict("Instance is archived", "INSTANCE_ARCHIVED");
       if (this.hasActiveJob(id))
@@ -410,6 +430,7 @@ export function presentSupabase(
   instance: SupabaseInstance,
   store: SupabaseStore,
 ) {
+  const recheck = store.recheck(instance);
   return {
     id: instance.id,
     name: instance.name,
@@ -420,6 +441,7 @@ export function presentSupabase(
     status: instance.status,
     databasePort: instance.database_port,
     error: instance.error,
+    recheckAt: recheck ? new Date(recheck.next_at).toISOString() : null,
     createdAt: instance.created_at,
     maintenance: store.maintenanceEstimate(instance.id),
     jobs: store.jobs(instance.id).map((j) => ({

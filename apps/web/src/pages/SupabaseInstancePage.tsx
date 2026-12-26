@@ -39,7 +39,7 @@ import { SupabaseImport } from "@/components/services/SupabaseImport";
 import { SupabaseOverview } from "@/components/services/SupabaseOverview";
 import { SupabaseConnections } from "@/components/services/SupabaseConnections";
 import { SupabaseFunctions } from "@/components/services/SupabaseFunctions";
-import { SupabaseBackups } from "@/components/services/SupabaseBackups";
+import { BackupImpact, SupabaseBackups } from "@/components/services/SupabaseBackups";
 import {
   SupabaseActivity,
   operationLabel,
@@ -55,6 +55,7 @@ import {
 
 export function SupabaseStatus({ instance }: { instance: SupabaseInstance }) {
   const { t } = useI18n();
+  if (instance.recheckAt) return <StatusBadge status="checking" label={t("Rechecking", "Erneute Prüfung")} />;
   const labels = {
     queued: t("Waiting", "Wartet"),
     provisioning: t("Working", "Vorgang läuft"),
@@ -91,7 +92,7 @@ function InstanceWorkspace({ id }: { id: string }) {
       guide: t("Save a copy of your data, check whether it can be restored or schedule automatic backups.", "Sichere deine Daten, teste die Wiederherstellung oder plane automatische Sicherungen."),
       help: t("A test checks a separate copy. Restoring replaces the current data with the selected backup.", "Ein Test prüft eine getrennte Kopie. Eine Wiederherstellung ersetzt die aktuellen Daten durch den gewählten Stand.") },
     { id: "settings", label: t("Settings", "Einstellungen"),
-      guide: t("Set up sign-in emails, review a data import and manage access to this database.", "Richte Anmelde-E-Mails ein, prüfe einen Datenimport und verwalte den Zugang zur Datenbank.") },
+      guide: t("Set up sign-in emails, review a migration and manage access to this database.", "Richte Anmelde-E-Mails ein, prüfe einen Umzug und verwalte den Zugang zur Datenbank.") },
     { id: "activity", label: t("Activity", "Aktivitäten"),
       guide: t("See which tasks finished, which are still running and where something went wrong.", "Hier siehst du, was erledigt ist, welche Aufgaben noch laufen und wo etwas schiefging.") },
   ] as const;
@@ -105,7 +106,7 @@ function InstanceWorkspace({ id }: { id: string }) {
   });
   const connections = useQuery({
     queryKey: ["supabase-connections"],
-    queryFn: api.supabaseConnections,
+    queryFn: ({ signal }) => api.supabaseConnections(signal),
     refetchInterval: 6000,
   });
   const [confirmation, setConfirmation] = useState(""),
@@ -157,6 +158,12 @@ function InstanceWorkspace({ id }: { id: string }) {
     connections.data?.connections.filter(
       (link) => link.instanceId === instance.id,
     ) ?? [];
+  const apps = connections.isSuccess ? links.map(link => link.projectName) : undefined;
+  const firstApp = connections.isSuccess && !links.length && instance.status === "running";
+  const openApps = (projectId?: string) => {
+    if (projectId) setSearch({ tab: "apps", app: projectId });
+    else setSearch(firstApp ? { tab: "apps", connect: "1" } : { tab: "apps" });
+  };
   const ask = (operation: string, backupId?: string) => {
     action.reset();
     setConfirmation("");
@@ -177,10 +184,7 @@ function InstanceWorkspace({ id }: { id: string }) {
           : pending?.action === "stop"
             ? t("Pause this instance?", "Diese Instanz pausieren?")
             : pending?.action === "backup"
-              ? t(
-                  "Create a recovery point?",
-                  "Wiederherstellungspunkt erstellen?",
-                )
+              ? t("Create a backup?", "Backup erstellen?")
               : t("Renew the Studio password?", "Studio-Passwort erneuern?");
   return (
     <div className="flex min-w-0 flex-col gap-6">
@@ -195,8 +199,11 @@ function InstanceWorkspace({ id }: { id: string }) {
         actions={
           <div className="flex flex-wrap items-center gap-3">
             <SupabaseStatus instance={instance} />
-            {instance.status === "running" ? (
-              <Button asChild>
+            {firstApp && tab !== "apps" && (
+              <Button onClick={() => openApps()} disabled={busy}>{t("Connect app", "App verbinden")}</Button>
+            )}
+            {instance.recheckAt ? <Spinner /> : instance.status === "running" ? (
+              <Button asChild variant={firstApp || tab === "apps" ? "outline" : "default"}>
                 <Link
                   to={`/studio/${instance.id}/launch`}
                   target="_blank"
@@ -231,7 +238,7 @@ function InstanceWorkspace({ id }: { id: string }) {
           </AlertDescription>
         </Alert>
       )}
-      {current && (
+      {current && !(current.operation?.kind === "connection-check" && (tab === "apps" || tab === "overview")) && (
         <Alert>
           <Spinner />
           <AlertTitle>{operationLabel(current, t)}</AlertTitle>
@@ -240,7 +247,17 @@ function InstanceWorkspace({ id }: { id: string }) {
           </AlertDescription>
         </Alert>
       )}
-      {instance.error && (
+      {instance.recheckAt ? (
+        <Alert role="status">
+          <AlertTitle>{t("Database status temporarily unknown", "Datenbankstatus vorübergehend unklar")}</AlertTitle>
+          <AlertDescription>
+            {t("Access is paused. Shelter checks the services and storage automatically. No restart is needed.",
+               "Der Zugriff pausiert. Shelter prüft Dienste und Speicher automatisch. Du musst nichts neu starten.")}
+            {" "}{t("Next check from", "Nächste Prüfung ab")}{" "}
+            <time dateTime={instance.recheckAt}>{new Date(instance.recheckAt).toLocaleTimeString(locale)}</time>
+          </AlertDescription>
+        </Alert>
+      ) : instance.error && (
         <Alert variant="destructive">
           <AlertTitle>
             {t(
@@ -261,12 +278,13 @@ function InstanceWorkspace({ id }: { id: string }) {
         <SectionTabs label={t("Database sections", "Datenbankbereiche")} items={tabs}
           selected={tab} onSelect={value => setSearch({ tab: value })} />
         <TabsContent value="overview">
-          <SupabaseOverview instance={instance} connections={links} connectionsReady={connections.isSuccess} navigate={(tab) => setSearch({ tab })} />
+          <SupabaseOverview instance={instance} connections={links} connectionsReady={connections.isSuccess} navigate={(tab, app) => tab === "apps" ? openApps(app) : setSearch({ tab })} />
         </TabsContent>
         <TabsContent value="apps">
           <Card>
             <CardContent>
-              <SupabaseConnections instance={instance} />
+              <SupabaseConnections instance={instance} startOpen={firstApp && search.get("connect") === "1"}
+                focusApp={search.get("app")} />
             </CardContent>
           </Card>
         </TabsContent>
@@ -287,7 +305,7 @@ function InstanceWorkspace({ id }: { id: string }) {
           </Card>
         </TabsContent>
         <TabsContent value="backups">
-          <SupabaseBackups instance={instance} busy={busy} onAction={ask} />
+          <SupabaseBackups instance={instance} apps={apps} busy={busy || !!instance.recheckAt} onAction={ask} />
         </TabsContent>
         <TabsContent value="settings" className="flex max-w-5xl flex-col gap-6">
           <Card>
@@ -342,7 +360,7 @@ function InstanceWorkspace({ id }: { id: string }) {
                     <h3 className="text-sm font-medium">{t("Instance availability", "Verfügbarkeit der Instanz")}</h3>
                     <p className="text-sm text-muted-foreground">{t("Pausing keeps your data. Connected apps are unavailable until you restart.", "Beim Pausieren bleiben deine Daten erhalten. Verbundene Apps sind bis zum Neustart nicht erreichbar.")}</p>
                   </div>
-                  {instance.status === "running" ? (
+                  {instance.status === "running" || instance.recheckAt ? (
                     <Button variant="outline" disabled={busy} onClick={() => ask("stop")}>{t("Pause instance", "Instanz pausieren")}</Button>
                   ) : (
                     <Button variant="outline" disabled={busy} onClick={() => action.mutate({ action: "start" })}>{t("Start instance", "Instanz starten")}</Button>
@@ -353,21 +371,21 @@ function InstanceWorkspace({ id }: { id: string }) {
                     <h3 className="text-sm font-medium">{t("Studio access", "Studio-Zugang")}</h3>
                     <p className="text-sm text-muted-foreground">{t("Replace the password used for manual Studio sign-in.", "Ersetzt das Passwort für die manuelle Anmeldung im Studio.")}</p>
                   </div>
-                  <Button variant="outline" disabled={busy} onClick={() => ask("rotate")}>{t("Renew Studio password", "Studio-Passwort erneuern")}</Button>
+                  <Button variant="outline" disabled={busy || !!instance.recheckAt} onClick={() => ask("rotate")}>{t("Renew Studio password", "Studio-Passwort erneuern")}</Button>
                 </div>
                 <div className="flex flex-col gap-3 py-5 sm:flex-row sm:items-center sm:justify-between">
                   <div className="flex min-w-0 flex-col gap-1">
                     <h3 className="text-sm font-medium">{t("API keys", "API-Schlüssel")}</h3>
                     <p className="text-sm text-muted-foreground">{t("Existing keys stop working. Connected apps need to be updated.", "Bisherige Schlüssel werden ungültig. Verbundene Apps müssen aktualisiert werden.")}</p>
                   </div>
-                  <Button variant="outline" disabled={busy} onClick={() => ask("rotate-keys")}>{t("Renew API keys", "API-Schlüssel erneuern")}</Button>
+                  <Button variant="outline" disabled={busy || !!instance.recheckAt} onClick={() => ask("rotate-keys")}>{t("Renew API keys", "API-Schlüssel erneuern")}</Button>
                 </div>
                 <div className="flex flex-col gap-3 pt-5 sm:flex-row sm:items-center sm:justify-between">
                   <div className="flex min-w-0 flex-col gap-1">
                     <h3 className="text-sm font-medium">{t("Archive instance", "Instanz archivieren")}</h3>
                     <p className="text-sm text-muted-foreground">{t("Stop this instance and disconnect its apps. Data and backups are retained.", "Stoppt die Instanz und trennt ihre Apps. Daten und Backups bleiben erhalten.")}</p>
                   </div>
-                  <Button variant="destructive" disabled={busy || instance.status === "archived"} onClick={() => ask("archive")}>{t("Archive instance", "Instanz archivieren")}</Button>
+                  <Button variant="destructive" disabled={busy || !!instance.recheckAt || instance.status === "archived"} onClick={() => ask("archive")}>{t("Archive instance", "Instanz archivieren")}</Button>
                 </div>
               </div>
               <p className="mt-6 text-xs text-muted-foreground">{instance.version}</p>
@@ -429,9 +447,9 @@ function InstanceWorkspace({ id }: { id: string }) {
                           "Verbundene Apps können bis zum erneuten Start nicht auf ihre Datenbank zugreifen.",
                         )
                       : pending?.action === "backup"
-                        ? t(
-                            "The instance pauses briefly while its data is copied. Connected apps may be temporarily unavailable.",
-                            "Die Instanz pausiert kurz während der Datenkopie. Verbundene Apps können vorübergehend nicht erreichbar sein.",
+                        ? instance.status === "stopped" ? t("The database will stay paused.", "Die Datenbank bleibt pausiert.") : t(
+                            "The database pauses while its data is copied. Connected apps may be temporarily unavailable.",
+                            "Die Datenbank pausiert während der Datenkopie. Verbundene Apps können vorübergehend nicht erreichbar sein.",
                           )
                         : t(
                             "Existing manual Studio credentials will stop working.",
@@ -439,6 +457,9 @@ function InstanceWorkspace({ id }: { id: string }) {
                           )}
             </DialogDescription>
           </DialogHeader>
+          {pending?.action === "backup" && instance.status !== "stopped" && (
+            <BackupImpact instance={instance} apps={apps} />
+          )}
           {chosenBackup && (
             <p className="text-sm">
               <span className="block text-muted-foreground">{t("Recovery point", "Wiederherstellungspunkt")}</span>

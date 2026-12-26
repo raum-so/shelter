@@ -188,6 +188,15 @@ export class SupabaseDeliveries {
     if (row.phase !== "deploying") throw conflict("Operation no longer current", "CONNECTION_CHANGED");
     this.validate(row, row.previous_deployment_id);
   }
+  assertProbe(projectId: string, instanceId: string, tokenId: string | undefined, id: string, jobId?: string) {
+    const row = this.current(projectId);
+    if (!row || row.id !== id || !row.publish || !row.deployment_id ||
+        row.instance_id !== instanceId || row.token_id !== (tokenId ?? null) ||
+        (jobId === undefined ? row.phase !== "deploying" : row.phase !== "checking" || row.job_id !== jobId))
+      throw conflict("The reviewed connection is no longer current", "CONNECTION_CHANGED");
+    // The automatic check is part of the same publication, including its original grant.
+    this.validate(row, row.deployment_id);
+  }
   fail(projectId: string, code: string) {
     const now = new Date().toISOString();
     const row = this.current(projectId);
@@ -252,7 +261,7 @@ export class SupabaseDeliveries {
           .get(instance.id)
       )
         return;
-      const job = links.queueCheck(instance.id, projectId, row.token_id ?? undefined);
+      const job = links.queueCheck(instance.id, projectId, row.token_id ?? undefined, row.id);
       this.db.sqlite
         .prepare("UPDATE supabase_deliveries SET phase='checking',job_id=?,updated_at=? WHERE id=?")
         .run(job.id, now, row.id);

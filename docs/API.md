@@ -437,6 +437,13 @@ For a prepare-only workflow, omit `publish` or send `false`. Setting `replace`
 requires an explicit decision about conflicting names.
 Read the connection's delivery status to distinguish preparation, publication
 and testing. An accepted operation does not guarantee completion.
+A publication's automatic check retains the original authorization and is bound
+to its delivery, job, project, instance and active deployment. The worker
+revalidates permissions before the request and when recording the result.
+Revoking a token can leave an active deployment with an outstanding check.
+Use an authorized standalone test for that deployment instead of resubmitting
+the publication. The panel and agent diagnostics share the following
+[`nextStep` values](#agent-database-diagnostics).
 
 Creation also accepts `connection: { projectId, urlVariable?, keyVariable?, replace?, revision?, publish? }`.
 Publishing with creation additionally requires `deployments:write`.
@@ -536,9 +543,23 @@ Build memory remains independent in Settings → Builds.
 creation order. The server checks the instance grant and filters by project
 grant before evaluating connection settings. `connectionsTruncated` indicates
 more visible rows. Each row contains `projectId`, `projectName`, `status`,
-`checkedAt` (nullable) and `nextStep` (`wait`, `review_service`, `repair`,
-`redeploy`, `test`, `review_test` or `verified`). No checks or deployments are
-triggered by this request. Missing rows do not imply absence of other consumers.
+`checkedAt` (nullable) and `nextStep`. Reading the status never starts a test
+or deployment. Missing rows do not imply absence of other consumers.
+
+| `nextStep` | Action |
+| --- | --- |
+| `wait`, `deploying`, `checking` | Wait for preparation, the current publication or the running test. |
+| `rechecking` | The worker is verifying the database after missing observations. Wait for the next check. |
+| `review_service`, `repair` | Review database availability or connection settings. |
+| `redeploy` | Review a production update for staged settings or a new managed key. |
+| `test`, `review_test` | Test the active app or investigate its failed check. |
+| `review_address` | Review the new sign-in destination after a successful connectivity check. |
+| `verified` | The last public-key Auth health request from this deployment succeeded. |
+
+The instance's nullable `recheckAt` is the earliest automatic recheck time.
+The agent's optional `schedule` contains only `nextAt` and `missedAt` (nullable
+UTC timestamps). The panel backup policy also returns `missedAt`. Neither
+time changes the revision required to save a policy.
 
 The response lists the most recent 50 backups with a `compatible` flag. This flag covers readiness and template version. Check `verification.coverage` for evidence tied to the archive. Restore and external upload errors are separate. Use `verification.offsiteAt` with `currentDestination === true` and no `uploadError` to identify a copy verified against the current archive and saved target. Historical times can refer to an older target. A capacity refusal leaves earlier test evidence in place. Check the latest job before reporting the result of a new test. A missing or unverified data volume can leave a running service online while a backup fails. In this case `storage` includes the `issue` (`missing` or `unverified`), `compatibleBackups` count and `nextStep` (`check_storage` or `review_backups`). A null or absent field does not prove that the volumes are available.
 

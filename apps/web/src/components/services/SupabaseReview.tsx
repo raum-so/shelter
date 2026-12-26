@@ -1,3 +1,4 @@
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { useExpertMode } from '@/components/ExpertMode';
 import type { ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -30,6 +31,31 @@ export function useConnectionReview(
     staleTime: 0,
     refetchOnWindowFocus: false,
   });
+}
+
+export function PublicationChoice({ id, publish, onChange, disabled }: {
+  id: string; publish: boolean; onChange: (value: boolean) => void; disabled: boolean;
+}) {
+  const { t } = useI18n();
+  const options = [
+    ["prepare", t("Prepare for the next publication", "Für die nächste Veröffentlichung vorbereiten")],
+    ["publish", t("Publish and test now", "Jetzt veröffentlichen und testen")],
+  ] as const;
+  return (
+    <fieldset className="grid min-w-0 gap-2">
+      <legend className="mb-2 text-sm font-medium">{t("When should the app change?", "Wann soll sich die App ändern?")}</legend>
+      <RadioGroup disabled={disabled} value={publish ? "publish" : "prepare"} onValueChange={value => onChange(value === "publish")}
+        aria-label={t("Publication", "Veröffentlichung")}>
+        {options.map(([value, name]) => (
+          <label key={value} htmlFor={id + "-" + value}
+            className="flex min-w-0 cursor-pointer items-start gap-3 rounded-lg border p-3 text-sm leading-5 has-[[aria-checked=true]]:border-primary/50 has-[[aria-checked=true]]:bg-primary/5">
+            <RadioGroupItem value={value} id={id + "-" + value} className="mt-0.5" />
+            {name}
+          </label>
+        ))}
+      </RadioGroup>
+    </fieldset>
+  );
 }
 
 export function SupabaseReview({
@@ -94,17 +120,19 @@ export function SupabaseReview({
               </FieldLabel>
             </Field>
           )}
-          <p className="text-sm text-muted-foreground">
-            {publish
-              ? t(
-                  "Shelter updates production and tests the connection from the app. Previews stay separate.",
-                  "Shelter aktualisiert die Live-App und prüft von dort die Verbindung. Vorschauen bleiben getrennt.",
-                )
-              : t(
-                  "The settings take effect on the next deployment. Previews stay separate.",
-                  "Die Einstellungen gelten ab der nächsten Veröffentlichung. Vorschauen bleiben getrennt.",
-                )}
-          </p>
+          <div className="grid min-w-0 gap-1 text-sm text-muted-foreground" aria-live="polite">
+            <p className="break-words font-medium text-foreground [overflow-wrap:anywhere]">
+              {data.projectName}
+              {publish && <> · {data.source === "git"
+                ? t("Latest commit on", "Letzter Commit auf") + " " + data.branch
+                : t("Current project upload", "Aktueller Projekt-Upload")}</>}
+            </p>
+            <p>{publish
+              ? t("Shelter publishes this version and tests whether the live app can reach Supabase. Previews stay separate.",
+                  "Shelter veröffentlicht diese Version und prüft, ob die Live-App Supabase erreicht. Vorschauen bleiben getrennt.")
+              : t("Shelter saves the settings. The live app stays as it is until the next publication.",
+                  "Shelter speichert die Einstellungen. Die Live-App bleibt bis zur nächsten Veröffentlichung unverändert.")}</p>
+          </div>
           {data.busy && (
             <p className="text-sm text-muted-foreground" role="status">
               {t(
@@ -136,13 +164,6 @@ export function SupabaseReview({
             {children}
             {data && (
               <>
-                {publish && (
-                  <p className="break-all">
-                    {data.source === "git"
-                      ? t("Latest commit on", "Letzter Commit auf") + " " + data.branch
-                      : t("Current project upload", "Aktueller Projekt-Upload")}
-                  </p>
-                )}
                 <p className="break-all">
                   {data.changes.length
                     ? data.changes.join(" · ")

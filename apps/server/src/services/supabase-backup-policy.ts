@@ -177,6 +177,26 @@ export class SupabaseBackupPolicy {
       throw conflict("Configure external storage first", "BACKUP_DESTINATION_REQUIRED");
     return storageReview(target, row.encrypted_destination);
   }
+  recordMissedWindow(id: string, start: number) {
+    if (!Number.isFinite(start)) return;
+    const key = "supabase.backup.missed." + id;
+    const last = this.db.getSetting(key);
+    if (!last || Date.parse(last) < start) this.db.setSetting(key, new Date(start).toISOString());
+  }
+  missedWindow(id: string) {
+    const missed = this.db.getSetting("supabase.backup.missed." + id);
+    if (!missed) return null;
+    const recovered = this.db.sqlite.prepare(
+      "SELECT 1 FROM supabase_backups WHERE instance_id=? AND status='ready' AND created_at>=? LIMIT 1",
+    ).get(id, missed);
+    return recovered ? null : missed;
+  }
+  scheduleStatus(id: string) {
+    const row = this.db.sqlite.prepare("SELECT next_at FROM supabase_backup_policies WHERE enabled=1 AND instance_id=?")
+      .get(id) as { next_at: string | null } | undefined;
+    const missedAt = this.missedWindow(id);
+    return row || missedAt ? { nextAt: row?.next_at ?? null, missedAt } : null;
+  }
   get(id: string) {
     const row = this.row(id),
       s3 = this.destination(row);
@@ -193,6 +213,7 @@ export class SupabaseBackupPolicy {
       ...settings,
       policyRevision,
       nextAt: row?.next_at ?? null,
+      missedAt: this.missedWindow(id),
       destination: s3 ? ("s3" as const) : ("local" as const),
       ...(s3 && row?.encrypted_destination ? storageReview(s3, row.encrypted_destination) : {}),
       s3: s3
@@ -283,9 +304,12 @@ export class SupabaseBackupPolicy {
         now.getTime() >= window + 3600_000 ||
         now.getUTCHours() !== row.hour_utc
       ) {
-        this.db.sqlite
-          .prepare("UPDATE supabase_backup_policies SET next_at=? WHERE instance_id=? AND next_at=?")
-          .run(nextAt(row.hour_utc, now), row.instance_id, row.next_at);
+        this.db.sqlite.transaction(() => {
+          const advanced = this.db.sqlite
+            .prepare("UPDATE supabase_backup_policies SET next_at=? WHERE instance_id=? AND enabled=1 AND next_at=?")
+            .run(nextAt(row.hour_utc, now), row.instance_id, row.next_at);
+          if (advanced.changes) this.recordMissedWindow(row.instance_id, window);
+        }).immediate();
         continue;
       }
       const instance = store.get(row.instance_id);

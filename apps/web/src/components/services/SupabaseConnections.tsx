@@ -1,3 +1,5 @@
+import { connectionBusy, connectionLabel, connectionStep } from "./connection-step";
+import { PublicationChoice } from "./SupabaseReview";
 import { WithHelp } from '@/components/Help';
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -28,12 +30,11 @@ import {
 } from "@/components/ui/alert-dialog";
 
 type Context =
-  | { instance: SupabaseInstance; project?: never }
+  | { instance: SupabaseInstance; project?: never; startOpen?: boolean; focusApp?: string | null }
   | { project: { id: string; name: string }; instance?: never; startOpen?: boolean; updateInstance?: string };
 
 export function canReviewAppUpdate(link: SupabaseConnection) {
-  return link.status === "redeploy_required" ||
-    (link.status === "needs_update" && link.errorCode === "KEYS_CHANGED");
+  return connectionStep(link) === "redeploy";
 }
 function message(error: unknown, t: ReturnType<typeof useI18n>["t"]) {
   const details = error instanceof ApiError ? error.details : null;
@@ -86,7 +87,7 @@ export function SupabaseConnections(context: Context) {
   const client = useQueryClient();
   const catalog = useQuery({
     queryKey: ["supabase-connections"],
-    queryFn: api.supabaseConnections,
+    queryFn: ({ signal }) => api.supabaseConnections(signal),
     refetchInterval: 5000,
   });
   const instances = useQuery({
@@ -97,7 +98,8 @@ export function SupabaseConnections(context: Context) {
   });
   const initialUpdate = context.project ? context.updateInstance : undefined;
   const [updateId, setUpdateId] = useState(initialUpdate && context.project ? context.project.id : "");
-  const [editing, setEditing] = useState(Boolean(initialUpdate || (context.project && context.startOpen))),
+  const [publish, setPublish] = useState(false);
+  const [editing, setEditing] = useState(Boolean(initialUpdate || context.startOpen)),
     [choice, setSelected] = useState<string | null>(initialUpdate ?? null);
   const [customUrl, setUrlVariable] = useState<string | null>(null),
     [customKey, setKeyVariable] = useState<string | null>(null);
@@ -108,6 +110,10 @@ export function SupabaseConnections(context: Context) {
     catalog.data?.connections.filter((link) =>
       context.instance ? link.instanceId === id : link.projectId === id,
     ) ?? [];
+  if (context.instance && context.focusApp) {
+    const index = links.findIndex(link => link.projectId === context.focusApp);
+    if (index > 0) links.unshift(...links.splice(index, 1));
+  }
   const projectId = context.project?.id ?? choice ?? "";
   const existing = catalog.data?.connections.find((link) => link.projectId === projectId);
   const inactive =
@@ -130,13 +136,25 @@ export function SupabaseConnections(context: Context) {
   useEffect(() => {
     if (choice === null && onlyInstance) setSelected(onlyInstance);
   }, [choice, onlyInstance]);
+  // Another tab may already have submitted the reviewed update. Retire
+  // the old form as soon as the receipt changes, even for a manual test.
+  useEffect(() => {
+    if (!editing || !existing || existing.instanceId !== instanceId) return;
+    if (!connectionBusy(existing) && !(updateId && !canReviewAppUpdate(existing))) return;
+    setEditing(false);
+    setUpdateId("");
+    setPublish(false);
+    setConsent("");
+  }, [editing, existing, instanceId, updateId]);
   const defaults = catalog.data?.projects.find((project) => project.id === projectId);
   const urlVariable = customUrl ?? existing?.urlVariable ?? defaults?.urlVariable ?? "";
   const keyVariable = customKey ?? existing?.keyVariable ?? defaults?.keyVariable ?? "";
   // Never reuse a review for the old database under a newly linked instance's name.
   const changedTarget = !!updateId && existing?.instanceId !== instanceId;
+  const sharedBy = catalog.data?.connections.filter(link => link.projectId !== projectId && link.instanceId === instanceId) ?? [];
   const available =
     !changedTarget &&
+    !(existing && connectionBusy(existing)) &&
     !!selected &&
     !!options?.some((option) => option.id === selected) &&
     (!context.instance || context.instance.status === "running") &&
@@ -155,10 +173,11 @@ export function SupabaseConnections(context: Context) {
     !review.isFetching &&
     (!review.data.replacement || consent === review.data.revision);
   function refresh() {
-    void client.invalidateQueries({ queryKey: ["supabase-connections"] });
     void client.invalidateQueries({ queryKey: ["supabase"] });
     void client.invalidateQueries({ queryKey: ["project"] });
     void client.invalidateQueries({ queryKey: ["projects"] });
+    void client.invalidateQueries({ queryKey: ["supabase-connection-review"] });
+    return client.invalidateQueries({ queryKey: ["supabase-connections"] });
   }
   const connect = useMutation({
     mutationFn: (input: { instanceId: string; connection: SupabaseConnectionInput }) =>
@@ -177,7 +196,7 @@ export function SupabaseConnections(context: Context) {
           "Verbindung gespeichert. Der Status unten zeigt den nächsten Schritt.",
         ),
       );
-      refresh();
+      return refresh();
     },
   });
   const disconnect = useMutation({
@@ -194,7 +213,7 @@ export function SupabaseConnections(context: Context) {
               "Zuordnung und verwaltete Variablen entfernt. Stelle die App erneut bereit, um das zu übernehmen.",
             ),
       );
-      refresh();
+      return refresh();
     },
   });
   const cancel = useMutation({
@@ -207,34 +226,31 @@ export function SupabaseConnections(context: Context) {
           "Verbindung abgebrochen. Datenbank und gespeicherte Einstellungen bleiben erhalten.",
         ),
       );
-      refresh();
+      return refresh();
     },
     onError: refresh,
   });
   const check = useMutation({
     mutationFn: (link: SupabaseConnection) => api.supabaseCheckConnection(link.instanceId, link.projectId),
     onSuccess: () => {
-      setNotice(
-        t(
-          "Connection test queued. The result will appear here.",
-          "Verbindungstest gestartet. Das Ergebnis erscheint hier.",
-        ),
-      );
-      refresh();
+      setNotice("");
+      return refresh();
     },
+    onError: refresh,
   });
   const redirect = useMutation({
     mutationFn: (link: SupabaseConnection) =>
       api.addSupabaseRedirect(link.instanceId, link.projectId, link.suggestedSiteUrl!),
     onSuccess: () => {
-      setNotice(t("Sign-in address queued.", "Anmeldeziel wird übernommen."));
-      refresh();
+      setNotice("");
+      return refresh();
     },
     onError: refresh,
   });
   const busy =
     redirect.isPending || connect.isPending || disconnect.isPending || cancel.isPending || check.isPending;
   function select(value: string) {
+    setPublish(false);
     setSelected(value);
     setConsent("");
     connect.reset();
@@ -279,7 +295,7 @@ export function SupabaseConnections(context: Context) {
     error: t("Needs review", "Prüfung erforderlich"),
     needs_update: t("Update needed", "Aktualisierung nötig"),
     redeploy_required: t("Redeploy app", "App neu bereitstellen"),
-    ready: t("Variables up to date", "Variablen aktuell"),
+    ready: t("App live", "App online"),
     unavailable: t("Supabase paused", "Supabase pausiert"),
   };
   return (
@@ -298,16 +314,15 @@ export function SupabaseConnections(context: Context) {
             </p>
           </div>
           <Button
-            variant="outline"
+            variant={context.instance && !links.length ? "default" : "outline"}
             size="sm"
+            className={context.instance && editing && !updateId ? "hidden" : undefined}
             disabled={
               busy ||
               catalog.isPending ||
               (!!context.instance && context.instance.status !== "running") ||
               (!!context.project &&
-                links.some((link) =>
-                  ["preparing", "deploying", "checking"].includes(link.delivery?.phase ?? ""),
-                ))
+                links.some(connectionBusy))
             }
             onClick={() => edit()}
           >
@@ -371,10 +386,12 @@ export function SupabaseConnections(context: Context) {
         )
       ) : (
         links.map((link) => {
-          const updating = editing && updateId === link.projectId;
+          const step = connectionStep(link);
+          const running = connectionBusy(link);
+          const updating = !running && editing && updateId === link.projectId && step === "redeploy";
           const appUpdate = canReviewAppUpdate(link);
           const phase = link.delivery?.phase;
-          const running = phase === "preparing" || phase === "deploying" || phase === "checking";
+
           return (
             <div key={link.projectId} className="flex flex-col gap-3 rounded-lg border p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -386,34 +403,37 @@ export function SupabaseConnections(context: Context) {
                 >
                   {context.instance ? link.projectName : link.instanceName}
                 </Link>
-                <Badge variant={link.status === "ready" && link.verification?.ok ? "secondary" : "outline"}>
-                  {link.status === "ready" && link.verification?.ok
-                    ? t("Connection tested", "Verbindung getestet")
-                    : labels[link.status]}
+                <Badge variant={step === "verified" ? "secondary" : "outline"}>
+                  {step === "review_address" ? t("Supabase reachable", "Supabase erreichbar")
+                    : step === "review_test" ? t("Test failed", "Test fehlgeschlagen")
+                    : step === "verified" || running ? connectionLabel(link, t) : labels[link.status]}
                 </Badge>
               </div>
-              {!updating && !(link.status === "ready" && link.verification?.ok) && (
-                <ol
-                  className="flex flex-wrap gap-x-5 gap-y-2 text-xs text-muted-foreground"
-                  aria-label={t("Connection progress", "Verbindungsfortschritt")}
-                >
+              {!updating && !["verified", "review_address", "review_service", "rechecking"].includes(step) && (
+                <ol className="flex flex-wrap gap-x-5 gap-y-2 text-xs text-muted-foreground"
+                  aria-label={t("Connection progress", "Verbindungsfortschritt")}>
                   {[
-                    [
-                      t("Settings saved", "Einstellungen gespeichert"),
-                      !["pending", "error", "needs_update"].includes(link.status),
-                    ],
-                    [t("App deployed", "App bereitgestellt"), link.status === "ready"],
-                    [
-                      t("Connection tested", "Verbindung getestet"),
-                      link.status === "ready" && Boolean(link.verification?.ok),
-                    ],
-                  ].map(([label, done]) => (
-                    <li key={String(label)} className="flex items-center gap-1.5">
-                      {done ? (
-                        <CheckCircle2 className="size-3.5 text-success" />
-                      ) : (
-                        <Circle className="size-3.5" />
-                      )}
+                    {
+                      label: ["pending", "error", "needs_update"].includes(link.status)
+                        ? t("Settings pending", "Einstellungen offen")
+                        : t("Settings saved", "Einstellungen gespeichert"),
+                      done: !["pending", "error", "needs_update"].includes(link.status),
+                    },
+                    {
+                      label: link.status === "ready"
+                        ? t("App deployed", "App bereitgestellt")
+                        : t("Publication pending", "Veröffentlichung offen"),
+                      done: link.status === "ready",
+                    },
+                    {
+                      label: step === "review_test" ? t("Test failed", "Test fehlgeschlagen")
+                        : step === "checking" ? t("Test in progress", "Test läuft") : t("Test pending", "Test steht aus"),
+                      done: false,
+                    },
+                  ].map(({ label, done }) => (
+                    <li key={label} className="flex items-center gap-1.5">
+                      {done ? <CheckCircle2 className="size-3.5 text-success" aria-hidden="true" />
+                        : <Circle className="size-3.5" aria-hidden="true" />}
                       {label}
                     </li>
                   ))}
@@ -448,9 +468,10 @@ export function SupabaseConnections(context: Context) {
               {running && (
                 <p className="flex items-center gap-2 text-sm text-muted-foreground" role="status">
                   <Spinner />
-                  {phase === "checking"
+                  {step === "rechecking" ? t("Shelter will check automatically. No restart is needed.", "Shelter prüft automatisch weiter. Du musst nichts neu starten.")
+                    : step === "checking"
                     ? t("Testing from the app…", "Verbindung wird aus der App geprüft…")
-                    : phase === "deploying"
+                    : step === "deploying"
                       ? t("Updating production…", "Live-App wird aktualisiert…")
                       : t("Preparing the connection…", "Verbindung wird vorbereitet…")}
                 </p>
@@ -463,7 +484,7 @@ export function SupabaseConnections(context: Context) {
                   </Button>
                 </div>
               )}
-              {phase === "failed" &&
+              {!running && step !== "test" && step !== "review_test" && phase === "failed" &&
                 link.delivery?.errorCode !== "CONNECTION_CANCELLED" &&
                 !link.verification?.ok && (
                   <Alert variant="destructive">
@@ -494,7 +515,7 @@ export function SupabaseConnections(context: Context) {
                                 )}
                       {link.delivery?.deploymentId && (
                         <Link
-                          className="underline"
+                          className="block underline"
                           to={`/projects/${link.projectId}/deployments/${link.delivery.deploymentId}`}
                         >
                           {t("View deployment", "Deployment ansehen")}
@@ -503,18 +524,21 @@ export function SupabaseConnections(context: Context) {
                     </AlertDescription>
                   </Alert>
                 )}
-              {link.suggestedSiteUrl && !running && ["ready", "redeploy_required"].includes(link.status) && (
-                <div className="grid gap-1 text-sm">
+              {link.suggestedSiteUrl && step === "review_address" && (
+                <div className="grid gap-2 text-sm">
                   <p>
                     {t(
                       "Allow sign-in on your new app address?",
                       "Anmeldung an der neuen App-Adresse erlauben?",
                     )}
                   </p>
-                  <p className="break-all font-mono text-xs text-muted-foreground">{link.suggestedSiteUrl}</p>
+                  <div className="grid min-w-0 gap-1 break-all text-xs text-muted-foreground">
+                    {link.siteUrl && <span>{t("Previous", "Bisher")} · {link.siteUrl}</span>}
+                    <span className="font-medium text-foreground">{t("New", "Neu")} · {link.suggestedSiteUrl}</span>
+                  </div>
                   <AlertDialog>
                     <AlertDialogTrigger asChild>
-                      <Button disabled={busy} className="w-fit" variant="outline" size="sm">
+                      <Button disabled={busy} className="w-fit" size="sm">
                         {t("Review address", "Adresse prüfen")}
                       </Button>
                     </AlertDialogTrigger>
@@ -530,7 +554,18 @@ export function SupabaseConnections(context: Context) {
                           )}
                         </AlertDialogDescription>
                       </AlertDialogHeader>
-                      <p className="break-all font-mono text-sm">{link.suggestedSiteUrl}</p>
+                      <dl className="grid min-w-0 gap-1 text-sm">
+                        {link.siteUrl && <>
+                          <dt className="text-muted-foreground">{t("Previous address", "Bisherige Adresse")}</dt>
+                          <dd className="mb-2 break-all">{link.siteUrl}</dd>
+                        </>}
+                        <dt className="text-muted-foreground">{t("New address", "Neue Adresse")}</dt>
+                        <dd className="break-all">{link.suggestedSiteUrl}</dd>
+                      </dl>
+                      <p className="text-sm text-muted-foreground">{t(
+                        "Review the exact paths for sign-in and password resets too. Adding the address alone does not test these flows.",
+                        "Prüfe auch die genauen Pfade für Anmeldung und Passwort-Reset. Die Freigabe der Adresse testet diese Abläufe nicht.",
+                      )}</p>
                       <AlertDialogFooter>
                         <AlertDialogCancel>{t("Cancel", "Abbrechen")}</AlertDialogCancel>
                         <AlertDialogAction onClick={() => redirect.mutate(link)}>
@@ -597,7 +632,16 @@ export function SupabaseConnections(context: Context) {
                   </div>
                 </div>
               )}
-              {!running && link.status === "ready" && !link.verification && (
+              {step === "test" && phase === "failed" && (
+                <p className="text-sm" role="status">
+                  {link.delivery?.errorCode === "ACCESS_EXPIRED" &&
+                    t("The original permission is no longer valid. ", "Die ursprüngliche Freigabe ist nicht mehr gültig. ")}
+                  {t(
+                  "The app is live. Only the connection test is missing. No new publication is needed.",
+                  "Die App ist online. Nur der Verbindungstest fehlt. Eine neue Veröffentlichung ist nicht nötig.",
+                )}</p>
+              )}
+              {step === "test" && phase !== "failed" && (
                 <p className="text-sm text-muted-foreground">
                   {t(
                     "Test whether Supabase is reachable from the app’s network. Your application code must use the saved variables.",
@@ -605,7 +649,7 @@ export function SupabaseConnections(context: Context) {
                   )}
                 </p>
               )}
-              {!updating && (link.status === "error" || link.status === "needs_update") && (
+              {!running && !updating && (link.status === "error" || link.status === "needs_update") && (
                 <p className="text-sm text-muted-foreground">
                   {link.errorCode === "KEYS_CHANGED"
                     ? t(
@@ -618,7 +662,7 @@ export function SupabaseConnections(context: Context) {
                       )}
                 </p>
               )}
-              {link.verification && (
+              {!running && link.verification && (
                 <p className="text-sm" role="status">
                   {link.verification.ok
                     ? t(
@@ -634,6 +678,26 @@ export function SupabaseConnections(context: Context) {
                   </span>
                 </p>
               )}
+              {!running && link.verification?.ok && (
+                <Collapsible>
+                  <CollapsibleTrigger asChild>
+                    <Button type="button" variant="ghost" size="sm" className="-ml-2">
+                      <ChevronDown data-icon="inline-start" />
+                      {t("What else should I test?", "Was sollte ich noch testen?")}
+                    </Button>
+                  </CollapsibleTrigger>
+                  <CollapsibleContent className="text-sm text-muted-foreground">
+                    <p>{t("The test reaches the sign-in service with the public key. Check these steps separately in a test app.",
+                          "Der Test erreicht den Anmeldedienst mit dem öffentlichen Schlüssel. Prüfe diese Schritte separat in einer Test-App.")}</p>
+                    <ul className="mt-2 grid list-disc gap-1 pl-5">
+                      <li>{t("Sign in and reset a password. Both links should return to the intended page.",
+                            "Melde dich an und setze ein Passwort zurück. Beide Links sollen zur richtigen Seite führen.")}</li>
+                      <li>{t("Compare a guest and two test accounts. Each must see only its own permitted data and private files.",
+                            "Vergleiche einen Gast und zwei Testkonten. Jedes darf nur die erlaubten Daten und privaten Dateien sehen.")}</li>
+                    </ul>
+                  </CollapsibleContent>
+                </Collapsible>
+              )}
               {!updating && (
                 <div className="flex flex-wrap gap-2">
                   {!running && link.status === "ready" && (
@@ -647,7 +711,7 @@ export function SupabaseConnections(context: Context) {
                       onClick={() => check.mutate(link)}
                     >
                       <ShieldCheck data-icon="inline-start" />
-                      {t("Test connection", "Verbindung testen")}
+                      {step === "review_test" ? connectionLabel(link, t) : t("Test connection", "Verbindung testen")}
                     </Button>
                   )}
                   {!running && appUpdate && (
@@ -665,7 +729,7 @@ export function SupabaseConnections(context: Context) {
                       {t("Update app", "App aktualisieren")}
                     </Button>
                   )}
-                  {!appUpdate && (link.status === "error" || link.status === "needs_update") && (
+                  {!running && !appUpdate && (link.status === "error" || link.status === "needs_update") && (
                     <Button variant="outline" size="sm" disabled={busy} onClick={() => edit(link)}>
                       {t("Review settings", "Einstellungen prüfen")}
                     </Button>
@@ -705,8 +769,7 @@ export function SupabaseConnections(context: Context) {
         <form
           onSubmit={(event) => {
             event.preventDefault();
-            if (existing?.instanceId !== instanceId || existing?.status !== "redeploy_required")
-              submit(false);
+            submit(publish);
           }}
           className={
             context.project && context.startOpen
@@ -776,8 +839,18 @@ export function SupabaseConnections(context: Context) {
                 )}
               </div>
             )}
+            {context.project && !existing && !!options?.length && (
+              <p className="text-sm text-muted-foreground">{t(
+                "A separate database needs additional memory and storage on this server.",
+                "Eine eigene Datenbank benötigt zusätzlichen Arbeitsspeicher und Speicherplatz auf dem Server.")}</p>
+            )}
+            {available && !!sharedBy.length && <p className="text-sm [overflow-wrap:anywhere]">
+              {t("This database already serves", "Diese Datenbank nutzen bereits")} {sharedBy.map(link => link.projectName).join(", ")}.
+              {" "}{t("Apps share data, accounts and maintenance pauses.", "Die Apps teilen sich Daten, Konten und Wartungspausen.")}
+            </p>}
+            {available && <PublicationChoice id={id} publish={publish} onChange={setPublish} disabled={busy} />}
             {available && (
-              <SupabaseReview review={review} consent={consent} onConsent={setConsent} id={id} publish>
+              <SupabaseReview review={review} consent={consent} onConsent={setConsent} id={id} publish={publish}>
                 {!existing && (
                   <FieldGroup className="gap-3 pt-2">
                     <Field>
@@ -819,23 +892,11 @@ export function SupabaseConnections(context: Context) {
           </FieldGroup>
           <div className="flex flex-wrap gap-2">
             {available && (
-              <>
-                <Button
-                  type="button"
-                  onClick={() => submit(true)}
-                  disabled={busy || !reviewed || review.data?.busy}
-                >
-                  {connect.isPending ? <Spinner /> : <Link2 data-icon="inline-start" />}
-                  {existing?.instanceId === instanceId && existing.status === "redeploy_required"
-                    ? t("Update app and test", "Aktualisieren und testen")
-                    : t("Connect and update app", "Verbinden und aktualisieren")}
-                </Button>
-                {!(existing?.instanceId === instanceId && existing.status === "redeploy_required") && (
-                  <Button type="submit" variant="outline" value="prepare" disabled={busy || !reviewed}>
-                    {t("Connect only", "Nur verbinden")}
-                  </Button>
-                )}
-              </>
+              <Button type="submit" disabled={busy || !reviewed || (publish && review.data?.busy)}>
+                {connect.isPending ? <Spinner /> : <Link2 data-icon="inline-start" />}
+                {publish ? t("Connect and update app", "Verbinden und aktualisieren")
+                  : t("Connect only", "Nur verbinden")}
+              </Button>
             )}
             {(!context.project || !context.startOpen) && (
               <Button type="button" variant="ghost" disabled={busy} onClick={() => setEditing(false)}>

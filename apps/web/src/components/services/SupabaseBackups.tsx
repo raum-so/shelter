@@ -1,7 +1,6 @@
 import { WithHelp } from '@/components/Help';
 import { useState } from "react";
 import { formatBytes } from "@/utils/server-metrics";
-import { formatRelative } from "@/utils/format";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarClock, DatabaseBackup, CloudUpload, HardDrive, ShieldCheck } from "lucide-react";
 import { api } from "@/api/client";
@@ -68,12 +67,30 @@ export function recoverySummary({ backups, version }: Pick<SupabaseInstance, "ve
   };
 }
 
+export function BackupImpact({ instance, apps }: { instance: SupabaseInstance; apps?: string[] }) {
+  const { t } = useI18n();
+  return (
+    <dl className="grid min-w-0 gap-1 text-sm">
+      <dt className="text-muted-foreground">{t("Affected apps", "Betroffene Apps")}</dt>
+      <dd className="mb-2 [overflow-wrap:anywhere]">{apps
+        ? apps.join(", ") || t("No apps linked in Shelter", "Keine Apps in Shelter verbunden")
+        : t("App list unavailable. All apps using this database are affected.", "App-Liste nicht verfügbar. Alle Apps mit dieser Datenbank sind betroffen.")}</dd>
+      <dt className="text-muted-foreground">{t("Expected pause", "Voraussichtliche Pause")}</dt>
+      <dd>{instance.maintenance
+        ? t("About", "Etwa") + " " + instance.maintenance.pauseSeconds + " s"
+        : t("Duration unknown for the first backup", "Dauer beim ersten Backup noch unbekannt")}</dd>
+    </dl>
+  );
+}
+
 export function SupabaseBackups({
+  apps,
   instance,
   busy,
   onAction,
 }: {
   instance: SupabaseInstance;
+  apps?: string[];
   busy: boolean;
   onAction: (action: string, backupId?: string) => void;
 }) {
@@ -82,7 +99,7 @@ export function SupabaseBackups({
   const query = useQuery({
     queryKey: ["supabase-backup-policy", instance.id],
     queryFn: () => api.supabaseBackupPolicy(instance.id),
-    refetchOnWindowFocus: false,
+    refetchInterval: 30_000,
   });
   const { data: capacity } = useQuery({
     queryKey: ["supabase-readiness"],
@@ -222,6 +239,21 @@ export function SupabaseBackups({
   const { latest, external: copied, tested } = recoverySummary(instance);
   return (
     <div className="grid min-w-0 items-start gap-6 xl:grid-cols-[minmax(0,1.4fr)_minmax(20rem,1fr)]">
+      {query.data?.missedAt && <Alert className="border-warning/30 bg-warning/5 xl:col-span-2">
+        <CalendarClock className="text-warning" />
+        <AlertDescription>
+          <p>
+            <strong>{t("Backup window missed", "Backup-Zeitfenster verpasst")}</strong>{" · "}
+            <time dateTime={query.data.missedAt}>{new Date(query.data.missedAt).toLocaleString(locale)}</time>
+          </p>
+          <p>{t("The database was not paused. No backup will start automatically outside this window.",
+                "Die Datenbank wurde nicht pausiert. Außerhalb des Zeitfensters startet kein automatisches Backup.")}</p>
+          {query.data.enabled && query.data.nextAt && <p>
+            {t("Next window", "Nächstes Zeitfenster")}{" · "}
+            <time dateTime={query.data.nextAt}>{new Date(query.data.nextAt).toLocaleString(locale)}</time>
+          </p>}
+        </AlertDescription>
+      </Alert>}
       <Card className="xl:col-span-2">
         <CardHeader>
           <CardTitle>{t("Your recovery status", "Deine Absicherung")}</CardTitle>
@@ -234,34 +266,34 @@ export function SupabaseBackups({
         </CardHeader>
         <CardContent>
           <dl className="grid gap-5 sm:grid-cols-2 xl:grid-cols-4">
-            {[
+            {([
               [
                 t("Estimated pause", "Geschätzte Pause"),
                 instance.maintenance
                   ? t("About", "Etwa") + " " + instance.maintenance.pauseSeconds + " s"
                   : latest
                     ? t("Not measured yet", "Noch nicht gemessen")
-                    : t("After the first backup", "Nach dem ersten Backup"),
+                    : t("Duration unknown for the first backup", "Dauer beim ersten Backup noch unbekannt"),
               ],
               [
-                t("Last backup", "Letztes Backup"),
+                t("Local backup", "Lokales Backup"),
                 latest
-                  ? formatRelative(latest.createdAt, locale)
+                  ? <time dateTime={latest.createdAt}>{new Date(latest.createdAt).toLocaleString(locale)}</time>
                   : t("Not created yet", "Noch nicht erstellt"),
               ],
               [
                 t("External copy", "Externe Kopie"),
                 copied
-                  ? formatRelative(copied.verification!.offsiteAt!, locale)
+                  ? <time dateTime={copied.verification!.offsiteAt!}>{new Date(copied.verification!.offsiteAt!).toLocaleString(locale)}</time>
                   : t("Not available", "Nicht vorhanden"),
               ],
               [
                 t("Restore tested", "Wiederherstellung geprüft"),
                 tested
-                  ? formatRelative(tested.verification!.restoredAt!, locale)
+                  ? <time dateTime={tested.verification!.restoredAt!}>{new Date(tested.verification!.restoredAt!).toLocaleString(locale)}</time>
                   : t("Not tested yet", "Noch nicht getestet"),
               ],
-            ].map(([label, value]) => (
+            ] as const).map(([label, value]) => (
               <div key={label}>
                 <dt className="text-sm text-muted-foreground">{label}</dt>
                 <dd className="mt-1 text-sm font-medium">{value}</dd>
@@ -295,8 +327,8 @@ export function SupabaseBackups({
           </WithHelp>
           <CardDescription>
             {t(
-              "Encrypted copies of your database, files and functions. Creating a backup briefly pauses this instance.",
-              "Verschlüsselte Kopien deiner Datenbank, Dateien und Funktionen. Ein Backup pausiert diese Instanz kurz.",
+              "Encrypted copies of your database, files and functions. Creating a backup pauses the database while its data is copied.",
+              "Verschlüsselte Kopien deiner Datenbank, Dateien und Funktionen. Die Datenbank pausiert während der Datenkopie.",
             )}
           </CardDescription>
           <CardAction className="mt-2 sm:mt-0">
@@ -317,7 +349,7 @@ export function SupabaseBackups({
                   <HardDrive />
                 </EmptyMedia>
                 <EmptyTitle>
-                  {t("Your first recovery point", "Dein erster Wiederherstellungspunkt")}
+                  {t("Your first backup", "Dein erstes Backup")}
                 </EmptyTitle>
                 <EmptyDescription>
                   {t(
@@ -567,9 +599,9 @@ export function SupabaseBackups({
                       </NativeSelectOption>
                     ))}
                   </NativeSelect>
-                  {form.nextAt && form.enabled && query.data?.hourUtc === form.hourUtc && (
+                  {query.data?.nextAt && form.enabled && query.data.hourUtc === form.hourUtc && (
                     <FieldDescription>
-                      {t("Next backup:", "Nächstes Backup:")} {new Date(form.nextAt).toLocaleString(locale)}
+                      {t("Next backup:", "Nächstes Backup:")} {new Date(query.data.nextAt).toLocaleString(locale)}
                     </FieldDescription>
                   )}
                 </Field>
@@ -776,6 +808,7 @@ export function SupabaseBackups({
               )}
             </AlertDialogDescription>
           </AlertDialogHeader>
+          <BackupImpact instance={instance} apps={apps} />
           <AlertDialogFooter>
             <AlertDialogCancel>{t("Cancel", "Abbrechen")}</AlertDialogCancel>
             <AlertDialogAction disabled={blocked} onClick={() => save.mutate()}>

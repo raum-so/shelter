@@ -83,7 +83,9 @@ ${cardBridge}
         stream: "Stream", allStreams: "All streams", logLines: n => n + (n === 1 ? " line" : " lines"),
         cpu: "CPU usage", memory: "Memory usage", restarts: "Restarts", health: "Health", worker: "Build service",
         apps: "Granted apps", moreApps: "Showing the first 50 granted apps.",
-        steps: { test: "Test connection", verified: "Connection checked", review_test: "Review failed test", redeploy: "Update app", wait: "Setting up", review_service: "Check database", repair: "Update connection" },
+        missedBackup: "Backup window missed", nextBackup: "Next window",
+        steps: { test: "App live · test connection", verified: "Supabase reachable",
+          deploying: "Updating app", checking: "Testing connection", rechecking: "Rechecking database", review_address: "Supabase reachable · review sign-in address", review_test: "Review failed test", redeploy: "Update app", wait: "Setting up", review_service: "Check database", repair: "Update connection" },
         details: "Details", back: "All databases", jobs: "Recent jobs", backups: "Backups",
         limited:"Granted resources only", restoreTest:"Restore test",externalCopy:"External copy", otherStorage:"Check destination", untested:"No evidence yet", primary:"Primary", redirect:"Redirect", checkFailed:"Check failed",
         noJobs: "No jobs yet.", noBackups: "No backups yet.",
@@ -115,7 +117,9 @@ ${cardBridge}
         stream: "Logquelle", allStreams: "Alle Quellen", logLines: n => n + (n === 1 ? " Zeile" : " Zeilen"),
         cpu: "CPU-Auslastung", memory: "Speicherauslastung", restarts: "Neustarts", health: "Gesundheitsstatus", worker: "Build-Dienst",
         apps: "Freigegebene Apps", moreApps: "Die ersten 50 freigegebenen Apps werden angezeigt.",
-        steps: { test: "Verbindung testen", verified: "Verbindung geprüft", review_test: "Fehlgeschlagenen Test prüfen", redeploy: "App aktualisieren", wait: "Wird eingerichtet", review_service: "Datenbank prüfen", repair: "Verbindung aktualisieren" },
+        missedBackup: "Backup-Zeitfenster verpasst", nextBackup: "Nächstes Zeitfenster",
+        steps: { test: "App online · Verbindung testen", verified: "Supabase erreichbar",
+          deploying: "App wird aktualisiert", checking: "Verbindung wird geprüft", rechecking: "Datenbank wird erneut geprüft", review_address: "Supabase erreichbar · Anmeldeadresse prüfen", review_test: "Fehlgeschlagenen Test prüfen", redeploy: "App aktualisieren", wait: "Wird eingerichtet", review_service: "Datenbank prüfen", repair: "Verbindung aktualisieren" },
         limited:"Nur freigegebene Ressourcen", restoreTest:"Wiederherstellungstest",externalCopy:"Externe Kopie", otherStorage:"Speicherziel prüfen", untested:"Noch kein Nachweis", primary:"Hauptdomain", redirect:"Weiterleitung", checkFailed:"Prüfung fehlgeschlagen",
         details: "Details", back: "Alle Datenbanken", jobs: "Letzte Vorgänge", backups: "Backups",
         noJobs: "Noch keine Vorgänge.", noBackups: "Noch keine Backups.",
@@ -368,7 +372,7 @@ ${cardBridge}
       if (Array.isArray(value.instances)) {
         badge.textContent = value.instances.length;
         list(value.instances.map(instance => {
-          const item = row(instance.name, instance.status, el("span", instance.apiHostname, "subtle"), el("code", instance.version));
+          const item = row(instance.name, instance.recheckAt ? t("steps").rechecking : instance.status, el("span", instance.apiHostname, "subtle"), el("code", instance.version));
           const detail = button(t("details"), () => read("shelter_get_supabase", { instanceId: instance.id }, true));
           detail.setAttribute("aria-label", t("details") + " · " + instance.name);
           item.append(detail);
@@ -388,7 +392,7 @@ ${cardBridge}
         body.append(actions);
       }
       title.textContent = value.name || t("database");
-      badge.textContent = stateLabel(value.status);
+      badge.textContent = value.recheckAt ? t("steps").rechecking : stateLabel(value.status);
       body.append(el("p", [value.apiHostname, value.version && t("version") + " " + value.version].filter(Boolean).join(" · "), "subtle"));
       if (value.storage) {
         body.append(el("p", t(value.storage.issue === "missing" ? "storageMissing" : "storageUnknown"), "negative"),
@@ -403,6 +407,11 @@ ${cardBridge}
       body.append(el("h2", t("jobs"), "section-heading"));
       list(value.jobs.map(job => row(stateLabel(job.operation?.kind || job.action), job.status, el("time", time(job.createdAt)))), t("noJobs"));
       body.append(el("h2", t("backups"), "section-heading"));
+      if (value.schedule?.missedAt) {
+        body.append(el("p", t("missedBackup") + " · " + time(value.schedule.missedAt), "negative"));
+        if (value.schedule.nextAt)
+          body.append(el("p", t("nextBackup") + " · " + time(value.schedule.nextAt), "subtle"));
+      }
       list(value.backups.map(backup => {
         const check = backup.verification;
         const restoreFailed = check?.restoreError || check?.error === "BACKUP_VERIFY_FAILED";

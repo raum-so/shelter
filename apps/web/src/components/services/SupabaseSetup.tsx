@@ -21,7 +21,7 @@ import { suggestSupabaseAddresses } from "@/utils/supabase-setup";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { Checkbox } from "@/components/ui/checkbox";
+import { PublicationChoice } from "./SupabaseReview";
 import {
   Field,
   FieldGroup,
@@ -88,7 +88,7 @@ export function SupabaseSetup({
   const [mail, setMail] = useState<"global" | "custom" | "disabled">("global");
   const catalog = useQuery({
     queryKey: ["supabase-connections"],
-    queryFn: api.supabaseConnections,
+    queryFn: ({ signal }) => api.supabaseConnections(signal),
   });
   const zones = useQuery({
     queryKey: ["cloudflare-zones"],
@@ -355,15 +355,6 @@ export function SupabaseSetup({
                 </p>
               )}
 
-            {project && siteUrl.trim() && <>
-              <Field orientation="horizontal">
-                <Checkbox id="sb-publish" checked={publish} onCheckedChange={v=>setPublish(v===true)} disabled={pending}/>
-                <WithHelp topic={t("App update", "App-Aktualisierung")} text={t("Leave this off to save the connection for the next publication. Turning it on also starts a new publication and a connection test.", "Ausgeschaltet wird die Verbindung für die nächste Veröffentlichung gespeichert. Einschalten startet zusätzlich eine Veröffentlichung mit Verbindungstest.")}>
-                  <FieldLabel htmlFor="sb-publish">{t("Update and test app","App aktualisieren und testen")}</FieldLabel>
-                </WithHelp>
-              </Field>
-              <SupabaseReview review={review} consent={consent} onConsent={setConsent} id="sb" publish={publish}/>
-            </>}
             </FieldGroup>
           </CardContent>
         </Card>
@@ -667,12 +658,18 @@ export function SupabaseSetup({
             {occupied.length > 0 && <p role="alert" className="break-all text-sm text-destructive">{t("Address unavailable. Change the name or address.","Adresse nicht verfügbar. Ändere den Namen oder die Adresse.")} {occupied.join(", ")}</p>}
             {apiAddress?.availability && studioAddress?.availability && addresses.api !== addresses.studio &&
               <p className="flex items-center gap-2 text-sm text-muted-foreground"><CheckCircle2 className="size-4 shrink-0 text-success"/>{t("Both addresses are available.","Beide Adressen sind verfügbar.")}</p>}
+            {project && siteUrl.trim() && <>
+              <PublicationChoice id="sb" publish={publish} onChange={setPublish} disabled={pending} />
+              <SupabaseReview review={review} consent={consent} onConsent={setConsent} id="sb" publish={publish}/>
+            </>}
           </CardContent>
           <CardFooter data-mobile-actions="" className="inset-x-0 bottom-0 z-30 flex-col items-stretch rounded-none border-t bg-background/95 p-4 pb-[max(1rem,env(safe-area-inset-bottom))] backdrop-blur-sm sm:flex-row sm:items-center sm:justify-between lg:left-60 xl:static xl:rounded-b-lg xl:bg-muted/20 xl:backdrop-blur-none">
             <p role="status" className="text-xs text-muted-foreground xl:hidden">
               {capacity.data?.status === "blocked"
-                ? t("Check server requirements below.", "Prüfe unten die Serveranforderungen.")
-                : missing[0] ?? t("Your app stays online during setup.", "Deine App bleibt während der Einrichtung online.")}
+                ? t("Check server requirements.", "Prüfe die Serveranforderungen.")
+                : missing[0] ?? (publish && project
+                  ? t("Includes a live publication", "Mit Veröffentlichung der Live-App")
+                  : t("No app will be published now.", "Jetzt wird keine App veröffentlicht."))}
             </p>
             <Button
               type="submit"
