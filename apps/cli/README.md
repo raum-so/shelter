@@ -6,7 +6,7 @@ The Shelter CLI is the script-friendly command-line client for a self-hosted She
 
 - Node.js 24 or newer
 - A running Shelter installation
-- A Shelter personal API token with the scopes required by the command
+- A Shelter personal API token or paired agent grant with the scopes required by the command
 
 Create a token in **Settings → API & CLI** in the Shelter dashboard. The token is shown once.
 
@@ -151,6 +151,22 @@ shelter logs dep_123 --json
 `commands` is available offline and describes the additional commands, their
 HTTP paths and scopes. `schema` reads the installed server's OpenAPI document;
 its request schemas are not exhaustive, so also consult [the API guide](https://github.com/raum-so/shelter/blob/main/docs/API.md).
+Use `agent-identity` to check the connected installation, features and grants.
+Read `agent-diagnose PROJECT_ID`, `agent-traffic PROJECT_ID DOMAIN_ID`,
+`agent-databases`, `agent-supabase INSTANCE_ID` and `agent-models` as permitted.
+Inspect a public model using a JSON object with a `repository` field.
+
+```sh
+printf '%s' '{"repository":"Qwen/Qwen3-0.6B-GGUF"}' | shelter agent-model-inspect --input -
+```
+
+Submit a typed action to `agent-plan --input -`. Review the returned target and
+impact before using `agent-execute PLAN_ID --input -` with an explicit boolean
+`approved` decision and the required confirmation, if any. An execution is
+single-use. After a timeout, use `agent-action PLAN_ID` to recover its state.
+Follow `progress` through the actual job outcome. Do not retry an uncertain
+execution. See the [API contract](../../docs/API.md#agent-access).
+
 Existing human-friendly commands retain `--json`. The additional agent commands
 always return JSON. `--help --json` and `--version --json` are machine-readable.
 

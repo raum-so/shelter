@@ -14,11 +14,22 @@ interface Command {
 // Paths and scopes mirror the token-authenticated server routes. Bodies retain
 // the server's schema so new configuration fields do not require CLI flags.
 export const agentCommands: Record<string, Command> = {
+  "agent-identity": {method:"GET",path:"/api/api-tokens/current",scope:"authenticated",description:"Inspect the token's capabilities and current resource selection"},
+  "agent-databases": {method:"GET",path:"/api/agents/supabase",scope:"agent:read",description:"List granted Supabase instances without credentials"},
+  "agent-models": {method:"GET",path:"/api/agents/models",scope:"agent:model-read",description:"List granted models, private app connections and health"},
+  "agent-model-inspect": {method:"POST",path:"/api/agents/models/inspect",body:true,scope:"agent:model-read + agent:model-provision",description:"Check a Hugging Face repository and available server capacity"},
+  "agent-diagnose": {method:"GET",path:"/api/agents/projects/{projectId}/diagnosis",scope:"agent:read",description:"Diagnose the active route, current version, worker and any granted runtime signals"},
+  "agent-traffic": {method:"GET",path:"/api/agents/projects/{projectId}/traffic?domainId={domainId}",scope:"agent:analytics",description:"Read opted-in aggregate page requests"},
+  "agent-plan": {method:"POST",path:"/api/agents/plans",body:true,scope:"agent:read + action grants",description:"Review an operation and its exact impact before approval"},
+  "agent-execute": {method:"POST",path:"/api/agents/plans/{planId}/execute",body:true,scope:"agent:read + action grants",description:"Submit one explicit approval or rejection for a reviewed plan. Check agent-action before retrying."},
+  "agent-action": {method:"GET",path:"/api/agents/plans/{planId}",scope:"agent:read",description:"Track the outcome and current step without replaying a change"},
+  "agent-supabase": {method:"GET",path:"/api/agents/supabase/{instanceId}",scope:"agent:read",description:"Read granted app links, backup tests and pending operations"},
+  "supabase-review": {method:"POST",path:"/api/supabase/connection-preview",scope:"environment:write + projects:write",body:true,description:"Preview changed variable names and review a production connection"},
   "supabase-list": { method: "GET", path: "/api/supabase", scope: "projects:read", description: "List managed Supabase instances without secrets" },
   "supabase-instance": { method: "GET", path: "/api/supabase/{instanceId}", scope: "projects:read", description: "Read Supabase status, jobs and backup metadata" },
   "supabase-create": { method: "POST", path: "/api/supabase", body: true, scope: "projects:write + domains:write", description: "Install a pinned Supabase stack" },
   "supabase-action": { method: "POST", path: "/api/supabase/{instanceId}/actions", body: true, scope: "deployments:write", description: "Start, stop, back up, restore, rotate Studio password, or archive Supabase" },
-  "supabase-connect": { method: "POST", path: "/api/supabase/{instanceId}/connections", body: true, scope: "environment:write + projects:write", description: "Link the public API URL and anon key to an application" },
+  "supabase-connect": { method: "POST", path: "/api/supabase/{instanceId}/connections", body: true, scope: "environment:write + projects:write + deployments:write", description: "Connect an app and optionally deploy with a matching review revision" },
   overview: { method: "GET", path: "/api/overview", scope: "projects:read", description: "Inspect the installation overview" },
   schema: { method: "GET", path: "/api/openapi.json", scope: "none", description: "Read the installed server's OpenAPI contract" },
   analyze: { method: "POST", path: "/api/projects/analyze", body: true, scope: "projects:read", description: "Analyze bounded file facts supplied as JSON" },
@@ -86,8 +97,12 @@ export async function runAgentCommand(
     if (!/^[a-zA-Z0-9_-]+$/.test(value)) throw new Error("Invalid resource ID.");
     path = path.replace(placeholder, value);
   });
+  const body=command.body ? await readJsonInput(requiredOption(options,"input")) : undefined;
+  if (name==="agent-execute" && (typeof body!=="object" || body===null || !("approved" in body) || typeof body.approved!=="boolean")) {
+    throw new Error("Provide an explicit approved boolean for the reviewed plan.");
+  }
   return client.request(path, {
     method: command.method,
-    ...(command.body ? { body: await readJsonInput(requiredOption(options, "input")) } : {})
+    ...(command.body ? { body } : {})
   });
 }
